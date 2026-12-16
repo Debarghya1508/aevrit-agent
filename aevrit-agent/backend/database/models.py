@@ -1,0 +1,235 @@
+"""AEVRIT SQLAlchemy models — durable local application state."""
+from datetime import datetime, timezone
+from sqlalchemy import (
+    String, Integer, Float, Boolean, Text, DateTime, ForeignKey, JSON, UniqueConstraint, Index,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class IntegrationAccount(Base):
+    """Registered external accounts (gmail, etc.) — no raw secrets here."""
+    __tablename__ = "integration_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), index=True)          # gmail | whatsapp | linkedin | instagram
+    account_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="disconnected")  # connected|disconnected|error|expired
+    scopes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    token_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Approval(Base):
+    """One-time approvals bound to the exact proposed external action."""
+    __tablename__ = "approvals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)           # uuid4 hex
+    action_type: Mapped[str] = mapped_column(String(64), index=True)        # gmail_send | social_post | ...
+    payload_hash: Mapped[str] = mapped_column(String(64), index=True)       # sha256 of canonical payload
+    payload: Mapped[dict] = mapped_column(JSON)                             # exact content to be executed
+    account_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    recipient: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)  # pending|approved|rejected|expired|executed|cancelled
+    source: Mapped[str | None] = mapped_column(String(128), nullable=True)  # which workflow/agent requested it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ExternalAction(Base):
+    """Audit record of every executed external action (idempotency + history)."""
+    __tablename__ = "external_actions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    approval_id: Mapped[str] = mapped_column(ForeignKey("approvals.id"), index=True)
+    action_type: Mapped[str] = mapped_column(String(64), index=True)
+    payload_hash: Mapped[str] = mapped_column(String(64), index=True)
+    result: Mapped[dict] = mapped_column(JSON, nullable=True)               # provider response summary
+    success: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Opportunity(Base):
+    """Discovered internship/job opportunity with provenance."""
+    __tablename__ = "opportunities"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dedup_key: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    company: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    required_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    preferred_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    eligibility: Mapped[str | None] = mapped_column(Text, nullable=True)     # confirmed text only; unknown stays null
+    eligibility_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    remote: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    duration: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    stipend: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    application_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source: Mapped[str] = mapped_column(String(64))                          # gmail | web | manual
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)  # e.g. gmail message id
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class OpportunityScore(Base):
+    """Explainable ranking result for an opportunity."""
+    __tablename__ = "opportunity_scores"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id"), index=True)
+    total: Mapped[float] = mapped_column(Float)
+    skill_alignment: Mapped[float] = mapped_column(Float)
+    interest_alignment: Mapped[float] = mapped_column(Float)
+    eligibility_score: Mapped[float] = mapped_column(Float)
+    experience_relevance: Mapped[float] = mapped_column(Float)
+    location_score: Mapped[float] = mapped_column(Float)
+    deadline_urgency: Mapped[float] = mapped_column(Float)
+    matching_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    missing_skills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    concerns: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    suggested_action: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+APPLICATION_STATUSES = [
+    "discovered", "shortlisted", "interested", "preparing_application", "ready_for_review",
+    "applied", "interview_scheduled", "assessment_pending", "offer_received",
+    "rejected", "withdrawn", "archived",
+]
+
+
+class Application(Base):
+    __tablename__ = "applications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id"), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="discovered", index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    opportunity: Mapped[Opportunity] = relationship()
+
+
+class Document(Base):
+    """Generated resume/cover-letter versions with provenance over verified profile facts."""
+    __tablename__ = "documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_type: Mapped[str] = mapped_column(String(32), index=True)            # resume | cover_letter | networking_draft
+    opportunity_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    content_markdown: Mapped[str] = mapped_column(Text)
+    file_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    provenance: Mapped[dict | None] = mapped_column(JSON, nullable=True)     # which verified facts were used
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProfileFact(Base):
+    """Verified user profile facts with provenance. Never inferred silently."""
+    __tablename__ = "profile_facts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(64), index=True)            # education|skill|experience|project|certification|preference|objective
+    key: Mapped[str] = mapped_column(String(255))
+    value: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[str | None] = mapped_column(String(255), nullable=True)  # e.g. "resume_import", "user_confirmed"
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    __table_args__ = (UniqueConstraint("category", "key", name="uq_fact_category_key"),)
+
+
+class UserPreference(Base):
+    """Learned, user-approved preferences (feedback loop output)."""
+    __tablename__ = "user_preferences"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(255), unique=True)
+    value: Mapped[str] = mapped_column(Text)
+    learned_from: Mapped[str | None] = mapped_column(String(255), nullable=True)  # feedback event ref
+    approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FeedbackEvent(Base):
+    __tablename__ = "feedback_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_type: Mapped[str] = mapped_column(String(64), index=True)         # opportunity|email|document
+    target_id: Mapped[int] = mapped_column(Integer, index=True)
+    feedback: Mapped[str] = mapped_column(String(32))                        # shortlisted|rejected|edited|approved ...
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScheduledJob(Base):
+    """Automation registry (mirrors/extends Hermes cron with local metadata)."""
+    __tablename__ = "scheduled_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    schedule: Mapped[str] = mapped_column(String(64))                        # cron expression or interval
+    workflow: Mapped[str] = mapped_column(String(128))                       # workflow function name
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)  # success|failed|skipped
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobRun(Base):
+    __tablename__ = "job_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("scheduled_jobs.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="running")       # running|success|failed|skipped
+    output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EmailCache(Base):
+    """Minimal local email metadata cache (headers only — no bodies unless summarized)."""
+    __tablename__ = "email_cache"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    gmail_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    from_addr: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)  # recruiter|deadline|newsletter|interview|other
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SkillRecord(Base):
+    """Reusable skills, including agent-learned candidates."""
+    __tablename__ = "skill_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    origin: Mapped[str] = mapped_column(String(32), default="authored")      # authored|learned|bundled
+    status: Mapped[str] = mapped_column(String(32), default="active")        # active|quarantined|disabled
+    file_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    last_executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    success_count: Mapped[int] = mapped_column(Integer, default=0)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    module: Mapped[str] = mapped_column(String(64), index=True)              # mail|career|connect|flow|cortex
+    event: Mapped[str] = mapped_column(String(128))
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+Index("ix_opportunity_deadline", Opportunity.deadline)

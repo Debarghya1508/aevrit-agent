@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+:root {
+  --aevrit-bg: #0a0e1a;
+  --aevrit-surface: #111827;
+  --aevrit-accent: #6366f1;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  background: var(--aevrit-bg);
+  color: #e5e7eb;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  margin: 0;
+}

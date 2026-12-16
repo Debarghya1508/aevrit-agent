@@ -1,0 +1,24 @@
+import { useState } from 'react'
+import Layout, { type PageId } from './components/Layout'
+import Overview from './pages/Overview'
+import Mail from './pages/Mail'
+import Career from './pages/Career'
+import Flow from './pages/Flow'
+import Memory from './pages/Memory'
+import Connect from './pages/Connect'
+
+export default function App() {
+  const [page, setPage] = useState<PageId>('overview')
+
+  return (
+    <Layout page={page} setPage={setPage}>
+      {page === 'overview' && <Overview />}
+      {page === 'mail' && <Mail />}
+      {page === 'career' && <Career />}
+      {page === 'approvals' && <Mail />}
+      {page === 'memory' && <Memory />}
+      {page === 'flow' && <Flow />}
+      {page === 'connect' && <Connect />}
+    </Layout>
+  )
+}

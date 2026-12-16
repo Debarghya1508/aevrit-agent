@@ -1,0 +1,113 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aevrit-agent"
+version = "0.1.0"
+description = "AEVRIT - Autonomous Evolving Verifiable Reasoning and Intelligence Technology"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "AEVRIT Team", email = "aevrit@example.com"}]
+requires-python = ">=3.12"
+dependencies = [
+    # Core Framework
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+
+    # Database
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.13.2",
+    "aiosqlite>=0.20.0",
+
+    # Authentication & Security
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "cryptography>=43.0.0",
+    "google-auth>=2.35.0",
+    "google-auth-oauthlib>=1.2.1",
+    "google-auth-httplib2>=0.2.0",
+    "google-api-python-client>=2.142.0",
+
+    # HTTP & Async
+    "httpx>=0.28.0",
+    "aiohttp>=3.10.0",
+
+    # Data Processing
+    "python-multipart>=0.0.12",
+    "python-docx>=1.1.2",
+    "openpyxl>=3.1.5",
+    "pandas>=2.2.0",
+    "beautifulsoup4>=4.12.0",
+    "lxml>=5.3.0",
+
+    # Scheduling
+    "apscheduler>=3.10.4",
+
+    # MCP
+    "mcp>=1.0.0",
+
+    # Utilities
+    "python-dotenv>=1.0.1",
+    "pyyaml>=6.0.1",
+    "rich>=13.9.0",
+    "loguru>=0.7.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.28.0",
+    "ruff>=0.7.0",
+    "mypy>=1.13.0",
+    "black>=24.10.0",
+    "pre-commit>=3.8.0",
+]
+test = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "pytest-mock>=3.14.0",
+]
+docs = [
+    "mkdocs>=1.6.0",
+    "mkdocs-material>=9.5.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["backend*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+select = ["E", "F", "I", "W", "UP", "B", "C4", "PTH"]
+ignore = ["E501", "B008"]
+exclude = [".venv", "venv", "__pycache__", ".git", "node_modules", "frontend", "migrations"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = true
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+[tool.alembic]
+script_location = "migrations"
+sqlalchemy.url = "sqlite:///./data/aevrit.db"
