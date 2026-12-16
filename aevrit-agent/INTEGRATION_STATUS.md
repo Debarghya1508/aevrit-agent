@@ -40,7 +40,7 @@
 ## Known limitations (honest disclosure)
 
 - **Gmail refresh token lifetime**: app is in Google *Testing* mode → tokens for restricted scopes expire after 7 days (Google policy). Re-auth flow is built (`/api/gmail/auth/start`); AEVRIT detects `invalid_grant` and prompts.
-- **`hermes mcp test` probe timeout**: the connection handshake passes during `mcp add` (13 tools discovered, config saved) but the separate `test` subcommand times out on cold start — startup latency, not a functional failure. Agent sessions keep the server warm.
+- **`hermes mcp test` probe timeout** — RESOLVED: root cause was cwd-dependence (`python -m mcp_servers...` needs repo root). Fixed by adding `cwd:` to the Hermes MCP server config. **Agent E2E now proven**: Hermes `--cli` session called `gmail_connection_status` and reported "Connected as rik.deb1508@gmail.com. Total messages: 20,931".
 - **WhatsApp/LinkedIn/Instagram**: companion-only by design (platform ToS + E2E encryption). Documented in Studio's Connect page.
 - **Antigravity sandbox note**: `AGY_ACCOUNT` sandboxing is for plugin CLIs; AEVRIT itself needs no marketplace accounts.
 
