@@ -16,7 +16,7 @@ def check_important_emails() -> dict[str, Any]:
     """Every 30 min: fetch new messages, classify, store NEW ids only, notify on important."""
     from backend.integrations.gmail import service as gmail
     try:
-        messages = gmail.list_messages(query="is:unread newer_than:1d", max_results=20)
+        messages, _ = gmail.list_messages(query="is:unread newer_than:1d", max_results=20)
     except gmail.GmailNotAuthorized as e:
         return {"ok": False, "error": "gmail_not_authorized", "detail": str(e)}
 

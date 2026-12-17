@@ -46,18 +46,29 @@ TOOLS: dict[str, dict[str, Any]] = {
             "properties": {
                 "query": {"type": "string", "description": "Gmail search query (optional)"},
                 "max_results": {"type": "integer", "minimum": 1, "maximum": 100},
+                "page_token": {"type": "string", "description": "Pagination token from previous call"},
             },
         },
-        "fn": gmail.list_messages,
+        "fn": lambda query="", max_results=25, page_token=None: {
+            "messages": [m.__dict__ for m in gmail.list_messages(query=query, max_results=max_results, page_token=page_token)[0]],
+            "next_page_token": gmail.list_messages(query=query, max_results=max_results, page_token=page_token)[1],
+        },
     },
     "gmail_search_messages": {
         "description": "Search Gmail with a query string.",
         "input_schema": {
             "type": "object",
-            "properties": {"query": {"type": "string"}, "max_results": {"type": "integer"}},
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer"},
+                "page_token": {"type": "string", "description": "Pagination token from previous call"},
+            },
             "required": ["query"],
         },
-        "fn": gmail.search_messages,
+        "fn": lambda query, max_results=25, page_token=None: {
+            "messages": [m.__dict__ for m in gmail.search_messages(query=query, max_results=max_results, page_token=page_token)[0]],
+            "next_page_token": gmail.search_messages(query=query, max_results=max_results, page_token=page_token)[1],
+        },
     },
     "gmail_get_message": {
         "description": "Get a full message (headers, decoded body, attachment metadata).",

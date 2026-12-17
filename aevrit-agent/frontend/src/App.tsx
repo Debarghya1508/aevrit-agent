@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Layout, { type PageId } from './components/Layout'
 import Overview from './pages/Overview'
 import AgentChat from './pages/AgentChat'
+import SmartInbox from './pages/SmartInbox'
 import Mail from './pages/Mail'
 import Career from './pages/Career'
 import Flow from './pages/Flow'
@@ -15,6 +16,7 @@ export default function App() {
     <Layout page={page} setPage={setPage}>
       {page === 'overview' && <Overview />}
       {page === 'chat' && <AgentChat />}
+      {page === 'inbox' && <SmartInbox />}
       {page === 'mail' && <Mail />}
       {page === 'career' && <Career />}
       {page === 'approvals' && <Mail />}

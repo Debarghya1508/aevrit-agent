@@ -33,6 +33,19 @@ export interface InboxSummary {
   top: { from: string; subject: string; date: string }[]
 }
 
+export interface GmailMessage {
+  id: string
+  thread_id: string
+  from_addr: string | null
+  to: string | null
+  subject: string | null
+  snippet: string | null
+  date: string | null
+  labels: string[]
+  body?: string | null
+  attachments?: Array<{ filename: string; mime_type: string | null; size: number | null; attachment_id: string }>
+}
+
 export interface Deadline {
   id?: number
   title: string

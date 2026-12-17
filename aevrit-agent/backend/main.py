@@ -90,11 +90,25 @@ def gmail_disconnect() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @app.get("/api/gmail/messages")
-def gmail_messages(query: str = "", max_results: int = 25) -> dict[str, Any]:
+def gmail_messages(query: str = "", max_results: int = 25, page_token: str | None = None,
+                   label: str | None = None) -> dict[str, Any]:
+    """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
     try:
-        return {"messages": [m.__dict__ for m in gmail.list_messages(query=query, max_results=max_results)]}
+        messages, next_token = gmail.list_messages(query=query, max_results=max_results, page_token=page_token, label=label)
+        return {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+
+
+@app.get("/api/gmail/threads/{thread_id}")
+def gmail_thread(thread_id: str) -> dict[str, Any]:
+    """Full thread view for conversation threading."""
+    try:
+        return {"messages": gmail.get_thread(thread_id)}
+    except gmail.GmailNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/gmail/messages/{message_id}")
@@ -149,6 +163,15 @@ def gmail_draft(draft: DraftIn) -> dict[str, Any]:
 def gmail_drafts(max_results: int = 25) -> dict[str, Any]:
     try:
         return {"drafts": gmail.list_drafts(max_results)}
+    except gmail.GmailNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+
+@app.post("/api/gmail/reply/prepare")
+def gmail_prepare_reply(message_id: str) -> dict[str, Any]:
+    """Prepare a thread-aware reply skeleton (no send)."""
+    try:
+        return gmail.prepare_reply(message_id)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 

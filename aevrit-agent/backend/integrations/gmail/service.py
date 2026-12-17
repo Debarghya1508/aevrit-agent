@@ -74,23 +74,27 @@ def _parse_message(msg: dict) -> GmailMessage:
     )
 
 
-def list_messages(query: str = "", max_results: int = 25, label: str | None = None) -> list[GmailMessage]:
+def list_messages(query: str = "", max_results: int = 25, label: str | None = None,
+                  page_token: str | None = None) -> tuple[list[GmailMessage], str | None]:
+    """List messages with pagination. Returns (messages, next_page_token)."""
     svc = _service()
     kwargs: dict[str, Any] = {"userId": "me", "maxResults": min(max_results, 100)}
     if query:
         kwargs["q"] = query
     if label:
         kwargs["labelIds"] = [label]
+    if page_token:
+        kwargs["pageToken"] = page_token
     resp = svc.users().messages().list(**kwargs).execute()
     out: list[GmailMessage] = []
     for item in resp.get("messages", []):
         full = svc.users().messages().get(userId="me", id=item["id"], format="metadata").execute()
         out.append(_parse_message(full))
-    return out
+    return out, resp.get("nextPageToken")
 
 
-def search_messages(query: str, max_results: int = 25) -> list[GmailMessage]:
-    return list_messages(query=query, max_results=max_results)
+def search_messages(query: str, max_results: int = 25, page_token: str | None = None) -> tuple[list[GmailMessage], str | None]:
+    return list_messages(query=query, max_results=max_results, page_token=page_token)
 
 
 def get_message(message_id: str) -> dict[str, Any]:
@@ -183,7 +187,7 @@ def classify(from_addr: str | None, subject: str | None, snippet: str | None) ->
 
 
 def summarize_inbox(max_results: int = 10) -> dict[str, Any]:
-    messages = list_messages(max_results=max_results)
+    messages, _ = list_messages(max_results=max_results)
     categories: dict[str, int] = {}
     for m in messages:
         cat = classify(m.from_addr, m.subject, m.snippet)
