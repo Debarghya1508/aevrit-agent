@@ -289,4 +289,24 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class LocalDraft(Base):
+    """Locally saved draft text (not a Gmail draft). Distinct from Gmail drafts.
+
+    Key distinction:
+    - Gmail draft: created via Gmail API, visible in Gmail UI, requires OAuth.
+    - Local draft: JSON text saved in SQLite, private to AEVRIT, no OAuth needed.
+    """
+    __tablename__ = "local_drafts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    to: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(500))
+    body: Mapped[str] = mapped_column(Text)
+    thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_gmail_draft: Mapped[bool] = mapped_column(default=False)  # if true, also pushed to Gmail
+    gmail_draft_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

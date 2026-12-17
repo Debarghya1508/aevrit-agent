@@ -2,7 +2,7 @@
 
 **Product:** AEVRIT — Intelligence That Evolves  
 **Repository:** https://github.com/Debarghya1508/aevrit-agent  
-**Last Updated:** 2026-12-17
+**Last Updated:** 2026-12-18
 
 ---
 
@@ -12,8 +12,8 @@
 |-------|------|--------|--------|
 | 1 | Privacy, Permissions & Approval Security | ✅ Complete | Week 1 |
 | 2 | Hermes Agent Core & Multi-turn Chat | ✅ Complete | Week 2 |
-| 3 | Smart Mail (Gmail) | 🟡 Next | Week 3 |
-| 4 | Career Autopilot | ⏳ Planned | Week 4 |
+| 3 | Smart Mail (Gmail) | ✅ Complete | Week 3 |
+| 4 | Career Autopilot | 🟡 Next | Week 4 |
 | 5 | Persistent Memory & Reusable Skills | ⏳ Planned | Week 5 |
 | 6 | Calendar & Social Integrations | ⏳ Planned | Week 6 |
 | 7 | Background Automation & Recovery | ⏳ Planned | Week 7 |
@@ -21,37 +21,34 @@
 
 ---
 
-## Phase 3 — Smart Mail (Next)
+## Phase 3 — Smart Mail (Complete)
 
 ### Scope
 - User-initiated Gmail OAuth (PKCE, offline refresh)
-- Inbox classification (apply, interview, offer, rejection, promo, noise)
-- Deadline extraction from email content
-- Approval Centre: one-time, hash-bound draft creation
-- MCP server with 13 Gmail tools (privacy-enforced)
+- Inbox categorization (`recruiter`, `interview`, `deadline`, `professor`, `newsletter`, `other`)
+- Deadline & follow-up extraction with source thread references
+- Reply preparation + persistent Local Drafts (SQLite) + explicit Gmail draft push
+- Approval Centre gating + MCP server Gmail tools (privacy-enforced)
 
-### Acceptance Criteria
-1. User clicks "Connect Gmail" → OAuth flow completes → tokens stored in OS-protected location
-2. Background classification runs → labels emails with confidence scores
-3. Deadline extraction surfaces actionable dates in UI
-4. "Draft reply" creates Gmail draft via Approval Centre (human reviews, then approves)
-5. Privacy middleware: `ALLOW_CLOUD_PROCESSING=False` → synthetic fixtures for private tools
+### Acceptance Criteria (Verified)
+1. Gmail OAuth connected (`rik.deb1508@gmail.com`) — status, search, pagination, unread/important filters work in Studio UI
+2. Categorization badges & client-side category filters render cleanly in Smart Inbox
+3. Deadlines tab surfaces extracted dates with source message references and `View thread`
+4. Full-body thread view, `Prepare reply`, editable/persistent `Local Drafts` (SQLite), and `Push to Gmail Draft` implemented
+5. Privacy middleware: `ALLOW_CLOUD_PROCESSING=False` → synthetic fixtures for PRIVATE tools; RESTRICTED blocked
 6. `SENDS_ENABLED=False` remains enforced (no real sends)
 
 ### Technical Tasks
-- [ ] Gmail OAuth flow in Studio (frontend/backend)
-- [ ] Background classification job (APScheduler)
-- [ ] Deadline extraction with LLM (privacy-aware)
-- [ ] Approval Centre draft creation endpoint + UI
-- [ ] MCP server tools integration test with privacy middleware
-- [ ] Unit tests for classification, extraction, approval flow
-
-### Blockers
-- Requires user to authorize Gmail OAuth (cannot automate)
+- [x] Gmail OAuth flow & connection status in Studio
+- [x] Categorization & deadline extraction endpoints + Smart Inbox UI
+- [x] LocalDraft SQLite model, CRUD endpoints, and explicit Gmail draft push
+- [x] Full-body thread view + inline Reply Draft Editor
+- [x] MCP server tools privacy boundary verified with synthetic canaries
+- [x] Unit tests for classification, HTML unescape, thread body, deadlines, and local drafts (`tests/unit/test_gmail_service.py`)
 
 ---
 
-## Phase 4 — Career Autopilot
+## Phase 4 — Career Autopilot (Next)
 
 ### Scope
 - Opportunity discovery (job boards, company career pages)

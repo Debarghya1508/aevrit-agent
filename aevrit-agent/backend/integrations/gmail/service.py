@@ -1,5 +1,7 @@
 """Gmail API service — read, search, classify, draft; sending only via approval gate."""
 import base64
+import html
+from dataclasses import dataclass, field
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -7,6 +9,9 @@ from typing import Any
 from googleapiclient.discovery import build
 
 from backend.integrations.gmail import auth
+
+from backend.database.session import session_scope
+from backend.database.models import LocalDraft
 
 
 class GmailNotAuthorized(Exception):
@@ -64,14 +69,34 @@ def _parse_message(msg: dict) -> GmailMessage:
     return GmailMessage(
         id=msg["id"],
         thread_id=msg.get("threadId", ""),
-        from_addr=headers.get("from"),
-        to=headers.get("to"),
-        subject=headers.get("subject"),
-        snippet=msg.get("snippet"),
+        from_addr=html.unescape(headers.get("from") or ""),
+        to=html.unescape(headers.get("to") or ""),
+        subject=html.unescape(headers.get("subject") or ""),
+        snippet=html.unescape(msg.get("snippet") or ""),
         internal_date=received,
         labels=msg.get("labelIds", []),
         has_attachments=any(p.get("filename") for p in msg.get("payload", {}).get("parts", [])),
     )
+
+
+def serialize_message(m: GmailMessage, body: str | None = None,
+                      attachments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Frontend-friendly shape: includes ISO `date` and local category."""
+    return {
+        "id": m.id,
+        "thread_id": m.thread_id,
+        "from": m.from_addr,
+        "from_addr": m.from_addr,
+        "to": m.to,
+        "subject": m.subject,
+        "snippet": m.snippet,
+        "date": m.internal_date.isoformat() if m.internal_date else None,
+        "labels": m.labels,
+        "category": classify(m.from_addr, m.subject, m.snippet),
+        "has_attachments": m.has_attachments,
+        "body": body,
+        "attachments": attachments,
+    }
 
 
 def list_messages(query: str = "", max_results: int = 25, label: str | None = None,
@@ -101,18 +126,7 @@ def get_message(message_id: str) -> dict[str, Any]:
     svc = _service()
     msg = svc.users().messages().get(userId="me", id=message_id, format="full").execute()
     parsed = _parse_message(msg)
-    return {
-        "id": parsed.id,
-        "thread_id": parsed.thread_id,
-        "from": parsed.from_addr,
-        "to": parsed.to,
-        "subject": parsed.subject,
-        "snippet": parsed.snippet,
-        "date": parsed.internal_date.isoformat() if parsed.internal_date else None,
-        "labels": parsed.labels,
-        "body": _extract_body(msg),
-        "attachments": _list_attachments(msg),
-    }
+    return serialize_message(parsed, body=_extract_body(msg), attachments=_list_attachments(msg))
 
 
 def _extract_body(msg: dict) -> str | None:
@@ -159,10 +173,19 @@ def get_attachment(message_id: str, attachment_id: str) -> dict[str, Any]:
     return {"data": base64.b64encode(data).decode("ascii"), "size": att.get("size")}
 
 
-def get_thread(thread_id: str) -> list[dict[str, Any]]:
+def get_thread(thread_id: str, include_body: bool = False) -> list[dict[str, Any]]:
+    """Return serialized thread messages. With include_body=True, fetch full
+    bodies (one extra API call per message) for the thread view."""
     svc = _service()
-    thread = svc.users().threads().get(userId="me", id=thread_id, format="metadata").execute()
-    return [m.__dict__ for m in (_parse_message(x) for x in thread.get("messages", []))]
+    fmt = "full" if include_body else "metadata"
+    thread = svc.users().threads().get(userId="me", id=thread_id, format=fmt).execute()
+    out: list[dict[str, Any]] = []
+    for x in thread.get("messages", []):
+        parsed = _parse_message(x)
+        body = _extract_body(x) if include_body else None
+        atts = _list_attachments(x) if include_body else None
+        out.append(serialize_message(parsed, body=body, attachments=atts))
+    return out
 
 
 CATEGORY_KEYWORDS = {
@@ -214,7 +237,10 @@ def extract_deadlines(messages: list[GmailMessage] | None = None) -> list[dict[s
             idx = lowered.find(kw)
             if idx >= 0:
                 out.append({
-                    "message_id": m.id, "subject": m.subject, "from": m.from_addr,
+                    "message_id": m.id, "thread_id": m.thread_id,
+                    "subject": m.subject, "from": m.from_addr,
+                    "date": m.internal_date.isoformat() if m.internal_date else None,
+                    "keyword": kw,
                     "context": text[max(0, idx - 40): idx + 80].strip(),
                 })
                 break
@@ -280,3 +306,87 @@ def send_approved(to: str, subject: str, body: str, thread_id: str | None = None
     svc = _service()
     sent = svc.users().messages().send(userId="me", body=_mime_message(to, subject, body, thread_id)).execute()
     return {"sent_message_id": sent["id"], "thread_id": sent.get("threadId")}
+
+
+# =====================================================================
+# Local Drafts (saved in AEVRIT SQLite — not Gmail drafts)
+# =====================================================================
+
+def local_draft_create(
+    to: str, subject: str, body: str, thread_id: str | None = None,
+    source_message_id: str | None = None
+) -> dict[str, Any]:
+    """Create a local draft (private to AEVRIT, no Gmail API call)."""
+    with session_scope() as session:
+        draft = LocalDraft(
+            to=to, subject=subject, body=body, thread_id=thread_id,
+            source_message_id=source_message_id
+        )
+        session.add(draft)
+        session.flush()
+        return {"id": draft.id, "to": draft.to, "subject": draft.subject,
+                "body": draft.body, "thread_id": draft.thread_id,
+                "source_message_id": draft.source_message_id,
+                "is_gmail_draft": False, "created_at": draft.created_at.isoformat()}
+
+
+def local_draft_list() -> list[dict[str, Any]]:
+    with session_scope() as session:
+        drafts = session.query(LocalDraft).order_by(LocalDraft.updated_at.desc()).all()
+        return [{"id": d.id, "to": d.to, "subject": d.subject, "body": d.body,
+                 "thread_id": d.thread_id, "source_message_id": d.source_message_id,
+                 "is_gmail_draft": d.is_gmail_draft, "gmail_draft_id": d.gmail_draft_id,
+                 "created_at": d.created_at.isoformat() if d.created_at else None,
+                 "updated_at": d.updated_at.isoformat() if d.updated_at else None} for d in drafts]
+
+
+def local_draft_get(draft_id: int) -> dict[str, Any] | None:
+    with session_scope() as session:
+        d = session.get(LocalDraft, draft_id)
+        if not d:
+            return None
+        return {"id": d.id, "to": d.to, "subject": d.subject, "body": d.body,
+                "thread_id": d.thread_id, "source_message_id": d.source_message_id,
+                "is_gmail_draft": d.is_gmail_draft, "gmail_draft_id": d.gmail_draft_id,
+                "created_at": d.created_at.isoformat() if d.created_at else None,
+                "updated_at": d.updated_at.isoformat() if d.updated_at else None}
+
+
+def local_draft_update(draft_id: int, **fields) -> dict[str, Any] | None:
+    with session_scope() as session:
+        d = session.get(LocalDraft, draft_id)
+        if not d:
+            return None
+        for k, v in fields.items():
+            if hasattr(d, k) and k not in ("id", "created_at"):
+                setattr(d, k, v)
+        session.flush()
+        return {"id": d.id, "to": d.to, "subject": d.subject, "body": d.body,
+                "thread_id": d.thread_id, "source_message_id": d.source_message_id,
+                "is_gmail_draft": d.is_gmail_draft, "gmail_draft_id": d.gmail_draft_id,
+                "created_at": d.created_at.isoformat() if d.created_at else None,
+                "updated_at": d.updated_at.isoformat() if d.updated_at else None}
+
+
+def local_draft_delete(draft_id: int) -> bool:
+    with session_scope() as session:
+        d = session.get(LocalDraft, draft_id)
+        if not d:
+            return False
+        session.delete(d)
+        return True
+
+
+def local_draft_push_to_gmail(draft_id: int) -> dict[str, Any] | None:
+    """Push a local draft to Gmail as a real Gmail draft."""
+    with session_scope() as session:
+        d = session.get(LocalDraft, draft_id)
+        if not d:
+            return None
+        if d.is_gmail_draft and d.gmail_draft_id:
+            return {"already_pushed": True, "draft_id": d.gmail_draft_id}
+        gmail_result = create_draft(d.to, d.subject, d.body, d.thread_id)
+        d.is_gmail_draft = True
+        d.gmail_draft_id = gmail_result["draft_id"]
+        session.flush()
+        return {"pushed": True, **gmail_result}

@@ -50,8 +50,23 @@ export interface GmailMessage {
   snippet: string | null
   date: string | null
   labels: string[]
+  category?: string
+  has_attachments?: boolean
   body?: string | null
   attachments?: Array<{ filename: string; mime_type: string | null; size: number | null; attachment_id: string }>
+}
+
+export interface LocalDraft {
+  id: number
+  to: string
+  subject: string
+  body: string
+  thread_id: string | null
+  source_message_id: string | null
+  is_gmail_draft: boolean
+  gmail_draft_id: string | null
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface Deadline {

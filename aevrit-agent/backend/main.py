@@ -204,20 +204,24 @@ def gmail_disconnect() -> dict[str, Any]:
 @app.get("/api/gmail/messages")
 def gmail_messages(query: str = "", max_results: int = 25, page_token: str | None = None,
                    label: str | None = None) -> dict[str, Any]:
-    """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
-    """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
+    """Paginated message list with filters. Supports: is:unread, is:important, etc."""
     try:
         messages, next_token = gmail.list_messages(query=query, max_results=max_results, page_token=page_token, label=label)
-        return {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
+        return {"messages": [gmail.serialize_message(m) for m in messages], "next_page_token": next_token}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        msg = str(e)
+        if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
+            raise HTTPException(status_code=429, detail="Gmail API rate limit reached. Please wait a few seconds and retry.")
+        raise HTTPException(status_code=502, detail=f"Gmail request failed: {msg}")
 
 
 @app.get("/api/gmail/threads/{thread_id}")
 def gmail_thread(thread_id: str) -> dict[str, Any]:
     """Full thread view for conversation threading."""
     try:
-        return {"messages": gmail.get_thread(thread_id)}
+        return {"messages": gmail.get_thread(thread_id, include_body=True)}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
@@ -248,6 +252,38 @@ def gmail_deadlines() -> dict[str, Any]:
         raise HTTPException(status_code=401, detail=str(e))
 
 
+@app.get("/api/gmail/classify")
+def gmail_classify(max_results: int = 50) -> dict[str, Any]:
+    """Classify recent messages by category (recruiter, interview, deadline, etc.)."""
+    try:
+        messages, _ = gmail.list_messages(max_results=max_results)
+        classified = []
+        for m in messages:
+            cat = gmail.classify(m.from_addr, m.subject, m.snippet)
+            classified.append({
+                "id": m.id, "thread_id": m.thread_id, "from": m.from_addr,
+                "subject": m.subject, "snippet": m.snippet,
+                "date": m.internal_date.isoformat() if m.internal_date else None,
+                "labels": m.labels, "category": cat
+            })
+        return {"classified": classified}
+    except gmail.GmailNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+
+class PrepareReplyIn(BaseModel):
+    message_id: str
+
+
+@app.post("/api/gmail/prepare-reply")
+def gmail_prepare_reply(req: PrepareReplyIn) -> dict[str, Any]:
+    """Prepare a thread-aware reply skeleton (no send)."""
+    try:
+        return gmail.prepare_reply(req.message_id)
+    except gmail.GmailNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+
 # ---------------------------------------------------------------------------
 # Drafts + approval-gated send
 # ---------------------------------------------------------------------------
@@ -264,6 +300,21 @@ class ApprovalIn(BaseModel):
     body: str
 
 
+class LocalDraftIn(BaseModel):
+    to: str
+    subject: str
+    body: str
+    thread_id: str | None = None
+    source_message_id: str | None = None
+
+
+class LocalDraftUpdate(BaseModel):
+    to: str | None = None
+    subject: str | None = None
+    body: str | None = None
+    thread_id: str | None = None
+
+
 @app.post("/api/gmail/drafts")
 def gmail_draft(draft: DraftIn) -> dict[str, Any]:
     try:
@@ -278,6 +329,56 @@ def gmail_drafts(max_results: int = 25) -> dict[str, Any]:
         return {"drafts": gmail.list_drafts(max_results)}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+
+
+# =====================================================================
+# Local Drafts (saved in AEVRIT SQLite — NOT Gmail drafts)
+# =====================================================================
+
+@app.post("/api/drafts/local")
+def local_draft_create(draft: LocalDraftIn) -> dict[str, Any]:
+    """Create a local draft saved in AEVRIT SQLite (private, no Gmail API call)."""
+    return gmail.local_draft_create(
+        draft.to, draft.subject, draft.body, draft.thread_id, draft.source_message_id
+    )
+
+
+@app.get("/api/drafts/local")
+def local_draft_list() -> dict[str, Any]:
+    return {"drafts": gmail.local_draft_list()}
+
+
+@app.get("/api/drafts/local/{draft_id}")
+def local_draft_get(draft_id: int) -> dict[str, Any]:
+    result = gmail.local_draft_get(draft_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Local draft not found")
+    return result
+
+
+@app.patch("/api/drafts/local/{draft_id}")
+def local_draft_update(draft_id: int, patch: LocalDraftUpdate) -> dict[str, Any]:
+    result = gmail.local_draft_update(draft_id, **patch.model_dump(exclude_unset=True))
+    if not result:
+        raise HTTPException(status_code=404, detail="Local draft not found")
+    return result
+
+
+@app.delete("/api/drafts/local/{draft_id}")
+def local_draft_delete(draft_id: int) -> dict[str, Any]:
+    deleted = gmail.local_draft_delete(draft_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Local draft not found")
+    return {"deleted": True}
+
+
+@app.post("/api/drafts/local/{draft_id}/push-gmail")
+def local_draft_push_gmail(draft_id: int) -> dict[str, Any]:
+    """Push a local draft to Gmail as a real Gmail draft (requires OAuth)."""
+    result = gmail.local_draft_push_to_gmail(draft_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Local draft not found")
+    return result
 
 
 # ---------------------------------------------------------------------------
