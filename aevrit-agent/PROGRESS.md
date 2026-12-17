@@ -29,12 +29,21 @@
 2. **`backend/core/privacy.py`** — Reclassified all metadata-exposing tools as PRIVATE:
    - `gmail_list_messages`, `gmail_search_messages`, `gmail_summarize_inbox`, `gmail_classify_messages`, `gmail_extract_deadlines`, `gmail_list_drafts` → PRIVATE
    - Added synthetic fixtures for all PRIVATE tool types
-3. **`backend/main.py`** — Added `_apply_privacy_filter()` helper; applied to all Gmail read endpoints:
-   - `GET /api/gmail/messages`, `GET /api/gmail/threads/{id}`, `GET /api/gmail/messages/{id}`
-   - `GET /api/gmail/summary`, `GET /api/gmail/deadlines`, `GET /api/gmail/drafts`
-4. **`tests/security/test_privacy_boundary.py`** — Enabled the 3 skipped Phase 1 tests + added thread test; all pass
+3. **`tests/security/test_privacy_boundary.py`** — Enabled the 3 skipped Phase 1 tests + added thread test; all pass
 
-**Test Results:** 13 privacy tests pass (was 9 pass + 3 skip + 1 new)
+**Architecture correction (important):**
+An intermediate commit briefly applied the privacy filter to the Studio API
+endpoints (`GET /api/gmail/*`) as well. This was **reverted** as an
+architectural error: those endpoints serve the human's own inbox in the local
+Studio UI over loopback — the owner reading their own mail locally is not a
+cloud-exposure path, and filtering there would make the Smart Inbox show
+synthetic placeholders instead of real email (breaking requirement 3). The
+cloud-exposure boundary that matters is Hermes → MCP → Gemini, which is
+enforced inside `call_tool()` (`filter_tool_result`) before any tool result can
+reach the model — verified with synthetic canaries. The decision is documented
+in a comment block above the Gmail read APIs in `backend/main.py`.
+
+**Test Results:** 13 privacy tests pass; 50 security tests pass (2 documented P2 skips)
 
 ---
 

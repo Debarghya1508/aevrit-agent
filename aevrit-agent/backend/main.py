@@ -26,7 +26,6 @@ from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
 from backend.automation import workflows as flow_workflows
-from backend.core.privacy import filter_tool_result, DataSensitivity, get_tool_sensitivity, SyntheticFixtures
 
 SETTINGS = get_settings()
 
@@ -49,21 +48,6 @@ def _cleanup_human_sessions() -> None:
     expired_confirmations = [k for k, v in PENDING_HUMAN_CONFIRMATIONS.items() if now - v["created_at"] > MAX_HUMAN_CONFIRMATION_AGE]
     for k in expired_confirmations:
         PENDING_HUMAN_CONFIRMATIONS.pop(k, None)
-
-
-def _apply_privacy_filter(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
-    """Apply privacy filtering to Gmail API results when cloud processing is disabled.
-    
-    This ensures Studio API calls are also protected by the privacy middleware,
-    not just Hermes → MCP tool calls.
-    """
-    if not SETTINGS.allow_cloud_processing:
-        # Simulate the result structure expected by filter_tool_result
-        wrapper = {"ok": True, "result": result}
-        filtered = filter_tool_result(tool_name, wrapper)
-        # Extract the result from the filtered wrapper
-        return filtered.get("result", result)
-    return result
 
 
 def _resolve_gmail_account() -> str | None:
@@ -202,16 +186,29 @@ def gmail_disconnect() -> dict[str, Any]:
 
 # ---------------------------------------------------------------------------
 # Gmail read APIs (Studio Smart Inbox)
+#
+# PRIVACY BOUNDARY NOTE: These endpoints serve the human's own Studio UI over
+# loopback — the human reading their own inbox locally is NOT a cloud-exposure
+# path, so no synthetic filtering is applied here (filtering here would break
+# the Smart Inbox requirement while adding no privacy).
+#
+# The MODEL path is protected separately and strictly: every Gmail MCP tool
+# result passes through backend.core.privacy.filter_tool_result inside
+# call_tool() (see mcp_servers + backend/integrations/gmail/tools.py) BEFORE it
+# can reach Hermes → Gemini. With allow_cloud_processing=False (default),
+# PRIVATE tools (list/search/summary/classify/deadlines/drafts/message/thread/
+# prepare_reply) return synthetic fixtures and RESTRICTED tools (attachments)
+# are blocked entirely. This was verified with synthetic canaries.
 # ---------------------------------------------------------------------------
 
 @app.get("/api/gmail/messages")
 def gmail_messages(query: str = "", max_results: int = 25, page_token: str | None = None,
                    label: str | None = None) -> dict[str, Any]:
     """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
+    """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
     try:
         messages, next_token = gmail.list_messages(query=query, max_results=max_results, page_token=page_token, label=label)
-        result = {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
-        return _apply_privacy_filter("gmail_list_messages", result)
+        return {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -220,8 +217,7 @@ def gmail_messages(query: str = "", max_results: int = 25, page_token: str | Non
 def gmail_thread(thread_id: str) -> dict[str, Any]:
     """Full thread view for conversation threading."""
     try:
-        result = {"messages": gmail.get_thread(thread_id)}
-        return _apply_privacy_filter("gmail_get_thread", result)
+        return {"messages": gmail.get_thread(thread_id)}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
@@ -231,8 +227,7 @@ def gmail_thread(thread_id: str) -> dict[str, Any]:
 @app.get("/api/gmail/messages/{message_id}")
 def gmail_message(message_id: str) -> dict[str, Any]:
     try:
-        result = gmail.get_message(message_id)
-        return _apply_privacy_filter("gmail_get_message", result)
+        return gmail.get_message(message_id)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -240,8 +235,7 @@ def gmail_message(message_id: str) -> dict[str, Any]:
 @app.get("/api/gmail/summary")
 def gmail_summary(max_results: int = 10) -> dict[str, Any]:
     try:
-        result = gmail.summarize_inbox(max_results)
-        return _apply_privacy_filter("gmail_summarize_inbox", result)
+        return gmail.summarize_inbox(max_results)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -249,8 +243,7 @@ def gmail_summary(max_results: int = 10) -> dict[str, Any]:
 @app.get("/api/gmail/deadlines")
 def gmail_deadlines() -> dict[str, Any]:
     try:
-        result = {"deadlines": gmail.extract_deadlines()}
-        return _apply_privacy_filter("gmail_extract_deadlines", result)
+        return {"deadlines": gmail.extract_deadlines()}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -282,8 +275,7 @@ def gmail_draft(draft: DraftIn) -> dict[str, Any]:
 @app.get("/api/gmail/drafts")
 def gmail_drafts(max_results: int = 25) -> dict[str, Any]:
     try:
-        result = {"drafts": gmail.list_drafts(max_results)}
-        return _apply_privacy_filter("gmail_list_drafts", result)
+        return {"drafts": gmail.list_drafts(max_results)}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
