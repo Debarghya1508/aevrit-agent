@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     # Google Calendar OAuth (minimum read-only scope by default)
     calendar_scopes: str = "https://www.googleapis.com/auth/calendar.readonly"
 
+    # Social platform official-API credentials (all optional — companion mode by default)
+    whatsapp_phone_number_id: str = ""       # WhatsApp Business Cloud API Phone Number ID
+    whatsapp_access_token: str = ""          # WhatsApp System User access token
+    whatsapp_verify_token: str = ""          # Webhook hub.verify_token
+    instagram_client_id: str = ""            # Instagram Login app ID (Business/Creator)
+    instagram_client_secret: str = ""
+    linkedin_client_id: str = ""             # LinkedIn 'Share on LinkedIn' app client ID
+    linkedin_client_secret: str = ""
+
     # Security
     secret_key: str = "change-me-in-production"
     approval_expiry_minutes: int = 60

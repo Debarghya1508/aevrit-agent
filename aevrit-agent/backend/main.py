@@ -8,6 +8,9 @@ import json
 
 from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.approvals import service as approvals
@@ -28,6 +31,7 @@ from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
 from backend.automation import workflows as flow_workflows
+from backend.integrations.connect import social as social_connect
 from backend.memory import store as memory_store
 from backend.skills import manager as skills_manager
 
@@ -160,21 +164,9 @@ def integrations() -> dict[str, Any]:
     return {
         "gmail": gmail.connection_status(),
         "calendar": calendar_service.connection_status(),
-        "whatsapp": {
-            "connected": False,
-            "status": "companion_only",
-            "blocker": "WhatsApp Business Cloud API requires Meta Business verification; local companion drafting active.",
-        },
-        "linkedin": {
-            "connected": False,
-            "status": "companion_only",
-            "blocker": "LinkedIn restricts automated scraping/messaging; local JD analysis & outreach drafting active.",
-        },
-        "instagram": {
-            "connected": False,
-            "status": "companion_only",
-            "blocker": "Instagram Graph API requires eligible Business/Creator account + Meta app review; local caption & calendar drafts active.",
-        },
+        "whatsapp": social_connect.whatsapp_connection_status(),
+        "linkedin": social_connect.linkedin_connection_status(),
+        "instagram": social_connect.instagram_connection_status(),
     }
 
 
@@ -642,6 +634,7 @@ def _require_human_session(human_session: str | None = Cookie(default=None)) -> 
 # ---------------------------------------------------------------------------
 
 SENDS_ENABLED = False  # Fail-safe default: real sends disabled
+PUBLISHES_ENABLED = False  # Fail-safe default: social publishing (Instagram/LinkedIn) disabled
 
 @app.post("/api/approvals")
 def create_approval(req: ApprovalIn) -> dict[str, Any]:
@@ -1811,6 +1804,165 @@ def agent_send_message(session_id: str, req: ChatSendIn) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
     except HermesError as e:
         raise HTTPException(status_code=503, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Social platform authorized connections (WhatsApp / Instagram / LinkedIn)
+# ---------------------------------------------------------------------------
+
+class SocialCallbackIn(BaseModel):
+    code: str
+    state: str
+
+
+class WhatsAppSendIn(BaseModel):
+    to: str
+    body: str
+    approval_id: str | None = None
+
+
+class InstagramPublishIn(BaseModel):
+    user_id: str
+    image_url: str
+    caption: str
+    approval_id: str | None = None
+
+
+class LinkedInPostIn(BaseModel):
+    commentary: str
+    visibility: str = "CONNECTIONS"
+    approval_id: str | None = None
+
+
+@app.get("/api/connect/whatsapp/auth/status")
+def whatsapp_auth_status() -> dict[str, Any]:
+    return social_connect.whatsapp_connection_status()
+
+
+@app.get("/api/connect/whatsapp/webhook")
+def whatsapp_webhook_verify(
+    hub_mode: str = "",
+    hub_verify_token: str = "",
+    hub_challenge: str = "",
+) -> Any:
+    """Meta webhook verification endpoint (public HTTPS URL required in production)."""
+    challenge = social_connect.whatsapp_verify_webhook(
+        hub_mode, hub_verify_token, hub_challenge, SETTINGS.whatsapp_verify_token
+    )
+    if challenge is None:
+        raise HTTPException(status_code=403, detail="Webhook verification failed")
+    return PlainTextResponse(challenge)
+
+
+@app.post("/api/connect/whatsapp/send")
+def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
+    """Send WhatsApp text — requires active human approval session + SENDS_ENABLED.
+
+    Blocked by default: WhatsApp real sends require the same trustworthy human-approval
+    boundary as Gmail sends (still unqualified; see SECURITY.md limitation #1).
+    """
+    if not SENDS_ENABLED:
+        raise HTTPException(status_code=403, detail="WhatsApp sends disabled (SENDS_ENABLED=False)")
+    session_token = request.cookies.get("aevrit_human_session")
+    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
+        raise HTTPException(status_code=401, detail="Human session required")
+    try:
+        return social_connect.whatsapp_send_text(req.to, req.body)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {e}")
+
+
+@app.get("/api/connect/instagram/auth/start")
+def instagram_auth_start() -> dict[str, Any]:
+    try:
+        url, state = social_connect.instagram_build_authorization_url()
+        return {"authorization_url": url, "state": state}
+    except social_connect.SocialAuthError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/connect/instagram/auth/callback")
+def instagram_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
+    try:
+        return social_connect.instagram_exchange_code(req.code, req.state)
+    except social_connect.SocialAuthError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Instagram OAuth exchange failed: {e}")
+
+
+@app.get("/api/connect/instagram/auth/status")
+def instagram_auth_status() -> dict[str, Any]:
+    return social_connect.instagram_connection_status()
+
+
+@app.delete("/api/connect/instagram/auth")
+def instagram_disconnect() -> dict[str, Any]:
+    social_connect._forget("instagram")
+    return {"disconnected": True}
+
+
+@app.get("/api/connect/linkedin/auth/status")
+def linkedin_auth_status() -> dict[str, Any]:
+    return social_connect.linkedin_connection_status()
+
+
+@app.delete("/api/connect/linkedin/auth")
+def linkedin_disconnect() -> dict[str, Any]:
+    social_connect._forget("linkedin")
+    return {"disconnected": True}
+
+
+@app.post("/api/connect/instagram/publish")
+def instagram_publish(req: InstagramPublishIn, request: Request) -> dict[str, Any]:
+    """Publish Instagram media — requires human session + PUBLISHES_ENABLED (disabled by default)."""
+    if not PUBLISHES_ENABLED:
+        raise HTTPException(status_code=403, detail="Instagram publishing disabled (PUBLISHES_ENABLED=False)")
+    session_token = request.cookies.get("aevrit_human_session")
+    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
+        raise HTTPException(status_code=401, detail="Human session required")
+    try:
+        return social_connect.instagram_publish(req.user_id, req.image_url, req.caption)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Instagram publish failed: {e}")
+
+
+@app.get("/api/connect/linkedin/auth/start")
+def linkedin_auth_start() -> dict[str, Any]:
+    try:
+        url, state = social_connect.linkedin_build_authorization_url()
+        return {"authorization_url": url, "state": state}
+    except social_connect.SocialAuthError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/connect/linkedin/auth/callback")
+def linkedin_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
+    try:
+        return social_connect.linkedin_exchange_code(req.code, req.state)
+    except social_connect.SocialAuthError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {e}")
+
+
+@app.get("/api/connect/linkedin/auth/status")
+def linkedin_auth_status() -> dict[str, Any]:
+    return social_connect.linkedin_connection_status()
+
+
+@app.post("/api/connect/linkedin/post")
+def linkedin_post(req: LinkedInPostIn, request: Request) -> dict[str, Any]:
+    """Create a LinkedIn member post — requires human session + PUBLISHES_ENABLED (disabled by default)."""
+    if not PUBLISHES_ENABLED:
+        raise HTTPException(status_code=403, detail="LinkedIn publishing disabled (PUBLISHES_ENABLED=False)")
+    session_token = request.cookies.get("aevrit_human_session")
+    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
+        raise HTTPException(status_code=401, detail="Human session required")
+    try:
+        return social_connect.linkedin_create_post(req.commentary, req.visibility)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"LinkedIn post failed: {e}")
 
 
 @app.get("/api/agent/runtime")

@@ -9,6 +9,7 @@ interface PlatformStatus {
   connected: boolean
   status: string
   blocker?: string
+  account?: { username?: string; name?: string; account_type?: string }
 }
 
 interface WhatsAppDraft {
@@ -67,6 +68,7 @@ export default function Connect() {
   const [igHashtagsText, setIgHashtagsText] = useState('#ai #ml #buildinpublic')
   const [igDate, setIgDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [igCalendar, setIgCalendar] = useState<InstagramEntry[]>([])
+  const [oauthCallbackUrl, setOauthCallbackUrl] = useState('')
 
   const loadAll = useCallback(async () => {
     try {
@@ -251,13 +253,102 @@ export default function Connect() {
       </div>
 
       {/* Truthful Integration Status Banner */}
-      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
-        <Info size={15} className="shrink-0 mt-0.5 text-amber-300" />
+      <div className={`rounded-lg border p-3 text-xs flex items-start gap-2 ${
+        currentStatus?.connected
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+          : currentStatus?.status === 'authorization_required'
+            ? 'border-orange-500/30 bg-orange-500/10 text-orange-200'
+            : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+      }`}>
+        <Info size={15} className="shrink-0 mt-0.5" />
         <div>
-          <strong>Status: Disconnected / Companion Mode Only</strong>
+          <strong>
+            Status: {currentStatus?.connected ? `Connected (${currentStatus.status})` : (currentStatus?.status || 'disconnected')}
+          </strong>
           {currentStatus?.blocker && <span> — {currentStatus.blocker}</span>}
+          {currentStatus?.connected && activeTab === 'instagram' && currentStatus.account && (
+            <div className="mt-1 text-emerald-300">Connected as @{currentStatus.account.username} ({currentStatus.account.account_type})</div>
+          )}
+          {currentStatus?.connected && activeTab === 'linkedin' && currentStatus.account && (
+            <div className="mt-1 text-emerald-300">Connected as {currentStatus.account.name}</div>
+          )}
+          {activeTab === 'whatsapp' && !currentStatus?.connected && (
+            <div className="mt-1">
+              Official Cloud API path requires: Meta Business Portfolio → WhatsApp Business Account → Phone Number ID →
+              System User token (whatsapp_business_messaging) → public HTTPS webhook. Set AEVRIT_WHATSAPP_PHONE_NUMBER_ID,
+              AEVRIT_WHATSAPP_ACCESS_TOKEN, AEVRIT_WHATSAPP_VERIFY_TOKEN in <code>.env</code> to connect (sandbox test
+              number is free; personal-account bridges violate WhatsApp ToS).
+            </div>
+          )}
+          {activeTab === 'instagram' && !currentStatus?.connected && (
+            <div className="mt-1">
+              Official API path requires: Instagram Professional (Business/Creator) account + Meta app with
+              instagram_business_basic &amp; instagram_business_content_publish. Set AEVRIT_INSTAGRAM_CLIENT_ID /
+              AEVRIT_INSTAGRAM_CLIENT_SECRET, then click <em>Connect Instagram</em> (localhost redirect allowed in
+              Development Mode for app admins/testers).
+            </div>
+          )}
+          {activeTab === 'linkedin' && !currentStatus?.connected && (
+            <div className="mt-1">
+              Official API path requires: LinkedIn Developer App with self-serve 'Share on LinkedIn' (w_member_social)
+              + 'Sign In with LinkedIn using OpenID Connect'. Set AEVRIT_LINKEDIN_CLIENT_ID / AEVRIT_LINKEDIN_CLIENT_SECRET,
+              then click <em>Connect LinkedIn</em>. Job scraping, InMail and automated connection requests remain
+              unavailable via public API and are not implemented.
+            </div>
+          )}
         </div>
       </div>
+
+      {/* OAuth Connect Buttons (Instagram / LinkedIn) */}
+      {activeTab !== 'whatsapp' && (
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              setErr(null); setNotice(null)
+              try {
+                const r = await api.get<{ authorization_url: string }>(`/connect/${activeTab}/auth/start`)
+                window.open(r.authorization_url, '_blank')
+                setNotice(`Opened ${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} OAuth consent in a new tab. Complete consent, then paste the redirected localhost URL below.`)
+              } catch (e: any) { setErr(e?.message || String(e)) }
+            }}
+            className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2"
+          >
+            Connect {activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'}
+          </button>
+          <input value={oauthCallbackUrl} onChange={e => setOauthCallbackUrl(e.target.value)}
+            placeholder="Paste redirected http://localhost:8766/callback?code=…&state=… URL"
+            className="flex-1 rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-xs outline-none focus:border-indigo-400" />
+          <button
+            onClick={async () => {
+              setErr(null); setNotice(null)
+              try {
+                const u = new URL(oauthCallbackUrl.trim())
+                const code = u.searchParams.get('code')
+                const state = u.searchParams.get('state')
+                if (!code || !state) throw new Error('Redirect URL must contain code & state parameters')
+                await api.post(`/connect/${activeTab}/auth/callback`, { code, state })
+                setOauthCallbackUrl('')
+                setNotice(`${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} connected. Token stored locally (ACL-hardened).`)
+                await loadAll()
+              } catch (e: any) { setErr(e?.message || String(e)) }
+            }}
+            disabled={!oauthCallbackUrl.trim()}
+            className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-xs px-3 py-2 disabled:opacity-40"
+          >
+            Complete Connection
+          </button>
+          {currentStatus?.connected && (
+            <button
+              onClick={async () => {
+                try { await api.del(`/connect/${activeTab}/auth`); await loadAll() } catch (e: any) { setErr(e?.message || String(e)) }
+              }}
+              className="rounded-lg border border-white/15 text-xs px-3 py-2 text-slate-300"
+            >
+              Disconnect
+            </button>
+          )}
+        </div>
+      )}
 
       {err && <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm p-3">{err}</div>}
       {notice && <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3">{notice}</div>}

@@ -1,8 +1,8 @@
 # AEVRIT — Progress Tracker
 
-**Phase:** Phase 8 — Product Qualification & Delivery (Qualified Checkpoint)  
+**Phase:** Phase 9 — Live Social Integration Milestone (Authorized API Layers)  
 **Date:** 2026-12-18  
-**Status:** ✅ Phase 8 Complete — **Verdict B: Ready for a controlled demo with documented limitations**
+**Status:** ✅ Phase 9 Complete — authorized WhatsApp/Instagram/LinkedIn connection layers implemented (disconnected until user provides app credentials); companion drafting preserved; sends & publishing disabled
 
 ---
 
@@ -15,6 +15,19 @@
 - **External Writes:** `SENDS_ENABLED=False` and `CALENDAR_WRITES_ENABLED=False` enforced
 
 ---
+
+## Phase 9 Summary (Live Social Integrations)
+
+### 1. Authorized Social Integration Layer (`backend/integrations/connect/social.py`, `backend/main.py`) ✅
+- **WhatsApp Business Cloud API:** `whatsapp_connection_status()` verifies Phone Number ID via `graph.facebook.com/v23.0`, `whatsapp_verify_webhook()` implements Meta webhook verification, `whatsapp_send_text()` is approval-gated (`SENDS_ENABLED=False` → `403`), and `/api/connect/whatsapp/webhook` handles `hub.challenge` verification. Personal accounts are NOT supported by the Cloud API; unofficial bridges (whatsapp-web.js/Baileys) violate ToS and are NOT implemented.
+- **Instagram Graph API (Instagram Login):** `instagram_build_authorization_url()` (`instagram_business_basic` + `instagram_business_content_publish`), `/api/connect/instagram/auth/{start,callback,status}` + `DELETE .../auth`, `instagram_publish()` 2-step container flow, and truthful status (`companion_only` → `connected` with @username). Personal accounts unsupported (Basic Display API retired Dec 2024).
+- **LinkedIn ('Share on LinkedIn'):** `linkedin_build_authorization_url()` (`w_member_social` + OpenID Connect), member URN resolution via `/v2/userinfo`, `/api/connect/linkedin/auth/{start,callback,status}` + `DELETE .../auth`, `linkedin_create_post()` via `/rest/posts` (approval-gated `PUBLISHES_ENABLED=False` → `403`). Job scraping, InMail and automated connection invitations remain NOT available via public API and are NOT implemented.
+- **Configuration:** New optional `.env` keys (`AEVRIT_WHATSAPP_PHONE_NUMBER_ID`, `AEVRIT_WHATSAPP_ACCESS_TOKEN`, `AEVRIT_WHATSAPP_VERIFY_TOKEN`, `AEVRIT_INSTAGRAM_CLIENT_ID/SECRET`, `AEVRIT_LINKEDIN_CLIENT_ID/SECRET`); tokens persist under isolated `AEVRIT_TOKEN_DIR` (ACL-hardened, never in Git/logs).
+- **Connect UI (`frontend/src/pages/Connect.tsx`):** Truthful status banner (`Connected`/`authorization_required`/`companion_only` + exact blocker), OAuth **Connect Instagram/LinkedIn** buttons with redirected-URL completion, and Disconnect controls; existing manual drafting flows preserved.
+
+### 2. Verification Evidence ✅
+- `tests/unit/test_social_integrations.py` — **8/8 passed**: sends/publishes disabled by default, companion blocker text, Meta webhook verification (`403` wrong token, `200` challenge echo), WhatsApp send blocked without human session, Instagram/LinkedIn OAuth state + mocked exchange → connected → disconnect, publish endpoints `403` by default, real-token isolation.
+- Full suite: **107 passed, 2 skipped, 2 deselected (`live_hermes`), 0 failed** (13.26 s); frontend production build passed (1.17 s, 2,242 modules).
 
 ## Phase 8 Summary (Qualification & Delivery)
 
