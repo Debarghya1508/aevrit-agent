@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | **Aevrit Core (Hermes)** | **Live** | Hermes CLI `v1.0.5` (`%LOCALAPPDATA%\hermes\bin\hermes.exe`) | N/A | Multi-turn `--resume`, `live-system guard` documented; streaming not supported |
 | **Aevrit Mail (Gmail)** | **Live (Read & Draft)** | Google OAuth (`gmail.readonly`, `gmail.compose`) | **Disabled** (`SENDS_ENABLED=False`) | Testing-mode refresh tokens expire every 7 days; real sends blocked in code |
-| **Google Calendar** | **Disconnected by default** (Mocked & unit-tested) | Separate OAuth (`calendar.readonly`) | **Disabled** (`CALENDAR_WRITES_ENABLED=False`) | User has not yet completed live browser OAuth consent; local `.ics` & editable drafts work offline |
+| **Google Calendar** | **Live (Read-Only)** | Separate OAuth (`calendar.readonly` as `rik.deb1508@gmail.com`) | **Disabled** (`CALENDAR_WRITES_ENABLED=False`) | Connected cleanly; local `.ics` & editable drafts active |
 | **Aevrit Career** | **Live (Local) + Permitted Feeds** | Local SQLite + Gmail/public JSON/RSS/manual | **Disabled** (no auto-apply) | Verified-fact `.docx` tailoring (A14 guard); no LinkedIn scraping |
 | **Aevrit Memory & Skills** | **Live (Local SQLite + `SKILL.md`)** | Local SQLite + `%LOCALAPPDATA%\hermes` skills | **Blocked** (skills cannot grant permissions) | Supports `predefined_handler`, `procedure_loaded`, and `hermes_session_executed` |
 | **Aevrit Flow (Scheduler)** | **Live (APScheduler Single Authority)** | Local SQLite (`hermes cron` = 0 jobs) | **Disabled** (local drafts only) | Jobs cannot run while laptop is powered off or asleep |

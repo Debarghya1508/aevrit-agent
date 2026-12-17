@@ -22,6 +22,9 @@ def token_path() -> Path:
     return Path(get_settings().token_dir) / "calendar_token.json"
 
 
+_PENDING_FLOWS: dict[str, Flow] = {}
+
+
 def _flow(state: str | None = None, scopes: list[str] | None = None) -> Flow:
     try:
         secret = load_client_secret()
@@ -29,6 +32,7 @@ def _flow(state: str | None = None, scopes: list[str] | None = None) -> Flow:
         raise CalendarAuthError(str(exc)) from exc
     client = {"web": {
         "client_id": secret["client_id"],
+        "client_secret": secret.get("client_secret", ""),
         "auth_uri": secret["auth_uri"],
         "token_uri": secret["token_uri"],
         "redirect_uris": [OAUTH_REDIRECT],
@@ -47,11 +51,12 @@ def build_authorization_url(state: str | None = None, include_write_scope: bool 
     url, state = flow.authorization_url(
         access_type="offline", include_granted_scopes="false", prompt="consent"
     )
+    _PENDING_FLOWS[state] = flow
     return url, state
 
 
 def exchange_code(code: str, state: str) -> dict[str, Any]:
-    flow = _flow(state)
+    flow = _PENDING_FLOWS.pop(state, None) or _flow(state)
     flow.fetch_token(code=code)
     creds = flow.credentials
     _persist(creds)

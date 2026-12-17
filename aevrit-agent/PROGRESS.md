@@ -126,7 +126,7 @@
 ---
 
 ## Remaining Blockers
-- **Live Google Calendar OAuth consent:** User has not yet completed browser OAuth consent for `calendar.readonly`; live event reads remain gated until user authorizes, and live writes remain disabled (`CALENDAR_WRITES_ENABLED=False`).
+- **Live Google Calendar OAuth:** Completed by user (`rik.deb1508@gmail.com`, `calendar.readonly` connected); live writes remain disabled (`CALENDAR_WRITES_ENABLED=False`).
 - **Social Live APIs:** Meta Business verification / LinkedIn API restrictions keep WhatsApp, LinkedIn, and Instagram in local companion mode.
 - **Local Background Execution:** Scheduled jobs cannot run while the laptop is powered off, asleep, or stopped (missed jobs follow each job's `missed_policy` on restart).
 

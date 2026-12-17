@@ -47,9 +47,10 @@ class Settings(BaseSettings):
     # Privacy controls
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
 
-    # Generated documents & Hermes project skills directories
+    # Generated documents, tokens & Hermes project skills directories
     documents_dir: Path = BASE_DIR / "data" / "documents"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
+    token_dir: Path = BASE_DIR / "secrets" / "tokens"
 
     @property
     def gmail_scope_list(self) -> list[str]:
@@ -58,10 +59,6 @@ class Settings(BaseSettings):
     @property
     def calendar_scope_list(self) -> list[str]:
         return [s.strip() for s in self.calendar_scopes.split(",") if s.strip()]
-
-    @property
-    def token_dir(self) -> Path:
-        return BASE_DIR / "secrets" / "tokens"
 
 
 @lru_cache

@@ -21,6 +21,7 @@ from backend.database.models import (
 )
 from backend.database.session import init_db, session_scope
 from backend.integrations.calendar import auth as calendar_auth, service as calendar_service
+from backend.integrations.gmail import service as gmail_service
 from backend.main import app
 from backend.memory import store as memory_store
 from backend.skills import manager as skills_manager
@@ -131,7 +132,8 @@ def test_calendar_mocked_events_timezone_reminders_drafts_and_blocked_write(monk
 
     # Unauthorized write blocked (401 without human session, 403 even with human session)
     assert client.post(f"/api/calendar/drafts/{did}/approve-create").status_code == 401
-    client.post("/api/human/session/init")
+    monkeypatch.setattr(gmail_service, "connection_status", lambda: {"connected": True, "email": "synth@example.com"})
+    assert client.post("/api/human/session/init").status_code == 200
     assert client.post(f"/api/calendar/drafts/{did}/approve-create").status_code == 403
 
     assert client.delete(f"/api/calendar/drafts/{did}").json()["deleted"] is True
