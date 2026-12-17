@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     hermes_default_model: str = "gemini-3.5-flash-lite"
 
     # Privacy controls
-    allow_cloud_processing: bool = True
+    allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
 
     @property
     def gmail_scope_list(self) -> list[str]:

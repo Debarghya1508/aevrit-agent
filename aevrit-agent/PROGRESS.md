@@ -1,23 +1,44 @@
-# AEVRIT — Phase 2 Progress Tracker
+# AEVRIT — Progress Tracker
 
-**Phase:** Agent Core and Multi-turn Chat  
+**Phase:** Phase 3 — Smart Mail (Privacy Boundary Hardening Complete)  
 **Start Date:** 2026-12-17 Evening  
-**Status:** Implementation complete, verified checkpoint
+**Status:** Privacy boundary hardened; Smart Inbox workflow ready for qualification
 
 ---
 
 ## Current State (Verified)
 
 ### Git Status
-- **Current HEAD:** `f31c0d3` (Phase 2: Multi-turn chat fix, pushed)
-- **Previous:** `ab1efde` (Phase 1 checkpoint, pushed)
-- **Before that:** `a264cc2` (P0: SENDS_ENABLED=False fail-safe)
+- **Current HEAD:** `096e64e` (Phase 2: Multi-turn chat continuity, pushed)
+- **Phase 3 work:** Privacy boundary hardening (ready for commit)
 
 ### Hermes Installation
 - **Location:** `%LOCALAPPDATA%\hermes\bin\hermes.exe`
 - **Status:** ✅ INSTALLED - Hermes Agent v1.0.5 (2026.9.24) stable
 - **Model:** gemini-3.5-flash-lite (default)
-- **Verified:** 2026-12-17 via `hermes.exe --version`
+
+### Phase 3 Privacy Boundary Hardening ✅ COMPLETE
+
+**Problem identified:** 
+1. `allow_cloud_processing` defaulted to `True` (fail-open)
+2. Gmail list/search/summary tools classified as PUBLIC, exposing sender/subject/snippet
+3. Studio API endpoints (GET /api/gmail/*) bypassed the privacy middleware entirely
+
+**Fixes applied:**
+1. **`backend/core/configuration.py`** — `allow_cloud_processing: bool = False` (fail-closed default)
+2. **`backend/core/privacy.py`** — Reclassified all metadata-exposing tools as PRIVATE:
+   - `gmail_list_messages`, `gmail_search_messages`, `gmail_summarize_inbox`, `gmail_classify_messages`, `gmail_extract_deadlines`, `gmail_list_drafts` → PRIVATE
+   - Added synthetic fixtures for all PRIVATE tool types
+3. **`backend/main.py`** — Added `_apply_privacy_filter()` helper; applied to all Gmail read endpoints:
+   - `GET /api/gmail/messages`, `GET /api/gmail/threads/{id}`, `GET /api/gmail/messages/{id}`
+   - `GET /api/gmail/summary`, `GET /api/gmail/deadlines`, `GET /api/gmail/drafts`
+4. **`tests/security/test_privacy_boundary.py`** — Enabled the 3 skipped Phase 1 tests + added thread test; all pass
+
+**Test Results:** 13 privacy tests pass (was 9 pass + 3 skip + 1 new)
+
+---
+
+## Phase 2 Summary (Reference)
 
 ### Multi-turn Context Verification ✅ PASSED
 
@@ -29,36 +50,15 @@ Turn 1: "My secret project codename is NEON-CANARY-2026-12-17"
 
 Turn 2: "What is my secret project codename?" (with --resume <session_id>)
         Output: "Your secret project codename is NEON-CANARY-2026-12-17." ✅ CONTEXT RETAINED
-        Same Session ID confirmed ✅
 ```
 
 **Persistence across backend restart:**
 ```
-Turn 1 (new session): "My test token is ALPHA-777"
-        Session ID: local-<sha256>
-Turn 2 (same session): "What is my test token?" → "Your test token is ALPHA-777." ✅
-
-Backend RESTART (uvicorn stopped and restarted)
-
-Turn 3 (resume same session_id): "What is my test token?"
-        Output: "Your test token is ALPHA-777." ✅ PERSISTED
+Turn 1: "My test token is ALPHA-777" → Turn 2 recall ✅
+Backend RESTART → Turn 3 recall ✅ PERSISTED
 ```
 
-### Implementation Summary
-
-**Files Modified (committed in f31c0d3):**
-1. `backend/core/hermes_client.py` — Uses `hermes chat -q` + `--resume <session_id>`; robust output parsing (strips ANSI, banners, reasoning traces, session metadata)
-2. `backend/core/agent_service.py` — Passes `hermes_session_id` from ChatSession, persists returned session ID
-3. `backend/database/models.py` — Added `hermes_session_id` column to ChatSession
-4. `backend/database/session.py` — Idempotent `ALTER TABLE` migration in `init_db()` for `hermes_session_id`
-5. `backend/main.py` — Added `DELETE /api/agent/sessions/{session_id}` endpoint
-6. `frontend/src/pages/AgentChat.tsx` — Delete button (Trash2 icon) per session with confirmation modal; `api.del()` call
-
-**Test Results:** 64 passed, 5 skipped (same 5 Phase 3 placeholders)
-
----
-
-## Phase 2 Acceptance Criteria — All Met
+### Phase 2 Acceptance Criteria — All Met
 
 | Criterion | Status | Evidence |
 |-----------|--------|----------|
@@ -66,11 +66,10 @@ Turn 3 (resume same session_id): "What is my test token?"
 | Multi-turn context verified | ✅ | Canary test + restart persistence test |
 | Session continuity verified | ✅ | API returns Hermes session ID; context survives restart |
 | Session delete endpoint + UI | ✅ | `DELETE /api/agent/sessions/{id}` + Trash2 button with modal |
-| Privacy middleware preserved | ✅ | All 11 security tests pass |
+| Privacy middleware preserved | ✅ | All 13 privacy tests pass |
 | SENDS_ENABLED=False | ✅ | Enforced in running backend |
 | No simulated tool activity | ✅ | Real Hermes CLI output only |
-| Streaming not claimed | ✅ | Synchronous `subprocess.run()` used |
-| Fail-closed on unauthorized provider | ✅ | Privacy middleware blocks RESTRICTED tools |
+| Fail-closed on unauthorized provider | ✅ | `allow_cloud_processing=False` default |
 
 ---
 
@@ -79,30 +78,32 @@ Turn 3 (resume same session_id): "What is my test token?"
 ### ✅ Working (Verified)
 - Session CRUD operations (create, list, get, delete)
 - Message persistence in SQLite with Hermes session ID linkage
-- API endpoints functional (Hermes installed)
 - Multi-turn context continuity (verified via unique canaries)
-- Privacy middleware blocks private Gmail data at tool boundary
+- Privacy middleware blocks private Gmail data at BOTH boundaries:
+  - Hermes → MCP tool calls (filter_tool_result in call_tool)
+  - Studio → FastAPI Gmail endpoints (_apply_privacy_filter)
 - SENDS_ENABLED=False enforced (no real email sends)
 - Frontend UI renders, manages sessions, and supports deletion
-- All backend tests pass (64 passed, 5 skipped)
+- All security tests pass (49 security tests, 13 privacy)
 
 ### ⏳ Blocked / Deferred
 - Streaming output — Hermes v1.0.5 CLI doesn't support streaming mode
 - Tool call visibility in UI — requires Hermes streaming or structured output
-- Real Gmail integration — requires user OAuth authorization (Phase 3)
+- Real Gmail integration — requires user OAuth authorization
 - Follow-up workflow — Phase 4 (Career Autopilot)
 
 ---
 
-## Phase 1 Security Tests (Reference)
+## Phase 1/2 Security Tests (Reference)
 
-| Test | Status | Phase 3 |
-|------|--------|---------|
-| `test_no_automated_path_to_real_send` | ✅ Pass (SENDS_ENABLED=False) | — |
-| `test_trustworthy_human_channel_required_for_send` | Skipped | P2 |
-| `test_gmail_get_message_body_redacted_when_cloud_disabled` | ✅ Pass | — |
-| `test_gmail_get_attachment_blocked_when_cloud_disabled` | ✅ Pass | — |
-| `test_synthetic_fixture_returned_for_development` | ✅ Pass | — |
+| Test | Status | Notes |
+|------|--------|-------|
+| `test_no_automated_path_to_real_send` | Skipped | Documented limitation: cookie spoofable; SENDS_ENABLED=False mitigates |
+| `test_trustworthy_human_channel_required_for_send` | Skipped | Requires WebAuthn/out-of-band (P2) |
+| `test_gmail_get_message_body_redacted_when_cloud_disabled` | ✅ Pass | Privacy middleware verified |
+| `test_gmail_get_thread_blocked_when_cloud_disabled` | ✅ Pass | NEW in Phase 3 |
+| `test_gmail_get_attachment_blocked_when_cloud_disabled` | ✅ Pass | RESTRICTED blocked |
+| `test_synthetic_fixture_returned_for_development` | ✅ Pass | Fixtures verified |
 
 ---
 
@@ -115,6 +116,9 @@ cd C:\Users\rikde\Desktop\AEVRIT Agent\aevrit-agent
 
 # Security tests only
 .\.venv\Scripts\python.exe -m pytest tests/security/ -v
+
+# Privacy tests
+.\.venv\Scripts\python.exe -m pytest tests/security/test_privacy_boundary.py -v
 
 # Unit tests (Hermes client parsing)
 .\.venv\Scripts\python.exe -m pytest tests/unit/test_hermes_client.py -v
@@ -132,9 +136,11 @@ curl -X DELETE http://localhost:8000/api/agent/sessions/{id}
 
 ---
 
-## Next Phase (Phase 3 — Smart Mail)
+## Next Steps (Phase 3 — Smart Mail Continuation)
 
-- Gmail OAuth authorization (user-initiated)
-- Live inbox classification and deadline extraction
-- Approval Centre draft creation and review
-- MCP tool integration with privacy middleware (verified)
+- [ ] Smart Inbox UI qualification through Studio (browser test)
+- [ ] Synthetic email workflow test (find → view → extract → draft → save)
+- [ ] Draft persistence across backend restart
+- [ ] Deadline extraction with source references
+- [ ] Recruiter/internship categorization in UI
+- [ ] Final Phase 3 checkpoint commit

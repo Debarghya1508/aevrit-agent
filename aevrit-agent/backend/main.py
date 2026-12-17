@@ -26,6 +26,7 @@ from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
 from backend.automation import workflows as flow_workflows
+from backend.core.privacy import filter_tool_result, DataSensitivity, get_tool_sensitivity, SyntheticFixtures
 
 SETTINGS = get_settings()
 
@@ -48,6 +49,21 @@ def _cleanup_human_sessions() -> None:
     expired_confirmations = [k for k, v in PENDING_HUMAN_CONFIRMATIONS.items() if now - v["created_at"] > MAX_HUMAN_CONFIRMATION_AGE]
     for k in expired_confirmations:
         PENDING_HUMAN_CONFIRMATIONS.pop(k, None)
+
+
+def _apply_privacy_filter(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Apply privacy filtering to Gmail API results when cloud processing is disabled.
+    
+    This ensures Studio API calls are also protected by the privacy middleware,
+    not just Hermes → MCP tool calls.
+    """
+    if not SETTINGS.allow_cloud_processing:
+        # Simulate the result structure expected by filter_tool_result
+        wrapper = {"ok": True, "result": result}
+        filtered = filter_tool_result(tool_name, wrapper)
+        # Extract the result from the filtered wrapper
+        return filtered.get("result", result)
+    return result
 
 
 def _resolve_gmail_account() -> str | None:
@@ -194,7 +210,8 @@ def gmail_messages(query: str = "", max_results: int = 25, page_token: str | Non
     """Paginated message list with filters. Supports: is:unread, is:important, category:primary, etc."""
     try:
         messages, next_token = gmail.list_messages(query=query, max_results=max_results, page_token=page_token, label=label)
-        return {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
+        result = {"messages": [m.__dict__ for m in messages], "next_page_token": next_token}
+        return _apply_privacy_filter("gmail_list_messages", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -203,7 +220,8 @@ def gmail_messages(query: str = "", max_results: int = 25, page_token: str | Non
 def gmail_thread(thread_id: str) -> dict[str, Any]:
     """Full thread view for conversation threading."""
     try:
-        return {"messages": gmail.get_thread(thread_id)}
+        result = {"messages": gmail.get_thread(thread_id)}
+        return _apply_privacy_filter("gmail_get_thread", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
@@ -213,7 +231,8 @@ def gmail_thread(thread_id: str) -> dict[str, Any]:
 @app.get("/api/gmail/messages/{message_id}")
 def gmail_message(message_id: str) -> dict[str, Any]:
     try:
-        return gmail.get_message(message_id)
+        result = gmail.get_message(message_id)
+        return _apply_privacy_filter("gmail_get_message", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -221,7 +240,8 @@ def gmail_message(message_id: str) -> dict[str, Any]:
 @app.get("/api/gmail/summary")
 def gmail_summary(max_results: int = 10) -> dict[str, Any]:
     try:
-        return gmail.summarize_inbox(max_results)
+        result = gmail.summarize_inbox(max_results)
+        return _apply_privacy_filter("gmail_summarize_inbox", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -229,7 +249,8 @@ def gmail_summary(max_results: int = 10) -> dict[str, Any]:
 @app.get("/api/gmail/deadlines")
 def gmail_deadlines() -> dict[str, Any]:
     try:
-        return {"deadlines": gmail.extract_deadlines()}
+        result = {"deadlines": gmail.extract_deadlines()}
+        return _apply_privacy_filter("gmail_extract_deadlines", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -261,7 +282,8 @@ def gmail_draft(draft: DraftIn) -> dict[str, Any]:
 @app.get("/api/gmail/drafts")
 def gmail_drafts(max_results: int = 25) -> dict[str, Any]:
     try:
-        return {"drafts": gmail.list_drafts(max_results)}
+        result = {"drafts": gmail.list_drafts(max_results)}
+        return _apply_privacy_filter("gmail_list_drafts", result)
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
 

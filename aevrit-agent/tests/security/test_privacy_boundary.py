@@ -180,27 +180,97 @@ class TestPrivacyBoundaryCurrentBehavior:
 
 
 class TestPrivacyBoundaryAfterFix:
-    """Tests that will verify the Phase 1 fix works.
+    """Tests that verify the privacy middleware fix works.
     
-    These are the DESIRED behavior after implementing privacy middleware.
-    They will FAIL currently and should PASS after the fix.
+    These tests verify that when allow_cloud_processing=False:
+    - Private Gmail data is redacted/replaced with synthetic fixtures
+    - Attachments are blocked entirely
+    - Synthetic fixtures are returned for development
     """
     
-    @pytest.mark.skip(reason="Phase 1 fix not yet implemented")
     def test_gmail_get_message_body_redacted_when_cloud_disabled(self, mock_gmail_message):
-        """AFTER FIX: gmail_get_message returns redacted body when allow_cloud_processing=False."""
-        # This test will be enabled after privacy middleware is implemented
-        pass
+        """PRIVATE tools return synthetic fixtures when cloud processing is disabled."""
+        from backend.core.privacy import filter_tool_result
+        
+        mock_result = {
+            "ok": True,
+            "result": {
+                "id": "msg_private_123",
+                "thread_id": "thread_456",
+                "from": "hr@company.com",
+                "to": "user@gmail.com",
+                "subject": "Confidential: Offer Details",
+                "snippet": "Your SSN is 123-45-6789...",
+                "body": "Your SSN is 123-45-6789 and salary is $150,000",
+            }
+        }
+        
+        # When cloud processing is disabled (default), filter should return synthetic
+        filtered = filter_tool_result("gmail_get_message", mock_result)
+        
+        assert filtered["ok"] is True
+        assert "SSN" not in filtered["result"]["body"]
+        assert "SYNTHETIC" in filtered["result"]["body"]
 
-    @pytest.mark.skip(reason="Phase 1 fix not yet implemented")
+    def test_gmail_get_thread_blocked_when_cloud_disabled(self):
+        """PRIVATE tools return synthetic fixtures for threads."""
+        from backend.core.privacy import filter_tool_result
+        
+        mock_result = {
+            "ok": True,
+            "result": [
+                {"id": "msg1", "from": "hr@company.com", "subject": "Confidential: Offer", 
+                 "body": "SSN: 123-45-6789"},
+            ]
+        }
+        
+        filtered = filter_tool_result("gmail_get_thread", mock_result)
+        
+        assert filtered["ok"] is True
+        assert all("SSN" not in str(msg.get("body", "")) for msg in filtered["result"])
+
     def test_gmail_get_attachment_blocked_when_cloud_disabled(self, mock_attachment):
-        """AFTER FIX: gmail_get_attachment returns error/blocked when allow_cloud_processing=False."""
-        pass
+        """RESTRICTED tools (attachments) are blocked when cloud processing is disabled."""
+        from backend.core.privacy import filter_tool_result
+        
+        import base64
+        sensitive_content = b"%PDF-1.4\nSSN: 123-45-6789"
+        encoded = base64.b64encode(sensitive_content).decode("ascii")
+        
+        mock_result = {
+            "ok": True,
+            "result": {
+                "data": encoded,
+                "size": len(sensitive_content),
+                "filename": "resume.pdf"
+            }
+        }
+        
+        filtered = filter_tool_result("gmail_get_attachment", mock_result)
+        
+        # Should be blocked (ok=False)
+        assert filtered["ok"] is False
+        assert filtered.get("error") == "privacy_blocked"
 
-    @pytest.mark.skip(reason="Phase 1 fix not yet implemented")
     def test_synthetic_fixture_returned_for_development(self):
-        """AFTER FIX: When cloud processing disabled, synthetic fixtures returned for dev."""
-        pass
+        """Verify synthetic fixtures are returned for PRIVATE tools when cloud is disabled."""
+        from backend.core.privacy import _get_synthetic_for_tool
+        
+        # Test various PRIVATE tools return synthetic data
+        message_fixture = _get_synthetic_for_tool("gmail_get_message")
+        assert "SYNTHETIC" in message_fixture.get("body", "")
+        
+        thread_fixture = _get_synthetic_for_tool("gmail_get_thread")
+        assert len(thread_fixture) > 0
+        
+        summary_fixture = _get_synthetic_for_tool("gmail_summarize_inbox")
+        assert "INBOX" in str(summary_fixture.get("categories", {}))
+        
+        classify_fixture = _get_synthetic_for_tool("gmail_classify_messages")
+        assert "classified" in classify_fixture
+        
+        deadlines_fixture = _get_synthetic_for_tool("gmail_extract_deadlines")
+        assert "SYNTHETIC" in deadlines_fixture.get("note", "")
 
 
 class TestToolSensitivityClassification:

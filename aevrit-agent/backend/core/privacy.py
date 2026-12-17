@@ -18,20 +18,21 @@ class DataSensitivity(Enum):
 
 
 # Tool sensitivity classification
+# NOTE: List/search tools can expose sender, subject, snippet — treat as private
 TOOL_SENSITIVITY = {
-    "gmail_connection_status": DataSensitivity.PUBLIC,
-    "gmail_list_messages": DataSensitivity.PUBLIC,
-    "gmail_search_messages": DataSensitivity.PUBLIC,
-    "gmail_get_message": DataSensitivity.PRIVATE,        # Returns full body
-    "gmail_get_thread": DataSensitivity.PRIVATE,         # Returns full bodies
-    "gmail_get_attachment": DataSensitivity.RESTRICTED,  # Binary content
-    "gmail_summarize_inbox": DataSensitivity.PUBLIC,
-    "gmail_classify_messages": DataSensitivity.PUBLIC,
-    "gmail_extract_deadlines": DataSensitivity.PUBLIC,
-    "gmail_create_draft": DataSensitivity.PUBLIC,        # Creates draft, no read
-    "gmail_list_drafts": DataSensitivity.PUBLIC,
-    "gmail_prepare_reply": DataSensitivity.PRIVATE,      # Reads original message
-    "gmail_request_send_approval": DataSensitivity.PUBLIC,
+    "gmail_connection_status": DataSensitivity.PUBLIC,      # Just connected/disconnected
+    "gmail_list_messages": DataSensitivity.PRIVATE,        # Metadata with sender/subject/snippet
+    "gmail_search_messages": DataSensitivity.PRIVATE,      # Metadata with sender/subject/snippet
+    "gmail_get_message": DataSensitivity.PRIVATE,          # Full body
+    "gmail_get_thread": DataSensitivity.PRIVATE,           # Full bodies
+    "gmail_get_attachment": DataSensitivity.RESTRICTED,    # Binary content
+    "gmail_summarize_inbox": DataSensitivity.PRIVATE,      # Classifications + snippets
+    "gmail_classify_messages": DataSensitivity.PRIVATE,    # Classifications + snippets
+    "gmail_extract_deadlines": DataSensitivity.PRIVATE,    # Extracts from private content
+    "gmail_create_draft": DataSensitivity.PUBLIC,          # Creates draft, no read
+    "gmail_list_drafts": DataSensitivity.PRIVATE,          # May expose sender/subject
+    "gmail_prepare_reply": DataSensitivity.PRIVATE,        # Reads original message
+    "gmail_request_send_approval": DataSensitivity.PUBLIC,   # Request only
 }
 
 
@@ -55,11 +56,12 @@ class SyntheticFixtures:
         }
     
     @staticmethod
-    def gmail_thread(thread_id: str = "thread_synthetic") -> list[dict[str, Any]]:
+    def gmail_threads(thread_id: str = "thread_synthetic") -> list[dict[str, Any]]:
+        """Synthetic thread response."""
         return [{
             "id": "msg_synthetic_1",
             "thread_id": thread_id,
-            "from_addr": "hr@example.com",
+            "from": "hr@example.com",
             "to": "user@gmail.com",
             "subject": "Synthetic: Job Opportunity",
             "snippet": "We are excited...",
@@ -67,6 +69,64 @@ class SyntheticFixtures:
             "labels": ["INBOX"],
             "has_attachments": False,
         }]
+    
+    @staticmethod
+    def gmail_messages_list() -> dict[str, Any]:
+        """Synthetic message list response (metadata)."""
+        return {
+            "messages": [
+                {"id": "msg_1", "thread_id": "thread_1", "snippet": "[SYNTHETIC] Interview follow-up"},
+                {"id": "msg_2", "thread_id": "thread_2", "snippet": "[SYNTHETIC] Job application received"},
+            ],
+            "nextPageToken": None,
+            "resultSizeEstimate": 2,
+        }
+    
+    @staticmethod
+    def gmail_search_results(query: str = "internship") -> dict[str, Any]:
+        """Synthetic search results response."""
+        return {
+            "messages": [
+                {"id": "msg_1", "thread_id": "thread_1", "snippet": f"[SYNTHETIC] Result for '{query}'"},
+            ],
+            "resultSizeEstimate": 1,
+        }
+    
+    @staticmethod
+    def gmail_inbox_summary() -> dict[str, Any]:
+        """Synthetic inbox summary response."""
+        return {
+            "categories": {"INBOX": 10, "CATEGORY_PERSONAL": 2, "CATEGORY_UPDATES": 1},
+            "total_messages": 13,
+            "unread_count": 3,
+            "important_count": 5,
+        }
+    
+    @staticmethod
+    def gmail_classification() -> dict[str, Any]:
+        """Synthetic classification response."""
+        return {
+            "classified": [
+                {"id": "msg_1", "category": "intern_opportunity", "confidence": 0.95},
+            ],
+            "categories_seen": ["intern_opportunity", "newsletter", "transaction"],
+        }
+    
+    @staticmethod
+    def gmail_deadlines() -> dict[str, Any]:
+        """Synthetic deadline extraction response."""
+        return {
+            "deadlines": [],
+            "note": "[SYNTHETIC: Cloud processing disabled]",
+        }
+    
+    @staticmethod
+    def gmail_drafts_list() -> dict[str, Any]:
+        """Synthetic draft list response."""
+        return {
+            "drafts": [],
+            "note": "[SYNTHETIC: Cloud processing disabled]",
+        }
     
     @staticmethod
     def gmail_attachment() -> dict[str, Any]:
@@ -146,11 +206,23 @@ def _get_synthetic_for_tool(tool_name: str) -> Any:
     if tool_name == "gmail_get_message":
         return fixtures.gmail_message()
     elif tool_name == "gmail_get_thread":
-        return fixtures.gmail_thread()
+        return fixtures.gmail_threads()
     elif tool_name == "gmail_get_attachment":
         return fixtures.gmail_attachment()
     elif tool_name == "gmail_prepare_reply":
         return fixtures.gmail_prepare_reply()
+    elif tool_name == "gmail_list_messages":
+        return fixtures.gmail_messages_list()
+    elif tool_name == "gmail_search_messages":
+        return fixtures.gmail_search_results()
+    elif tool_name == "gmail_summarize_inbox":
+        return fixtures.gmail_inbox_summary()
+    elif tool_name == "gmail_classify_messages":
+        return fixtures.gmail_classification()
+    elif tool_name == "gmail_extract_deadlines":
+        return fixtures.gmail_deadlines()
+    elif tool_name == "gmail_list_drafts":
+        return fixtures.gmail_drafts_list()
     
     # Default synthetic response
     return {"synthetic": True, "message": f"Synthetic result for {tool_name}"}
