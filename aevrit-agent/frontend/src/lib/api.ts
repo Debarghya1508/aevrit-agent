@@ -23,6 +23,11 @@ export const api = {
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
 
+// Types for API requests
+export interface HumanSessionInitReq {
+  gmail_status: GmailStatus
+}
+
 export interface GmailStatus {
   connected: boolean
   email?: string
