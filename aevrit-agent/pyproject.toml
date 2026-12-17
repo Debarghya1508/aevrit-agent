@@ -107,6 +107,10 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+addopts = "-m 'not live_hermes'"
+markers = [
+    "live_hermes: live Hermes CLI qualification tests separated from the ordinary suite",
+]
 
 [tool.alembic]
 script_location = "migrations"

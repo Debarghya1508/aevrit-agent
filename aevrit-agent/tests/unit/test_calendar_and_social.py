@@ -207,3 +207,135 @@ def test_memory_unapproval_sync_and_skill_execution_modes(monkeypatch):
     r_fail = client.post(f"/api/skills/{sid}/execute", json={"use_hermes": True})
     assert r_fail.status_code == 503
     assert "blocked/failed" in r_fail.json()["detail"]
+
+
+async def test_calendar_oauth_state_pkce_refresh_and_reconnect(monkeypatch):
+    import json
+    from pathlib import Path
+    from backend.main import SENDS_ENABLED
+    from mcp_servers.productivity_tools import server as prod_mcp
+
+    assert calendar_service.CALENDAR_WRITES_ENABLED is False
+    assert SENDS_ENABLED is False
+
+    client = TestClient(app)
+
+    # 1. Invalid / unknown state rejected cleanly
+    bad_cb = client.post("/api/calendar/auth/callback", json={"code": "fake-code", "state": "invalid-state"})
+    assert bad_cb.status_code == 400
+    assert "Invalid or expired Calendar OAuth state" in bad_cb.json()["detail"]
+
+    # 2. Mock client secret + Flow for start -> callback (PKCE state preserved & single-use)
+    monkeypatch.setattr(
+        calendar_auth,
+        "load_client_secret",
+        lambda: {
+            "client_id": "synth-client-id",
+            "client_secret": "synth-client-secret",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        },
+    )
+
+    class _FakeFlow:
+        def __init__(self, state_val: str):
+            self.state = state_val
+            self.redirect_uri = None
+            self.code_verifier = "synth-pkce-verifier"
+            self.credentials = type(
+                "Creds",
+                (),
+                {
+                    "token": "synth-access-1",
+                    "refresh_token": "synth-refresh-1",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synth-client-id",
+                    "client_secret": "synth-client-secret",
+                    "scopes": [calendar_auth.CALENDAR_READONLY_SCOPE],
+                },
+            )()
+
+        def authorization_url(self, **kwargs):
+            return f"https://accounts.google.com/o/oauth2/auth?state={self.state}", self.state
+
+        def fetch_token(self, code: str):
+            assert code == "synth-auth-code"
+
+    monkeypatch.setattr(calendar_auth.Flow, "from_client_config", lambda *a, **kw: _FakeFlow(kw.get("state") or "synth-state-1"))
+
+    started = client.post("/api/calendar/auth/start", json={"include_write_scope": False})
+    assert started.status_code == 200
+    state_val = started.json()["state"]
+    assert state_val in calendar_auth._PENDING_FLOWS
+
+    cb_ok = client.post("/api/calendar/auth/callback", json={"code": "synth-auth-code", "state": state_val})
+    assert cb_ok.status_code == 200
+    assert cb_ok.json()["has_refresh_token"] is True
+    assert calendar_auth.token_path().exists()
+
+    # Replaying consumed state fails
+    replay = client.post("/api/calendar/auth/callback", json={"code": "synth-auth-code", "state": state_val})
+    assert replay.status_code == 400
+
+    # 3. Token refresh behaviour: expired token with refresh_token refreshes & persists
+    tok_file = calendar_auth.token_path()
+    data = json.loads(tok_file.read_text(encoding="utf-8"))
+    data["token"] = ""
+    tok_file.write_text(json.dumps(data), encoding="utf-8")
+
+    refreshed = {"called": False}
+
+    def _fake_refresh(self, request):
+        refreshed["called"] = True
+        self.token = "synth-refreshed-access-2"
+
+    monkeypatch.setattr(calendar_auth.Credentials, "refresh", _fake_refresh)
+    creds = calendar_auth.get_credentials()
+    assert refreshed["called"] is True
+    assert creds is not None and creds.token == "synth-refreshed-access-2"
+    assert json.loads(tok_file.read_text(encoding="utf-8"))["token"] == "synth-refreshed-access-2"
+
+    # Expired token WITHOUT refresh_token returns None (disconnected)
+    data["token"] = ""
+    data["refresh_token"] = None
+    tok_file.write_text(json.dumps(data), encoding="utf-8")
+    assert calendar_auth.get_credentials() is None
+
+    # 4. Disconnect & Reconnect behaviour (writes still disabled)
+    disc = client.delete("/api/calendar/auth")
+    assert disc.status_code == 200
+    assert not tok_file.exists()
+    assert client.get("/api/calendar/auth/status").json()["connected"] is False
+
+    started2 = client.post("/api/calendar/auth/start", json={"include_write_scope": False}).json()
+    cb2 = client.post("/api/calendar/auth/callback", json={"code": "synth-auth-code", "state": started2["state"]})
+    assert cb2.status_code == 200
+    assert tok_file.exists()
+    assert calendar_service.CALENDAR_WRITES_ENABLED is False
+    blocked_mcp = await prod_mcp.call_tool("calendar_create_event", {"title": "Should Block", "event_date": "2026-12-25", "start_time": "10:00"})
+    assert blocked_mcp.get("ok") is False or blocked_mcp.get("blocked") is True
+    # Clean up test token so subsequent tests start disconnected
+    client.delete("/api/calendar/auth")
+
+
+async def test_synthetic_demo_cannot_access_real_tokens_even_when_regular_instance_connected():
+    from pathlib import Path
+    from backend.core.configuration import BASE_DIR, get_settings
+    from backend.integrations.gmail import tools as gmail_tools
+    from mcp_servers.productivity_tools import server as prod_mcp
+
+    # Confirm test token_dir is isolated away from production secrets/tokens
+    prod_token_dir = BASE_DIR / "secrets" / "tokens"
+    assert Path(get_settings().token_dir).resolve() != prod_token_dir.resolve()
+
+    # Even if regular instance tokens exist on disk, isolated synthetic demo reports disconnected
+    if (prod_token_dir / "calendar_token.json").exists():
+        assert not calendar_auth.token_path().exists()
+    assert gmail_service.connection_status()["connected"] is False
+    assert calendar_service.connection_status()["connected"] is False
+
+    # And with cloud processing disabled & isolated token_dir, MCP tools never access real tokens
+    g_res = await gmail_tools.call_tool("gmail_list_messages", {"max_results": 3})
+    assert g_res["ok"] is False and g_res["error"] == "gmail_not_authorized"
+    c_res = await prod_mcp.call_tool("calendar_list_events", {"days": 7})
+    assert c_res.get("ok") is True and "SYNTHETIC" in str(c_res["result"])

@@ -69,7 +69,7 @@ cd frontend; npm.cmd run build
 ## Troubleshooting
 
 - **`py` not recognized / `python` opens Microsoft Store:** Use `& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv`.
-- **`hermes` exits with `live-system guard` during `pytest`:** Hermes v1.0.5 blocks opening production `state.db` when `PYTEST_CURRENT_TEST` is inherited. `TestRunPrompt` in `tests/unit/test_hermes_client.py` sets `HERMES_STATE_DB_GUARD_BYPASS=1` only for live CLI verification.
+- **`hermes` exits with `live-system guard` during `pytest`:** Hermes v1.0.5 blocks opening production `state.db` when `PYTEST_CURRENT_TEST` is inherited, while an empty isolated `HERMES_HOME` triggers a runtime bootstrap without model auth. Live CLI tests are separated into `tests/live_qualification/test_hermes_live.py` (`@pytest.mark.live_hermes`) and excluded from the ordinary isolated suite (`-m 'not live_hermes'`).
 - **Background jobs did not run overnight:** Local APScheduler jobs cannot run while your Windows laptop is powered off, asleep, or stopped. Missed runs are handled per each job's `missed_policy` (`skip`, `run_once`, `catch_up`) on backend startup.
 
 ## Documentation

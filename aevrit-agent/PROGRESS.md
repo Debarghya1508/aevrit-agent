@@ -18,9 +18,9 @@
 
 ## Phase 8 Summary (Qualification & Delivery)
 
-### 1. Hermes Gateway Reliability Root Cause Fixed (`tests/unit/test_hermes_client.py`, `backend/core/hermes_client.py`) ✅
-- **Root Cause:** Hermes v1.0.5's `live-system guard` detects `PYTEST_CURRENT_TEST` in the inherited environment when `pytest` launches `hermes.exe`, raising `RuntimeError` (`exit 1`) before serving.
-- **Fix:** `hermes_client.py` now captures trailing `stdout` error lines when `stderr` is empty, and `TestRunPrompt` sets `HERMES_STATE_DB_GUARD_BYPASS=1` for its two live CLI tests (removing `pytest.skip` masking). Result: **11/11 passed in `test_hermes_client.py`**.
+### 1. Hermes Gateway Isolation & Live Qualification Separation (`tests/live_qualification/test_hermes_live.py`, `pyproject.toml`) ✅
+- **Root Cause & Isolation Finding:** Hermes v1.0.5's `live-system guard` blocks opening production `state.db` when `PYTEST_CURRENT_TEST` is inherited, while pointing `HERMES_HOME` at an empty temp directory triggers a multi-minute runtime bootstrap without model provider credentials.
+- **Resolution:** Removed `HERMES_STATE_DB_GUARD_BYPASS=1`; separated `TestLiveHermesCLI` into `tests/live_qualification/test_hermes_live.py` (`@pytest.mark.live_hermes`, deselected from ordinary suite via `addopts = "-m 'not live_hermes'"` in `pyproject.toml`). Ordinary `pytest` isolates `AEVRIT_DATABASE_URL`, `AEVRIT_DOCUMENTS_DIR`, `AEVRIT_HERMES_SKILLS_DIR`, `AEVRIT_TOKEN_DIR`, and `AEVRIT_HERMES_HOME` in `tests/conftest.py`.
 
 ### 2. Clean-Checkout Qualification & Windows Launcher (`scripts/start_aevrit.ps1`, `.gitignore`) ✅
 - Cloned a clean checkout to `%TEMP%\aevrit_clean_checkout` without copying secrets: `pip install -e .` succeeded, backend started on `:8010` (`/api/health` OK, Gmail/Calendar cleanly `not_authorized`).
@@ -108,7 +108,7 @@
 
 | Check | Scope | Observed Result |
 |-------|-------|-----------------|
-| Full pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **99 passed, 2 skipped, 0 failed** (74.37 s) — includes live `TestRunPrompt` passing |
+| Ordinary isolated pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **99 passed, 2 skipped, 2 deselected, 0 failed** (13.91 s) — includes Calendar OAuth state/PKCE/refresh/reconnect + real-token isolation tests |
 | Frontend production build | `npm.cmd run build` (`tsc -b && vite build`) | **Passed** in 514 ms (2,242 modules) |
 | Phase 8 Clean-Checkout Install | `%TEMP%\aevrit_clean_checkout` (`pip install -e .`, `npm ci && npm run build`, `:8010` startup) | **Passed** (no secrets copied; fixed `.gitignore` for `tsconfig.*.json`) |
 | Phase 8 Studio UI Journeys A–H + Restart | `http://localhost:5173/` on isolated `%TEMP%\aevrit_phase8_ui\phase8_ui.db` | **All 8 journeys + restart persistence PASSED** |
