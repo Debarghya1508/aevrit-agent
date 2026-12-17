@@ -17,7 +17,7 @@ from backend.career import discovery as career_discovery
 from backend.career import applications as career_applications
 from backend.career import profile as career_profile
 from backend.career import ranking as career_ranking
-from backend.database.models import Opportunity, OpportunityScore, UserPreference, SkillRecord
+from backend.database.models import Opportunity, OpportunityScore, UserPreference, SkillRecord, ConnectDraft, ConnectHistory, ConnectCalendar
 from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
@@ -788,6 +788,109 @@ def skills_candidates() -> dict[str, Any]:
                 unique.append(c)
         
         return {"candidates": unique[:10]}
+
+
+# ---------------------------------------------------------------------------
+# Aevrit Connect — Companion workflow persistence
+# ---------------------------------------------------------------------------
+
+from backend.database.models import ConnectDraft, ConnectHistory, ConnectCalendar
+from sqlalchemy import select
+
+
+class WhatsAppDraftIn(BaseModel):
+    id: str
+    contact: str
+    body: str
+    tone: str
+    created: str
+
+
+@app.get("/api/connect/whatsapp/drafts")
+def connect_whatsapp_drafts() -> dict[str, Any]:
+    with session_scope() as session:
+        drafts = session.execute(
+            select(ConnectDraft).where(ConnectDraft.platform == 'whatsapp')
+            .order_by(ConnectDraft.created_at.desc())
+        ).scalars().all()
+        return {"drafts": [{"id": d.id, "contact": d.contact, "body": d.body, "tone": d.tone, "created": d.created_at.isoformat() if d.created_at else None} for d in drafts]}
+
+
+@app.post("/api/connect/whatsapp/drafts")
+def connect_whatsapp_drafts_create(req: WhatsAppDraftIn) -> dict[str, Any]:
+    with session_scope() as session:
+        draft = ConnectDraft(
+            id=req.id,
+            platform='whatsapp',
+            contact=req.contact,
+            body=req.body,
+            tone=req.tone,
+            created_at=req.created,
+        )
+        session.add(draft)
+        return {"saved": True, "id": req.id}
+
+
+class LinkedInHistoryIn(BaseModel):
+    jobTitle: str
+    company: str
+    draft: str
+    created: str
+
+
+@app.get("/api/connect/linkedin/history")
+def connect_linkedin_history() -> dict[str, Any]:
+    with session_scope() as session:
+        history = session.execute(
+            select(ConnectHistory).where(ConnectHistory.platform == 'linkedin')
+            .order_by(ConnectHistory.created_at.desc())
+        ).scalars().all()
+        return {"history": [{"jobTitle": h.job_title, "company": h.company, "draft": h.draft, "created": h.created_at.isoformat() if h.created_at else None} for h in history]}
+
+
+@app.post("/api/connect/linkedin/history")
+def connect_linkedin_history_create(req: LinkedInHistoryIn) -> dict[str, Any]:
+    with session_scope() as session:
+        record = ConnectHistory(
+            platform='linkedin',
+            job_title=req.jobTitle,
+            company=req.company,
+            draft=req.draft,
+            created_at=req.created,
+        )
+        session.add(record)
+        return {"saved": True}
+
+
+class InstagramCalendarIn(BaseModel):
+    date: str
+    caption: str
+    hashtags: list[str]
+    status: str
+
+
+@app.get("/api/connect/instagram/calendar")
+def connect_instagram_calendar() -> dict[str, Any]:
+    with session_scope() as session:
+        cal = session.execute(
+            select(ConnectCalendar).where(ConnectCalendar.platform == 'instagram')
+            .order_by(ConnectCalendar.date)
+        ).scalars().all()
+        return {"calendar": [{"date": c.date, "caption": c.caption, "hashtags": c.hashtags, "status": c.status} for c in cal]}
+
+
+@app.post("/api/connect/instagram/calendar")
+def connect_instagram_calendar_create(req: InstagramCalendarIn) -> dict[str, Any]:
+    with session_scope() as session:
+        entry = ConnectCalendar(
+            platform='instagram',
+            date=req.date,
+            caption=req.caption,
+            hashtags=req.hashtags,
+            status=req.status,
+        )
+        session.add(entry)
+        return {"saved": True}
 
 
 # ---------------------------------------------------------------------------

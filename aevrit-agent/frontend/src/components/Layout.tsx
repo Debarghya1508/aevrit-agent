@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type GmailStatus } from '../lib/api'
-import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban, BookOpen } from 'lucide-react'
+import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban, BookOpen, Settings as SettingsIcon } from 'lucide-react'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: Brain },
@@ -10,10 +10,11 @@ const NAV = [
   { id: 'career', label: 'Career', icon: Briefcase },
   { id: 'kanban', label: 'Pipeline', icon: Kanban },
   { id: 'skills', label: 'Skills', icon: BookOpen },
-  { id: 'approvals', label: 'Approval Centre', icon: Shield },
-  { id: 'memory', label: 'Memory Explorer', icon: Brain },
-  { id: 'flow', label: 'Aevrit Flow', icon: Workflow },
-  { id: 'connect', label: 'Aevrit Connect', icon: Users },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon },
+  { id: 'approvals', label: 'Approvals', icon: Shield },
+  { id: 'memory', label: 'Memory', icon: Brain },
+  { id: 'flow', label: 'Flow', icon: Workflow },
+  { id: 'connect', label: 'Connect', icon: Users },
 ] as const
 
 export type PageId = (typeof NAV)[number]['id']

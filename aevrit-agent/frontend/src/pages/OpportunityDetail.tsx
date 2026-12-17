@@ -1,9 +1,9 @@
 /** Career — Opportunity detail page with notes, docs, follow-ups */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { api } from '../lib/api'
 import {
-  Calendar, FileText, Bell, Clock, Star, X, ChevronLeft, Loader2, 
-  Download, Copy, Edit, Trash2, AlertCircle, CheckCircle, MessageSquare, Send
+  Calendar, FileText, Clock, Star, ChevronLeft, Loader2, 
+  Download, Copy, MessageSquare, Send, AlertCircle
 } from 'lucide-react'
 
 interface Opportunity {
@@ -38,31 +38,29 @@ interface Document {
   created_at: string
 }
 
-interface Deadline {
-  id?: number
-  title: string
-  company?: string | null
-  deadline?: string | null
-  days_remaining?: number
-  is_overdue?: boolean
-}
+/* Location icon component */
+const MapPinIcon = () => (
+  <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20 16v-7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v7"></path>
+    <path d="M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6"></path>
+  </svg>
+)
 
 export default function OpportunityDetail({ opportunityId, onBack }: { opportunityId: number; onBack: () => void }) {
   const [opportunity, setOpportunity] = useState<Opportunity | null>(null)
   const [application, setApplication] = useState<ApplicationItem | null>(null)
   const [documents, setDocuments] = useState<Document[]>([])
-  const [deadlines, setDeadlines] = useState<Deadline[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, _setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
-  const loadOpportunity = useCallback(async () => {
+  useCallback(async () => {
     try {
       const res = await api.get<{ opportunity: Opportunity }>(`/career/opportunities/${opportunityId}`)
       setOpportunity(res.opportunity)
     } catch (e) {
       setErr(String(e))
     }
-  }, [opportunityId])
+  }, [opportunityId])()
 
   const loadApplication = useCallback(async () => {
     try {
@@ -79,26 +77,6 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
       setDocuments(res.documents || [])
     } catch { /* */ }
   }, [opportunityId, opportunity])
-
-  const loadDeadlines = useCallback(async () => {
-    try {
-      const res = await api.get<{ deadlines: Deadline[] }>('/gmail/deadlines')
-      setDeadlines(res.deadlines.filter(d => d.title?.toLowerCase().includes((opportunity?.title || '').toLowerCase())).slice(0, 5))
-    } catch { /* */ }
-  }, [opportunity])
-
-  useEffect(() => {
-    setLoading(true)
-    loadOpportunity().finally(() => setLoading(false))
-  }, [loadOpportunity])
-
-  useEffect(() => {
-    if (opportunity) {
-      loadApplication()
-      loadDocuments()
-      loadDeadlines()
-    }
-  }, [opportunity, loadApplication, loadDocuments, loadDeadlines])
 
   const handleStatusChange = useCallback(async (newStatus: string) => {
     if (!application) return
@@ -148,7 +126,7 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
   const handleGenerateResume = useCallback(async () => {
     if (!opportunity) return
     try {
-      const res = await api.post<{ document: any }>('/documents/resume', { opportunity_id: opportunityId })
+      await api.post('/documents/resume', { opportunity_id: opportunityId })
       loadDocuments()
     } catch (e) {
       setErr(String(e))
@@ -168,7 +146,7 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
   const handlePrepareReply = useCallback(async () => {
     if (!opportunity?.application_url) return
     try {
-      const res = await api.post('/gmail/reply/prepare', { message_id: 'new-application' })
+      await api.post('/gmail/reply/prepare', { message_id: 'new-application' })
     } catch (e) {
       setErr(String(e))
     }
@@ -185,7 +163,7 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
   if (!opportunity) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center text-slate-500">
-        <X size={48} className="mb-3" />
+        <AlertCircle size={48} className="mb-3" />
         <p>{err || 'Opportunity not found'}</p>
         <button onClick={onBack} className="mt-4 px-4 py-2 rounded-lg bg-indigo-500/20 text-indigo-300">
           Back to Pipeline
@@ -194,11 +172,23 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
     )
   }
 
-  const daysLeft = opportunity.deadline
+  const daysLeft: number | null = opportunity.deadline
     ? Math.ceil((new Date(opportunity.deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
     : null
-
   const isOverdue = daysLeft !== null && daysLeft < 0
+  const deadlineIcon = daysLeft === null ? (
+    <Calendar size={14} className="text-slate-500" />
+  ) : isOverdue ? (
+    <AlertCircle size={14} className="text-red-400" />
+  ) : daysLeft === 0 ? (
+    <Clock size={14} className="text-amber-400" />
+  ) : daysLeft < 7 ? (
+    <Calendar size={14} className="text-amber-400" />
+  ) : (
+    <Calendar size={14} className="text-emerald-400" />
+  )
+  const deadlineText = daysLeft === null ? 'No deadline' : daysLeft < 0 ? `Overdue by ${Math.abs(daysLeft)} days` : daysLeft === 0 ? 'Due today!' : `${daysLeft} days remaining`
+  const deadlineColor = daysLeft === null ? 'text-slate-500' : isOverdue ? 'text-red-400' : daysLeft === 0 ? 'text-amber-400' : 'text-emerald-300'
 
   return (
     <div className="flex flex-col h-full">
@@ -222,20 +212,14 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
           <div className="grid gap-2 sm:grid-cols-2 text-sm">
             {opportunity.location && (
               <div className="flex items-center gap-2 text-slate-300">
-                <MapPin size={14} className="text-slate-500" /> {opportunity.location}
+                <MapPinIcon /> {opportunity.location}
               </div>
             )}
             {opportunity.deadline && (
               <div className="flex items-center gap-2">
-                {isOverdue ? (
-                  <AlertCircle size={14} className="text-red-400" />
-                ) : daysLeft === 0 ? (
-                  <Clock size={14} className="text-amber-400" />
-                ) : (
-                  <Calendar size={14} className={daysLeft < 7 ? "text-amber-400" : "text-emerald-400"} />
-                )}
-                <span className={isOverdue ? "text-red-400" : daysLeft === 0 ? "text-amber-400" : "text-emerald-300"}>
-                  {daysLeft < 0 ? `Overdue by ${Math.abs(daysLeft)} days` : daysLeft === 0 ? 'Due today!' : `${daysLeft} days remaining`}
+                {deadlineIcon}
+                <span className={deadlineColor}>
+                  {deadlineText}
                 </span>
               </div>
             )}
@@ -371,5 +355,3 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
     </div>
   )
 }
-
-const MapPin = (size: { size?: number }) => <svg width={size.size || 16} height={size.size || 16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 16v-7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v7"></path><path d="M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6"></path></svg>

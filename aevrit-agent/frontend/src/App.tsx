@@ -7,6 +7,7 @@ import Mail from './pages/Mail'
 import Career from './pages/Career'
 import CareerKanban from './pages/CareerKanban'
 import SkillsLibrary from './pages/SkillsLibrary'
+import Settings from './pages/Settings'
 import Flow from './pages/Flow'
 import Memory from './pages/Memory'
 import Connect from './pages/Connect'
@@ -23,6 +24,7 @@ export default function App() {
       {page === 'career' && <Career />}
       {page === 'kanban' && <CareerKanban />}
       {page === 'skills' && <SkillsLibrary />}
+      {page === 'settings' && <Settings />}
       {page === 'approvals' && <Mail />}
       {page === 'memory' && <Memory />}
       {page === 'flow' && <Flow />}

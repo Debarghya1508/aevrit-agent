@@ -232,6 +232,40 @@ class ActivityLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class ConnectDraft(Base):
+    """Saved drafts for companion workflows (WhatsApp, etc.)."""
+    __tablename__ = "connect_drafts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)    # whatsapp | linkedin | instagram
+    contact: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    tone: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class ConnectHistory(Base):
+    """Outreach history for LinkedIn."""
+    __tablename__ = "connect_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)    # linkedin
+    job_title: Mapped[str] = mapped_column(String(255))
+    company: Mapped[str] = mapped_column(String(255))
+    draft: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class ConnectCalendar(Base):
+    """Content calendar for Instagram."""
+    __tablename__ = "connect_calendar"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)    # instagram
+    date: Mapped[str] = mapped_column(String(16), index=True)        # YYYY-MM-DD
+    caption: Mapped[str] = mapped_column(Text)
+    hashtags: Mapped[list] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(32), default="scheduled")  # scheduled | posted
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ChatSession(Base):
     """Agent Chat conversation session (Hermes-backed)."""
     __tablename__ = "chat_sessions"
