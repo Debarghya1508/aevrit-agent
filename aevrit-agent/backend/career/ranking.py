@@ -4,6 +4,7 @@ Initial engineering defaults (sum to 1.0):
   skill_alignment 0.30 | interest_alignment 0.25 | eligibility 0.20 |
   experience_relevance 0.10 | location 0.10 | deadline_urgency 0.05
 """
+import re
 from datetime import datetime, timezone
 from typing import Any
 from sqlalchemy import select
@@ -19,9 +20,49 @@ DEFAULT_WEIGHTS = {
 
 DEFAULT_INTERESTS = [
     "artificial intelligence", "machine learning", "deep learning", "natural language processing",
-    "large language models", "retrieval-augmented generation", "agentic ai", "computer vision",
-    "data science", "research", "applied ai", "llm",
+    "nlp", "large language models", "retrieval-augmented generation", "rag", "agentic ai",
+    "ai agents", "computer vision", "data science", "research", "applied ai", "llm", "llms",
 ]
+
+
+def build_ranking_profile(facts: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
+    """Build structured ranking + eligibility profile from verified facts only."""
+    if facts is None:
+        from backend.career import profile as career_profile
+        facts = career_profile.verified_profile()
+
+    edu_facts = facts.get("education", {})
+    edu_text = " ".join(edu_facts.values())
+    degree = edu_facts.get("degree") or edu_text
+    grad_year = edu_facts.get("graduation_year")
+    if not grad_year:
+        m = re.search(r"\b(20[2-9]\d)\b", edu_text)
+        if m:
+            grad_year = m.group(1)
+
+    prefs = facts.get("preference", {})
+    extra_interests: list[str] = []
+    pref_locations: list[str] = []
+    for k, v in prefs.items():
+        kl = k.lower()
+        if "location" in kl:
+            pref_locations.extend(p.strip() for p in v.split(",") if p.strip())
+        elif "interest" in kl:
+            extra_interests.extend(i.strip() for i in v.split(",") if i.strip())
+        else:
+            pref_locations.append(v)
+
+    return {
+        "skills": list(facts.get("skill", {}).values()) or list(facts.get("skill", {}).keys()),
+        "interests": list(dict.fromkeys([*DEFAULT_INTERESTS, *extra_interests])),
+        "preferred_locations": pref_locations,
+        "experience_keywords": list(facts.get("experience", {}).keys()) + list(facts.get("project", {}).keys()),
+        "education": {
+            "degree": degree,
+            "graduation_year": grad_year,
+            "final_year": str(edu_facts.get("final_year", "")).lower() in {"true", "1", "yes"},
+        },
+    }
 
 
 def get_effective_weights() -> dict[str, float]:
@@ -60,7 +101,7 @@ def score_opportunity(opportunity: dict[str, Any], profile: dict[str, Any],
     text_l = text.lower()
 
     req_skills = _norm(opportunity.get("required_skills") or [])
-    all_text_tokens = set(re.findall(r"[a-z][a-z0-9\+\#\.]+", text_l)) if (re := __import__("re")) else set()
+    all_text_tokens = set(re.findall(r"[a-z][a-z0-9\+\#\.]+", text_l))
 
     # --- Skill alignment (0..1): required skills present in profile + text overlap
     matched = sorted(user_skills & req_skills) if req_skills else sorted(
@@ -69,13 +110,15 @@ def score_opportunity(opportunity: dict[str, Any], profile: dict[str, Any],
     if req_skills:
         skill_score = len(matched) / max(len(req_skills), 1)
     else:
-        # No explicit skill list: infer from profile tokens present in text
         hits = [s for s in user_skills if s in text_l]
         skill_score = min(1.0, len(hits) / 5) if user_skills else 0.0
         matched = sorted(hits)
 
     # --- Interest alignment (0..1)
-    interest_hits = [i for i in interests if i in text_l or i in all_text_tokens]
+    interest_hits = [
+        i for i in interests
+        if (i in text_l if len(i) > 3 else i in all_text_tokens)
+    ]
     interest_score = min(1.0, len(interest_hits) / 3)
 
     # --- Eligibility (0 / 0.5 unknown / 1 confirmed eligible)
@@ -140,19 +183,36 @@ def score_opportunity(opportunity: dict[str, Any], profile: dict[str, Any],
     if days_left is not None and days_left >= 0:
         reasons.append(f"{days_left} day(s) until deadline")
 
+    uncertainties: list[str] = list(el.get("uncertainties", []))
+    missing_fields: list[str] = []
+    for field_name, label in (
+        ("location", "Location unknown"),
+        ("deadline", "Deadline unknown"),
+        ("application_url", "Application URL missing"),
+        ("required_skills", "Required skills not explicitly listed"),
+    ):
+        val = opportunity.get(field_name)
+        if not val or (isinstance(val, list) and len(val) == 0):
+            missing_fields.append(label)
+
     concerns: list[str] = []
     if missing:
         concerns.append(f"Missing skills: {', '.join(missing[:8])}")
     if el["eligible"] is None:
-        concerns.append("Eligibility not confirmed from listing")
+        concerns.append("Eligibility uncertain — verify requirements before applying")
     concerns.extend(el["blockers"])
 
-    suggested = "Shortlist and prepare application" if total >= 0.6 and el["eligible"] is not False else (
-        "Review eligibility concerns" if el["eligible"] is None else "Likely ineligible — archive or skip"
+    suggested = "Shortlist and prepare application" if total >= 0.55 and el["eligible"] is not False else (
+        "Review eligibility & uncertainties" if el["eligible"] is not False else "Likely ineligible — reject or archive"
     )
 
     return {
         "total": round(total, 4),
+        "eligible": el["eligible"],
+        "eligibility_reasons": el["reasons"],
+        "eligibility_blockers": el["blockers"],
+        "uncertainties": uncertainties,
+        "missing_fields": missing_fields,
         "components": {
             "skill_alignment": round(skill_score, 4),
             "interest_alignment": round(interest_score, 4),
@@ -183,19 +243,9 @@ def rank(opportunities: list[dict[str, Any]], profile: dict[str, Any],
 
 def rank_opportunities(opportunity_ids: list[int] | None = None) -> list[dict[str, Any]]:
     from backend.career import discovery as career_discovery
-    from backend.career import profile as career_profile
     opps = career_discovery.list_opportunities(limit=500)
     if opportunity_ids:
         id_set = set(opportunity_ids)
         opps = [o for o in opps if o["id"] in id_set]
-    facts = career_profile.verified_profile()
-    skills = list(facts.get("skill", {}).keys())
-    prefs = facts.get("preference", {})
-    profile = {
-        "skills": skills,
-        "interests": DEFAULT_INTERESTS,
-        "preferred_locations": [v for v in prefs.values()],
-        "experience_keywords": list(facts.get("experience", {}).keys()),
-    }
-    return rank(opps, profile)
+    return rank(opps, build_ranking_profile())
 

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # Privacy controls
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
 
+    # Generated documents output directory
+    documents_dir: Path = BASE_DIR / "data" / "documents"
+
     @property
     def gmail_scope_list(self) -> list[str]:
         return [s.strip() for s in self.gmail_scopes.split(",") if s.strip()]

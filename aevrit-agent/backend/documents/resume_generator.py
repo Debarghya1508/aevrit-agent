@@ -5,6 +5,7 @@ Every emitted section cites the provenance of its source facts.
 """
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from docx import Document as DocxDocument
@@ -145,7 +146,7 @@ def build_tailored_resume(opportunity_id: int | None, job_description: str,
                 doc.add_paragraph(item, style="List Bullet" if title not in {"TECHNICAL SKILLS"} else None)
 
     from backend.core.configuration import get_settings
-    out_dir = get_settings().token_dir.parent.parent / "data" / "documents"
+    out_dir = Path(get_settings().documents_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = f"opp{opportunity_id}" if opportunity_id else "general"
     out_path = out_dir / f"resume_{suffix}_v{int(datetime.utcnow().timestamp())}.docx"
@@ -160,7 +161,7 @@ def build_tailored_resume(opportunity_id: int | None, job_description: str,
         prior = session.execute(
             select(Document).where(Document.doc_type == "resume", Document.opportunity_id == opportunity_id)
         ).scalars().all()
-        version = len(prior) + 1
+        version = max((d.version for d in prior), default=0) + 1
         record = Document(
             doc_type="resume", opportunity_id=opportunity_id,
             title=f"Tailored resume ({suffix})", content_markdown=content,
@@ -184,4 +185,96 @@ def generate(opportunity_id: int) -> dict[str, Any]:
             raise ValueError(f"Opportunity {opportunity_id} not found")
         jd = f"{opp.title} {opp.description or ''}"
     return build_tailored_resume(opportunity_id, jd)
+
+
+def list_versions(opportunity_id: int | None = None) -> list[dict[str, Any]]:
+    """List saved document versions (newest first), optionally scoped to an opportunity."""
+    with session_scope() as session:
+        stmt = select(Document).order_by(Document.created_at.desc(), Document.version.desc())
+        if opportunity_id is not None:
+            stmt = stmt.where(Document.opportunity_id == opportunity_id)
+        docs = session.execute(stmt.limit(100)).scalars().all()
+        return [{
+            "id": d.id,
+            "doc_type": d.doc_type,
+            "opportunity_id": d.opportunity_id,
+            "title": d.title,
+            "version": d.version,
+            "file_path": d.file_path,
+            "content": d.content_markdown,
+            "provenance": d.provenance,
+            "created_at": d.created_at.isoformat() if d.created_at else None,
+        } for d in docs]
+
+
+def get_document(document_id: int) -> dict[str, Any] | None:
+    with session_scope() as session:
+        d = session.get(Document, document_id)
+        if d is None:
+            return None
+        return {
+            "id": d.id,
+            "doc_type": d.doc_type,
+            "opportunity_id": d.opportunity_id,
+            "title": d.title,
+            "version": d.version,
+            "file_path": d.file_path,
+            "content": d.content_markdown,
+            "provenance": d.provenance,
+            "created_at": d.created_at.isoformat() if d.created_at else None,
+        }
+
+
+def save_edited_version(document_id: int, content: str, title: str | None = None) -> dict[str, Any]:
+    """Save an edited document as a NEW version linked to the same opportunity (never overwrites history)."""
+    from backend.core.configuration import get_settings
+
+    with session_scope() as session:
+        orig = session.get(Document, document_id)
+        if orig is None:
+            raise ValueError(f"Document {document_id} not found")
+        prior = session.execute(
+            select(Document).where(
+                Document.doc_type == orig.doc_type,
+                Document.opportunity_id == orig.opportunity_id,
+            )
+        ).scalars().all()
+        next_ver = max((d.version for d in prior), default=0) + 1
+
+        out_dir = Path(get_settings().documents_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        suffix = f"opp{orig.opportunity_id}" if orig.opportunity_id else "general"
+        out_path = out_dir / f"{orig.doc_type}_{suffix}_v{next_ver}_{int(datetime.utcnow().timestamp())}.docx"
+        docx_obj = DocxDocument()
+        for para in content.splitlines():
+            docx_obj.add_paragraph(para)
+        docx_obj.save(str(out_path))
+
+        new_prov = {
+            "edited_by_user": True,
+            "based_on_document_id": orig.id,
+            "based_on_version": orig.version,
+            "parent_provenance": orig.provenance,
+        }
+        record = Document(
+            doc_type=orig.doc_type,
+            opportunity_id=orig.opportunity_id,
+            title=title or f"{orig.title} (edited v{next_ver})",
+            content_markdown=content,
+            file_path=str(out_path),
+            version=next_ver,
+            provenance=new_prov,
+        )
+        session.add(record)
+        session.flush()
+        return {
+            "document_id": record.id,
+            "doc_type": record.doc_type,
+            "opportunity_id": record.opportunity_id,
+            "title": record.title,
+            "version": record.version,
+            "file_path": record.file_path,
+            "content": record.content_markdown,
+            "provenance": record.provenance,
+        }
 

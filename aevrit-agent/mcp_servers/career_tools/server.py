@@ -18,6 +18,7 @@ except ImportError as exc:
 
 from mcp.types import ToolAnnotations  # noqa: E402
 
+from backend.core.privacy import execute_with_privacy  # noqa: E402
 from backend.database.session import init_db  # noqa: E402
 from backend.career import discovery as career_discovery  # noqa: E402
 from backend.career import ranking as career_ranking  # noqa: E402
@@ -46,14 +47,26 @@ def _signature_from_schema(schema: dict | None) -> inspect.Signature:
     return inspect.Signature(params, return_annotation=str)
 
 
-def _make_handler(fn):
+def _make_handler(tool_name: str, fn):
     async def _dispatch(**kwargs):
         init_db()
-        res = fn({k: v for k, v in kwargs.items() if v is not None})
-        if inspect.isawaitable(res):
-            res = await res
+        cleaned = {k: v for k, v in kwargs.items() if v is not None}
+        res = execute_with_privacy(tool_name, fn, cleaned)
         return json.dumps(res, ensure_ascii=False, default=str)
     return _dispatch
+
+
+TOOL_HANDLERS: dict[str, Any] = {}
+
+
+async def call_tool(name: str, arguments: dict | None = None) -> dict:
+    """Invoke a career MCP tool through the exact privacy boundary."""
+    init_db()
+    if not TOOL_HANDLERS:
+        _build_server()
+    if name not in TOOL_HANDLERS:
+        return {"ok": False, "error": "unknown_tool"}
+    return execute_with_privacy(name, TOOL_HANDLERS[name], arguments or {})
 
 
 def _build_server() -> MCPServer:
@@ -85,7 +98,9 @@ def _build_server() -> MCPServer:
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
                 },
             },
-            "fn": lambda kwargs: career_discovery.list_opportunities(**kwargs),
+            "fn": lambda kwargs: career_discovery.list_opportunities(
+                limit=kwargs.get("limit", 50), source=kwargs.get("source"), status=kwargs.get("status")
+            ),
         },
         {
             "name": "career_rank_opportunities",
@@ -119,7 +134,9 @@ def _build_server() -> MCPServer:
                 },
                 "required": ["opportunity_id"],
             },
-            "fn": lambda kwargs: career_applications.create_or_update(**kwargs),
+            "fn": lambda kwargs: career_applications.create_or_update(
+                opportunity_id=kwargs["opportunity_id"], status="shortlisted", notes=kwargs.get("notes")
+            ),
         },
         {
             "name": "career_get_application_status",
@@ -140,8 +157,9 @@ def _build_server() -> MCPServer:
     ]
 
     for spec in tools:
+        TOOL_HANDLERS[spec["name"]] = spec["fn"]
         sig = _signature_from_schema(spec["input_schema"])
-        handler = _make_handler(spec["fn"])
+        handler = _make_handler(spec["name"], spec["fn"])
         handler.__name__ = spec["name"]
         handler.__doc__ = spec["description"]
         handler.__signature__ = sig

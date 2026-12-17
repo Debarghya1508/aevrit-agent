@@ -16,6 +16,7 @@ try:
 except ImportError as exc:
     raise ImportError(f"Productivity MCP server requires the 'mcp' package: {exc}") from exc
 
+from backend.core.privacy import execute_with_privacy  # noqa: E402
 from backend.automation import scheduler as flow_scheduler  # noqa: E402
 from backend.automation import workflows as flow_workflows  # noqa: E402
 from backend.career import profile as career_profile  # noqa: E402
@@ -44,15 +45,28 @@ def _signature_from_schema(schema: dict | None) -> inspect.Signature:
     return inspect.Signature(params, return_annotation=str)
 
 
-def _make_handler(fn):
+def _make_handler(tool_name: str, fn):
     async def _dispatch(**kwargs):
         from backend.database.session import init_db
         init_db()
-        res = fn({k: v for k, v in kwargs.items() if v is not None})
-        if inspect.isawaitable(res):
-            res = await res
+        cleaned = {k: v for k, v in kwargs.items() if v is not None}
+        res = execute_with_privacy(tool_name, fn, cleaned)
         return json.dumps(res, ensure_ascii=False, default=str)
     return _dispatch
+
+
+TOOL_HANDLERS: dict[str, Any] = {}
+
+
+async def call_tool(name: str, arguments: dict | None = None) -> dict:
+    """Invoke a productivity MCP tool through the exact privacy boundary."""
+    from backend.database.session import init_db
+    init_db()
+    if not TOOL_HANDLERS:
+        _build_server()
+    if name not in TOOL_HANDLERS:
+        return {"ok": False, "error": "unknown_tool"}
+    return execute_with_privacy(name, TOOL_HANDLERS[name], arguments or {})
 
 
 def _list_skills(kwargs):
@@ -124,8 +138,9 @@ def _build_server() -> MCPServer:
     ]
 
     for spec in tools:
+        TOOL_HANDLERS[spec["name"]] = spec["fn"]
         sig = _signature_from_schema(spec["input_schema"])
-        handler = _make_handler(spec["fn"])
+        handler = _make_handler(spec["name"], spec["fn"])
         handler.__name__ = spec["name"]
         handler.__doc__ = spec["description"]
         handler.__signature__ = sig

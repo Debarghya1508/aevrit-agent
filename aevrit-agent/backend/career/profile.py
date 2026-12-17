@@ -58,6 +58,10 @@ def verified_profile() -> dict[str, dict[str, str]]:
 def verified_facts_by_category() -> dict[str, dict[str, str]]:
     """Only verified facts — the single source for document generation (A14)."""
     return verified_profile()
+
+
+def delete_fact(fact_id: int) -> bool:
+    """Delete a profile fact by ID."""
     with session_scope() as session:
         fact = session.get(ProfileFact, fact_id)
         if fact is None:

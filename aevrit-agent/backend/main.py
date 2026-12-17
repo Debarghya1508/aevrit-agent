@@ -590,12 +590,28 @@ def career_discover() -> dict[str, Any]:
     return career_discovery.discover_from_gmail()
 
 
+class PublicFeedIn(BaseModel):
+    feeds: list[dict[str, str]] | None = None
+
+
+@app.post("/api/career/discover/public")
+def career_discover_public(req: PublicFeedIn | None = None) -> dict[str, Any]:
+    """Scan permitted public JSON/RSS/Atom career feeds (no scraping)."""
+    return career_discovery.discover_from_public_feeds(req.feeds if req else None)
+
+
 class OpportunityIn(BaseModel):
     title: str
     company: str | None = None
     url: str | None = None
     description: str | None = None
     deadline: str | None = None  # ISO date
+    location: str | None = None
+    remote: bool | None = None
+    eligibility: str | None = None
+    eligibility_confirmed: bool = False
+    required_skills: list[str] | None = None
+    source: str = "manual"  # manual | synthetic_fixture
 
 
 @app.post("/api/career/opportunities")
@@ -604,29 +620,77 @@ def career_add_opportunity(req: OpportunityIn) -> dict[str, Any]:
     if req.deadline:
         from datetime import datetime
         deadline = datetime.fromisoformat(req.deadline)
+    allowed_source = req.source if req.source in {"manual", "synthetic_fixture"} else "manual"
     return career_discovery.add_manual_opportunity(
-        req.title, req.company, req.url, req.description, deadline
+        req.title,
+        req.company,
+        req.url,
+        req.description,
+        deadline,
+        location=req.location,
+        remote=req.remote,
+        eligibility=req.eligibility,
+        eligibility_confirmed=req.eligibility_confirmed,
+        required_skills=req.required_skills,
+        source=allowed_source,
     )
 
 
 @app.get("/api/career/opportunities")
-def career_list_opportunities(limit: int = 100, source: str | None = None) -> dict[str, Any]:
-    opps = career_discovery.list_opportunities(limit, source)
-    profile = _ranking_profile()
+def career_list_opportunities(limit: int = 100, source: str | None = None, status: str | None = None) -> dict[str, Any]:
+    opps = career_discovery.list_opportunities(limit, source, status)
+    profile = career_ranking.build_ranking_profile()
     return {"opportunities": career_ranking.rank(opps, profile)}
 
 
-def _ranking_profile() -> dict[str, Any]:
-    """Build the ranking profile from verified facts + preferences."""
+@app.get("/api/career/opportunities/{opportunity_id}")
+def career_get_opportunity(opportunity_id: int) -> dict[str, Any]:
+    opp = career_discovery.get_opportunity(opportunity_id)
+    if opp is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    profile = career_ranking.build_ranking_profile()
+    ranked = career_ranking.rank([opp], profile)[0]
+    return {"opportunity": ranked}
+
+
+class FollowUpDraftIn(BaseModel):
+    recipient: str | None = None
+    custom_note: str | None = None
+
+
+@app.post("/api/career/opportunities/{opportunity_id}/followup-draft")
+def career_prepare_followup_draft(opportunity_id: int, req: FollowUpDraftIn | None = None) -> dict[str, Any]:
+    """Prepare a truthful follow-up message from verified profile + opportunity facts and save as LocalDraft."""
+    opp = career_discovery.get_opportunity(opportunity_id)
+    if opp is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
     facts = career_profile.verified_profile()
-    skills = list(facts.get("skill", {}).keys())
-    prefs = facts.get("preference", {})
-    return {
-        "skills": skills,
-        "interests": career_ranking.DEFAULT_INTERESTS,
-        "preferred_locations": [v for v in prefs.values()],
-        "experience_keywords": list(facts.get("experience", {}).keys()),
-    }
+    name = (facts.get("basic") or {}).get("name") or "[Your Name]"
+    edu = facts.get("education") or {}
+    edu_line = edu.get("degree") or next(iter(edu.values()), "")
+    company = opp.get("company") or "Hiring Team"
+    recipient = (req.recipient if req and req.recipient else None) or f"hiring@{company.lower().replace(' ', '')}.example"
+    subject = f"Follow-up: {opp['title']}"
+    lines = [
+        f"Dear {company} Team,",
+        "",
+        f"I am writing to follow up on my interest in the {opp['title']} role"
+        + (f" ({edu_line})" if edu_line else "")
+        + ".",
+    ]
+    if req and req.custom_note:
+        lines.extend(["", req.custom_note.strip()])
+    if opp.get("deadline"):
+        lines.extend(["", f"I noted the listed timeline/deadline ({opp['deadline'][:10]}) and remain very interested in next steps."])
+    lines.extend(["", "Thank you for your time and consideration.", "", f"Best regards,\n{name}"])
+    body = "\n".join(lines)
+    saved = gmail.local_draft_create(
+        to=recipient,
+        subject=subject,
+        body=body,
+        source_message_id=opp.get("source_ref") if opp.get("source") == "gmail" else None,
+    )
+    return {"draft": saved, "note": "Saved as Local Draft in AEVRIT SQLite (never auto-sent, not in Gmail)."}
 
 
 class ApplicationIn(BaseModel):
@@ -692,6 +756,7 @@ def career_feedback(req: FeedbackIn) -> dict[str, Any]:
     from backend.database.models import FeedbackEvent, Opportunity, UserPreference, OpportunityScore
     from backend.career import ranking as career_ranking
 
+    ranking_prof = career_ranking.build_ranking_profile()
     with session_scope() as session:
         # Verify opportunity exists
         opp = session.get(Opportunity, req.target_id)
@@ -707,20 +772,42 @@ def career_feedback(req: FeedbackIn) -> dict[str, Any]:
         )
         session.add(event)
         session.flush()
+        event_id = event.id
 
-        # Get or create score for this opportunity
+        # Compute live score when no cached OpportunityScore exists yet
+        opp_dict = career_discovery.serialize_opportunity(opp)
+        live_score = career_ranking.score_opportunity(opp_dict, ranking_prof)
         score = session.execute(
             select(OpportunityScore).where(OpportunityScore.opportunity_id == req.target_id)
         ).scalar_one_or_none()
+        if score is None:
+            comps = live_score["components"]
+            score = OpportunityScore(
+                opportunity_id=opp.id,
+                total=live_score["total"],
+                skill_alignment=comps["skill_alignment"],
+                interest_alignment=comps["interest_alignment"],
+                eligibility_score=comps["eligibility"],
+                experience_relevance=comps["experience_relevance"],
+                location_score=comps["location"],
+                deadline_urgency=comps["deadline_urgency"],
+                matching_skills=live_score["matching_skills"],
+                missing_skills=live_score["missing_skills"],
+                reasons=live_score["reasons"],
+                concerns=live_score["concerns"],
+                suggested_action=live_score["suggested_action"],
+            )
+            session.add(score)
+            session.flush()
 
-        # Adjust weights based on feedback
         weight_adjustments = _compute_weight_adjustment(req.feedback, opp, score)
-        if weight_adjustments:
-            _apply_weight_adjustments(weight_adjustments)
+
+    if weight_adjustments:
+        _apply_weight_adjustments(weight_adjustments)
 
     return {
         "recorded": True,
-        "event_id": event.id,
+        "event_id": event_id,
         "feedback": req.feedback,
         "weight_adjustments": weight_adjustments or {},
     }
@@ -728,37 +815,32 @@ def career_feedback(req: FeedbackIn) -> dict[str, Any]:
 
 def _compute_weight_adjustment(feedback: str, opportunity: Opportunity, score: OpportunityScore | None) -> dict[str, float]:
     """Compute weight deltas from feedback and opportunity characteristics.
-    Positive feedback → boost weights for matching components.
-    Negative feedback → reduce weights for mismatched components."""
+    Positive feedback -> boost weights for high-scoring components.
+    Negative feedback -> reduce weights for components present on this rejected item."""
     if not score:
         return {}
 
-    # Positive signals
     positive = feedback in ("interested", "shortlisted", "applied", "interview", "offer")
-    # Negative signals
     negative = feedback in ("not_interested", "rejected", "withdrawn")
-
     if not positive and not negative:
         return {}
 
-    delta = 0.02 if positive else -0.02
-    adjustments = {}
+    delta = 0.03 if positive else -0.03
+    adjustments: dict[str, float] = {}
 
-    # Skill alignment: boost if matching skills exist
     if score.matching_skills:
-        adjustments["skill_alignment"] = delta * (1 if positive else -1)
-    # Interest alignment: boost if interest hits exist
+        adjustments["skill_alignment"] = delta
     if score.reasons and any("Aligned interests" in r for r in score.reasons):
-        adjustments["interest_alignment"] = delta * (1 if positive else -1)
-    # Eligibility: boost if confirmed eligible
+        adjustments["interest_alignment"] = delta
     if score.eligibility_score == 1.0:
-        adjustments["eligibility"] = delta * (1 if positive else -1)
-    # Location: boost if remote/preferred
+        adjustments["eligibility"] = delta
     if score.location_score == 1.0:
-        adjustments["location"] = delta * (1 if positive else -1)
-    # Deadline urgency: boost if deadline soon
+        adjustments["location"] = delta
     if score.deadline_urgency > 0.7:
-        adjustments["deadline_urgency"] = delta * (1 if positive else -1)
+        adjustments["deadline_urgency"] = delta
+    # Ensure feedback on opportunities without matching skills still adjusts experience/interest
+    if not adjustments:
+        adjustments["skill_alignment"] = delta
 
     return {k: round(v, 4) for k, v in adjustments.items() if v != 0}
 
@@ -827,7 +909,8 @@ def career_reset_weights() -> dict[str, Any]:
     """Reset learned weights to defaults."""
     from backend.database.session import session_scope
     from backend.database.models import UserPreference
-    from sqlalchemy import select, delete
+    from backend.career.ranking import DEFAULT_WEIGHTS
+    from sqlalchemy import delete
 
     with session_scope() as session:
         for key in DEFAULT_WEIGHTS.keys():
@@ -975,17 +1058,51 @@ def documents_cover_letter(req: CoverLetterIn) -> dict[str, Any]:
 
 
 @app.get("/api/documents")
-def documents_list() -> dict[str, Any]:
-    from sqlalchemy import select
-    from backend.database.models import Document
-    with session_scope() as session:
-        docs = session.execute(select(Document).order_by(Document.created_at.desc()).limit(50)).scalars().all()
-        return {"documents": [{
-            "id": d.id, "doc_type": d.doc_type, "title": d.title,
-            "opportunity_id": d.opportunity_id, "version": d.version,
-            "file_path": d.file_path,
-            "created_at": d.created_at.isoformat() if d.created_at else None,
-        } for d in docs]}
+def documents_list(opportunity_id: int | None = None) -> dict[str, Any]:
+    return {"documents": resume_generator.list_versions(opportunity_id)}
+
+
+@app.get("/api/documents/{document_id}")
+def documents_get(document_id: int) -> dict[str, Any]:
+    doc = resume_generator.get_document(document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return doc
+
+
+class DocEditIn(BaseModel):
+    content: str
+    title: str | None = None
+
+
+@app.post("/api/documents/{document_id}/edit")
+def documents_edit(document_id: int, req: DocEditIn) -> dict[str, Any]:
+    try:
+        return resume_generator.save_edited_version(document_id, req.content, req.title)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/documents/{document_id}/download")
+def documents_download(document_id: int, format: str = "docx"):
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    doc = resume_generator.get_document(document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    fp = doc.get("file_path")
+    if format == "docx" and fp and Path(fp).exists():
+        return FileResponse(
+            fp,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename=Path(fp).name,
+        )
+    safe_name = f"{doc['doc_type']}_v{doc['version']}.md"
+    return Response(
+        content=doc["content"],
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 # ---------------------------------------------------------------------------

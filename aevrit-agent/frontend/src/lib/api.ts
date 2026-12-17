@@ -92,13 +92,26 @@ export interface ScoredOpportunity {
   title: string
   company?: string | null
   description?: string | null
+  required_skills?: string[]
+  eligibility?: string | null
+  eligibility_confirmed?: boolean
   location?: string | null
+  remote?: boolean | null
   deadline?: string | null
   application_url?: string | null
   source: string
+  source_ref?: string | null
   discovered_at?: string | null
+  application_status?: string
+  application_notes?: string | null
+  follow_up_at?: string | null
   score: {
     total: number
+    eligible?: boolean | null
+    eligibility_reasons?: string[]
+    eligibility_blockers?: string[]
+    uncertainties?: string[]
+    missing_fields?: string[]
     components: Record<string, number>
     matching_skills: string[]
     missing_skills: string[]
@@ -106,6 +119,19 @@ export interface ScoredOpportunity {
     concerns: string[]
     suggested_action: string
   }
+}
+
+export interface GeneratedDocument {
+  id: number
+  document_id?: number
+  doc_type: string
+  opportunity_id: number | null
+  title: string
+  version: number
+  file_path: string | null
+  content: string
+  provenance: Record<string, unknown> | null
+  created_at?: string | null
 }
 
 export interface FlowJob {

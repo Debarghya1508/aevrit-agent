@@ -134,12 +134,14 @@ export default function CareerKanban() {
   }, [loadBoard, loadWeights])
 
   const moveToColumn = (app: ApplicationItem, newStatus: AppStatus) => {
-    updateApplicationStatus(app.id, newStatus)
+    updateApplicationStatus(app.opportunity.id, newStatus)
   }
 
   const handleQuickFeedback = (app: ApplicationItem, feedback: string) => {
     if (feedback === 'shortlisted') {
       moveToColumn(app, 'shortlisted')
+    } else if (feedback === 'rejected') {
+      moveToColumn(app, 'rejected')
     }
     submitFeedback(app.opportunity.id, feedback)
   }

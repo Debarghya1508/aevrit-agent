@@ -1,12 +1,16 @@
-"""Opportunity discovery from permitted sources (A10) — Gmail alerts + manual URLs."""
+"""Opportunity discovery from permitted sources (A10) — Gmail alerts, public feeds & manual JDs."""
+import html
+import json
 import re
-from datetime import datetime
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
 
-from backend.career.dedup import compute_dedup_key
-from backend.database.models import Opportunity
+from backend.career.dedup import compute_dedup_key, is_same_opportunity
+from backend.database.models import Application, Opportunity
 from backend.database.session import session_scope
 
 TITLE_PATTERNS = [
@@ -16,6 +20,30 @@ TITLE_PATTERNS = [
 ]
 NOISE_PATTERNS = [
     r"weekly digest", r"newsletter", r"job alert digest \(\d+\)", r"\d+\s+new jobs?",
+]
+
+KNOWN_SKILL_PATTERNS = [
+    ("Python", r"\bpython\b"),
+    ("PyTorch", r"\bpytorch\b"),
+    ("TensorFlow", r"\btensorflow\b"),
+    ("LLMs", r"\bllms?\b|large language models?"),
+    ("NLP", r"\bnlp\b|natural language processing"),
+    ("Computer Vision", r"\bcomputer vision\b|\bopencv\b"),
+    ("RAG", r"\brag\b|retrieval[- ]augmented generation"),
+    ("Agentic AI", r"\bagentic ai\b|\bai agents?\b|\blanggraph\b|\blangchain\b"),
+    ("Machine Learning", r"\bmachine learning\b"),
+    ("Deep Learning", r"\bdeep learning\b"),
+    ("Data Science", r"\bdata science\b"),
+    ("Transformers", r"\btransformers?\b|hugging\s?face"),
+    ("SQL", r"\bsql\b|postgresql|sqlite"),
+    ("FastAPI", r"\bfastapi\b"),
+    ("Docker", r"\bdocker\b"),
+]
+
+# Permitted public non-restricted JSON career boards (Greenhouse public APIs; no scraping/auth bypass)
+DEFAULT_PUBLIC_FEEDS = [
+    {"label": "Anthropic (Public Greenhouse)", "url": "https://boards-api.greenhouse.io/v1/boards/anthropic/jobs", "kind": "greenhouse"},
+    {"label": "Scale AI (Public Greenhouse)", "url": "https://boards-api.greenhouse.io/v1/boards/scaleai/jobs", "kind": "greenhouse"},
 ]
 
 
@@ -36,14 +64,107 @@ def _extract_company(from_addr: str | None) -> str | None:
         return None
     display = from_addr.split("<")[0].strip().strip('"')
     if display and "@" not in display:
-        cleaned = re.sub(r"\b(careers?|jobs?|hr|talent|recruit\w*|team|noreply|no-reply|at)\b",
-                         "", display, flags=re.IGNORECASE).strip(" -|,")
+        cleaned = re.sub(
+            r"\b(careers?|jobs?|hr|talent|recruit\w*|team|noreply|no-reply|at)\b",
+            "", display, flags=re.IGNORECASE,
+        ).strip(" -|,")
         if 1 < len(cleaned) <= 120:
             return cleaned
     m = re.search(r"@([\w\-]+)\.", from_addr)
     if m and m.group(1).lower() not in {"gmail", "googlemail", "outlook", "yahoo", "hotmail", "linkedin"}:
         return m.group(1).capitalize()
     return None
+
+
+def extract_skills_from_text(text: str | None) -> list[str]:
+    if not text:
+        return []
+    found: list[str] = []
+    for label, pat in KNOWN_SKILL_PATTERNS:
+        if re.search(pat, text, flags=re.IGNORECASE):
+            found.append(label)
+    return found
+
+
+def extract_url_from_text(text: str | None) -> str | None:
+    if not text:
+        return None
+    m = re.search(r"https?://[^\s<>'\"()]+", text)
+    return m.group(0).rstrip(".,;") if m else None
+
+
+def serialize_opportunity(o: Opportunity, app: Application | None = None) -> dict[str, Any]:
+    return {
+        "id": o.id,
+        "title": o.title,
+        "company": o.company,
+        "description": o.description,
+        "required_skills": o.required_skills or [],
+        "preferred_skills": o.preferred_skills or [],
+        "eligibility": o.eligibility,
+        "eligibility_confirmed": bool(o.eligibility_confirmed),
+        "location": o.location,
+        "remote": o.remote,
+        "duration": o.duration,
+        "stipend": o.stipend,
+        "deadline": o.deadline.isoformat() if o.deadline else None,
+        "application_url": o.application_url,
+        "source": o.source,
+        "source_ref": o.source_ref,
+        "discovered_at": o.discovered_at.isoformat() if o.discovered_at else None,
+        "application_status": app.status if app else "discovered",
+        "application_notes": app.notes if app else None,
+        "follow_up_at": app.follow_up_at.isoformat() if (app and app.follow_up_at) else None,
+    }
+
+
+def _find_existing_duplicate(session, key: str, title: str, company: str | None,
+                             url: str | None) -> Opportunity | None:
+    exact = session.execute(select(Opportunity).where(Opportunity.dedup_key == key)).scalar_one_or_none()
+    if exact is not None:
+        return exact
+    recent = session.execute(select(Opportunity).order_by(Opportunity.discovered_at.desc()).limit(250)).scalars().all()
+    for o in recent:
+        if is_same_opportunity(o.title, o.company, o.application_url, title, company, url):
+            return o
+    return None
+
+
+def _store_candidates(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    stored: list[int] = []
+    duplicates = 0
+    with session_scope() as session:
+        for c in candidates:
+            title = c["title"][:250]
+            company = c.get("company")
+            url = c.get("application_url")
+            discovered_at = c.get("discovered_at") or datetime.now(timezone.utc)
+            key = compute_dedup_key(title, company, discovered_at, url)
+            if _find_existing_duplicate(session, key, title, company, url):
+                duplicates += 1
+                continue
+            desc = c.get("description") or ""
+            req_skills = c.get("required_skills") or extract_skills_from_text(f"{title} {desc}")
+            opp = Opportunity(
+                dedup_key=key,
+                title=title,
+                company=company,
+                description=desc,
+                required_skills=req_skills,
+                eligibility=c.get("eligibility"),
+                eligibility_confirmed=bool(c.get("eligibility_confirmed", False)),
+                location=c.get("location"),
+                remote=c.get("remote"),
+                deadline=c.get("deadline"),
+                application_url=url,
+                source=c["source"],
+                source_ref=c.get("source_ref"),
+                discovered_at=discovered_at,
+            )
+            session.add(opp)
+            session.flush()
+            stored.append(opp.id)
+    return {"discovered": len(candidates), "stored": len(stored), "duplicates_skipped": duplicates, "stored_ids": stored}
 
 
 def discover_from_gmail(max_results: int = 25) -> dict[str, Any]:
@@ -67,56 +188,182 @@ def discover_from_gmail(max_results: int = 25) -> dict[str, Any]:
             title = _guess_title(m.subject, m.snippet)
             if not title:
                 continue
+            text = f"{m.subject or ''} {m.snippet or ''}"
             candidates.append({
-                "title": title, "company": _extract_company(m.from_addr),
-                "description": m.snippet or "", "source": "gmail", "source_ref": m.id,
-                "discovered_at": m.internal_date or datetime.utcnow(),
+                "title": title,
+                "company": _extract_company(m.from_addr),
+                "description": m.snippet or "",
+                "application_url": extract_url_from_text(m.snippet),
+                "remote": True if "remote" in text.lower() else None,
+                "source": "gmail",
+                "source_ref": m.id,
+                "discovered_at": m.internal_date or datetime.now(timezone.utc),
             })
 
-    stored: list[int] = []
-    duplicates = 0
-    with session_scope() as session:
-        for c in candidates:
-            key = compute_dedup_key(c["title"], c.get("company"), c["discovered_at"])
-            if session.execute(select(Opportunity).where(Opportunity.dedup_key == key)).scalar_one_or_none():
-                duplicates += 1
+    summary = _store_candidates(candidates)
+    return {"ok": True, **summary}
+
+
+def _strip_html(raw: str) -> str:
+    unescaped = html.unescape(raw or "")
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescaped)).strip()
+
+
+def _parse_public_feed_payload(raw_bytes: bytes, feed_url: str, label: str) -> list[dict[str, Any]]:
+    text = raw_bytes.decode("utf-8", errors="replace").strip()
+    items: list[dict[str, Any]] = []
+    ai_filter = re.compile(r"\b(ai|ml|machine learning|llm|nlp|vision|research|intern|data science|agent)\b", re.I)
+
+    if text.startswith("{") or text.startswith("["):
+        data = json.loads(text)
+        jobs = data.get("jobs", []) if isinstance(data, dict) else data
+        company = label.split("(")[0].strip() if label else None
+        for j in jobs[:60]:
+            title = str(j.get("title") or "").strip()
+            if not title or not ai_filter.search(title):
                 continue
-            opp = Opportunity(
-                dedup_key=key, title=c["title"][:250], company=c.get("company"),
-                description=c["description"], source="gmail", source_ref=c["source_ref"],
-                discovered_at=c["discovered_at"],
-            )
-            session.add(opp)
-            session.flush()
-            stored.append(opp.id)
-    return {"ok": True, "discovered": len(candidates), "stored": len(stored), "duplicates_skipped": duplicates}
+            loc = (j.get("location") or {}).get("name") if isinstance(j.get("location"), dict) else j.get("location")
+            desc = _strip_html(j.get("content") or j.get("description") or "")[:1500]
+            items.append({
+                "title": title,
+                "company": company or j.get("company"),
+                "description": desc,
+                "location": loc,
+                "remote": True if loc and "remote" in str(loc).lower() else None,
+                "application_url": j.get("absolute_url") or j.get("url"),
+                "source": "public_feed",
+                "source_ref": feed_url,
+            })
+        return items
+
+    # RSS / Atom XML feed
+    root = ET.fromstring(text)
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    entries = root.findall(".//item") or root.findall(".//atom:entry", ns)
+    for entry in entries[:40]:
+        title_el = entry.find("title") if entry.find("title") is not None else entry.find("atom:title", ns)
+        link_el = entry.find("link") if entry.find("link") is not None else entry.find("atom:link", ns)
+        desc_el = (
+            entry.find("description")
+            or entry.find("summary")
+            or entry.find("atom:summary", ns)
+            or entry.find("atom:content", ns)
+        )
+        title = _strip_html(title_el.text if title_el is not None and title_el.text else "")
+        if not title or not ai_filter.search(title):
+            continue
+        url = None
+        if link_el is not None:
+            url = link_el.attrib.get("href") or (link_el.text.strip() if link_el.text else None)
+        desc = _strip_html(desc_el.text if desc_el is not None and desc_el.text else "")[:1500]
+        items.append({
+            "title": title,
+            "company": label,
+            "description": desc,
+            "remote": True if "remote" in f"{title} {desc}".lower() else None,
+            "application_url": url,
+            "source": "public_feed",
+            "source_ref": feed_url,
+        })
+    return items
 
 
-def add_manual_opportunity(title: str, company: str | None = None, url: str | None = None,
-                           description: str | None = None, deadline: datetime | None = None) -> dict[str, Any]:
-    """User-provided listing (always permitted)."""
-    key = compute_dedup_key(title, company, None, url)
+def discover_from_public_feeds(feeds: list[dict[str, str]] | None = None,
+                               timeout_seconds: int = 8) -> dict[str, Any]:
+    """Fetch permitted public JSON/RSS/Atom career feeds (never scrapes restricted pages)."""
+    targets = feeds or DEFAULT_PUBLIC_FEEDS
+    candidates: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    checked: list[str] = []
+    for f in targets:
+        url = f["url"]
+        label = f.get("label") or url
+        if "linkedin.com" in url.lower():
+            errors.append({"url": url, "error": "Restricted LinkedIn scraping is prohibited"})
+            continue
+        checked.append(label)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "AEVRIT-Career/1.0 (+local)"})
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw = resp.read(2 * 1024 * 1024)
+            candidates.extend(_parse_public_feed_payload(raw, url, label))
+        except Exception as exc:
+            errors.append({"url": url, "error": str(exc)})
+
+    summary = _store_candidates(candidates)
+    return {"ok": True, "sources_checked": checked, "errors": errors, **summary}
+
+
+def add_manual_opportunity(
+    title: str,
+    company: str | None = None,
+    url: str | None = None,
+    description: str | None = None,
+    deadline: datetime | None = None,
+    location: str | None = None,
+    remote: bool | None = None,
+    eligibility: str | None = None,
+    eligibility_confirmed: bool = False,
+    required_skills: list[str] | None = None,
+    source: str = "manual",
+) -> dict[str, Any]:
+    """User-provided listing or explicit synthetic fixture (always permitted)."""
+    clean_url = url or extract_url_from_text(description)
+    key = compute_dedup_key(title, company, None, clean_url)
     with session_scope() as session:
-        existing = session.execute(select(Opportunity).where(Opportunity.dedup_key == key)).scalar_one_or_none()
+        existing = _find_existing_duplicate(session, key, title, company, clean_url)
         if existing:
             return {"ok": True, "duplicate": True, "opportunity_id": existing.id}
+        extracted_skills = required_skills if required_skills is not None else extract_skills_from_text(
+            f"{title} {description or ''}"
+        )
+        inferred_remote = remote if remote is not None else (
+            True if "remote" in f"{location or ''} {description or ''}".lower() else None
+        )
         opp = Opportunity(
-            dedup_key=key, title=title[:250], company=company, description=description,
-            deadline=deadline, application_url=url, source="manual",
+            dedup_key=key,
+            title=title[:250],
+            company=company,
+            description=description,
+            required_skills=extracted_skills,
+            eligibility=eligibility,
+            eligibility_confirmed=eligibility_confirmed,
+            location=location,
+            remote=inferred_remote,
+            deadline=deadline,
+            application_url=clean_url,
+            source=source,
         )
         session.add(opp)
         session.flush()
         return {"ok": True, "duplicate": False, "opportunity_id": opp.id}
 
 
-def list_opportunities(limit: int = 100, source: str | None = None) -> list[dict[str, Any]]:
+def get_opportunity(id: int) -> dict[str, Any] | None:
     with session_scope() as session:
-        stmt = select(Opportunity).order_by(Opportunity.discovered_at.desc()).limit(limit)
+        opp = session.get(Opportunity, id)
+        if opp is None:
+            return None
+        app = session.execute(
+            select(Application).where(Application.opportunity_id == opp.id)
+        ).scalar_one_or_none()
+        return serialize_opportunity(opp, app)
+
+
+def list_opportunities(limit: int = 100, source: str | None = None,
+                       status: str | None = None) -> list[dict[str, Any]]:
+    with session_scope() as session:
+        stmt = (
+            select(Opportunity, Application)
+            .outerjoin(Application, Application.opportunity_id == Opportunity.id)
+            .order_by(Opportunity.discovered_at.desc())
+            .limit(limit)
+        )
         if source:
             stmt = stmt.where(Opportunity.source == source)
-        return [{
-            "id": o.id, "title": o.title, "company": o.company, "description": o.description,
-            "location": o.location, "remote": o.remote, "deadline": o.deadline.isoformat() if o.deadline else None,
-            "application_url": o.application_url, "source": o.source, "source_ref": o.source_ref,
-            "discovered_at": o.discovered_at.isoformat() if o.discovered_at else None,
-        } for o in session.execute(stmt).scalars()]
+        if status:
+            if status == "discovered":
+                stmt = stmt.where((Application.status == "discovered") | (Application.id.is_(None)))
+            else:
+                stmt = stmt.where(Application.status == status)
+        return [serialize_opportunity(o, a) for o, a in session.execute(stmt)]

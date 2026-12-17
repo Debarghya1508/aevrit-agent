@@ -1,5 +1,5 @@
 /** Career — Opportunity detail page with notes, docs, follow-ups */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import {
   Calendar, FileText, Clock, Star, ChevronLeft, Loader2, 
@@ -50,33 +50,41 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
   const [opportunity, setOpportunity] = useState<Opportunity | null>(null)
   const [application, setApplication] = useState<ApplicationItem | null>(null)
   const [documents, setDocuments] = useState<Document[]>([])
-  const [loading, _setLoading] = useState(true)
+  const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
-  useCallback(async () => {
+  const loadOpportunity = useCallback(async () => {
+    setLoading(true)
     try {
       const res = await api.get<{ opportunity: Opportunity }>(`/career/opportunities/${opportunityId}`)
       setOpportunity(res.opportunity)
     } catch (e) {
       setErr(String(e))
+    } finally {
+      setLoading(false)
     }
-  }, [opportunityId])()
+  }, [opportunityId])
 
   const loadApplication = useCallback(async () => {
     try {
       const res = await api.get<{ applications: ApplicationItem[] }>('/career/applications')
-      const app = res.applications.find(a => a.opportunity_id === opportunityId)
+      const app = res.applications.find(a => a.opportunity.id === opportunityId)
       setApplication(app || null)
     } catch { /* */ }
   }, [opportunityId])
 
   const loadDocuments = useCallback(async () => {
-    if (!opportunity) return
     try {
       const res = await api.get<{ documents: Document[] }>(`/documents?opportunity_id=${opportunityId}`)
       setDocuments(res.documents || [])
     } catch { /* */ }
-  }, [opportunityId, opportunity])
+  }, [opportunityId])
+
+  useEffect(() => {
+    loadOpportunity()
+    loadApplication()
+    loadDocuments()
+  }, [loadOpportunity, loadApplication, loadDocuments])
 
   const handleStatusChange = useCallback(async (newStatus: string) => {
     if (!application) return
@@ -144,13 +152,12 @@ export default function OpportunityDetail({ opportunityId, onBack }: { opportuni
   }, [opportunityId])
 
   const handlePrepareReply = useCallback(async () => {
-    if (!opportunity?.application_url) return
     try {
-      await api.post('/gmail/reply/prepare', { message_id: 'new-application' })
+      await api.post(`/career/opportunities/${opportunityId}/followup-draft`, {})
     } catch (e) {
       setErr(String(e))
     }
-  }, [opportunity])
+  }, [opportunityId])
 
   if (loading) {
     return (

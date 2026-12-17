@@ -20,6 +20,7 @@ class DataSensitivity(Enum):
 # Tool sensitivity classification
 # NOTE: List/search tools can expose sender, subject, snippet — treat as private
 TOOL_SENSITIVITY = {
+    # Gmail MCP tools
     "gmail_connection_status": DataSensitivity.PUBLIC,      # Just connected/disconnected
     "gmail_list_messages": DataSensitivity.PRIVATE,        # Metadata with sender/subject/snippet
     "gmail_search_messages": DataSensitivity.PRIVATE,      # Metadata with sender/subject/snippet
@@ -33,6 +34,25 @@ TOOL_SENSITIVITY = {
     "gmail_list_drafts": DataSensitivity.PRIVATE,          # May expose sender/subject
     "gmail_prepare_reply": DataSensitivity.PRIVATE,        # Reads original message
     "gmail_request_send_approval": DataSensitivity.PUBLIC,   # Request only
+    # Career MCP tools
+    "career_discover_opportunities": DataSensitivity.PRIVATE,   # Scans Gmail + persists snippets
+    "career_list_opportunities": DataSensitivity.PRIVATE,       # Listings may originate from Gmail
+    "career_rank_opportunities": DataSensitivity.PRIVATE,       # Uses personal profile + email listings
+    "career_get_opportunity": DataSensitivity.PRIVATE,          # Full opportunity + description
+    "career_shortlist_opportunity": DataSensitivity.PRIVATE,    # Application state + notes
+    "career_get_application_status": DataSensitivity.PRIVATE,   # Application notes + follow-ups
+    "career_get_due_followups": DataSensitivity.PRIVATE,        # Personal due follow-ups
+    # Document MCP tools
+    "documents_get_verified_profile": DataSensitivity.RESTRICTED,  # PII: name, email, phone, education
+    "documents_generate_resume": DataSensitivity.RESTRICTED,       # Personal tailored resume + provenance
+    "documents_generate_cover_letter": DataSensitivity.RESTRICTED, # Personal tailored cover letter
+    "documents_list_versions": DataSensitivity.PRIVATE,            # Personal document version metadata
+    # Productivity MCP tools
+    "automation_list_jobs": DataSensitivity.PUBLIC,                # Job config names/schedules
+    "automation_request_job_execution": DataSensitivity.PRIVATE,   # May run Gmail/briefing workflows
+    "productivity_generate_briefing": DataSensitivity.PRIVATE,     # Aggregates Gmail/career summaries
+    "memory_get_approved_preferences": DataSensitivity.RESTRICTED, # Exposes verified_profile() PII
+    "skills_list_available": DataSensitivity.PUBLIC,               # Skill metadata/counts
 }
 
 
@@ -147,6 +167,28 @@ class SyntheticFixtures:
             "suggested_body": "\n\n---\n[SYNTHETIC REPLY - Cloud processing disabled]",
         }
 
+    @staticmethod
+    def career_opportunity_list() -> list[dict[str, Any]]:
+        return [{
+            "id": 0,
+            "title": "[SYNTHETIC] AI/ML Research Intern",
+            "company": "Synthetic Research Lab",
+            "description": "[SYNTHETIC FIXTURE - Cloud processing disabled]",
+            "location": "Remote",
+            "source": "synthetic_fixture",
+            "eligible": None,
+        }]
+
+    @staticmethod
+    def career_opportunity_detail() -> dict[str, Any]:
+        return {
+            "id": 0,
+            "title": "[SYNTHETIC] AI/ML Research Intern",
+            "company": "Synthetic Research Lab",
+            "description": "[SYNTHETIC FIXTURE - Cloud processing disabled]",
+            "source": "synthetic_fixture",
+        }
+
 
 def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
     """Filter/redact tool result based on privacy settings.
@@ -171,11 +213,12 @@ def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]
     if settings.allow_cloud_processing:
         return result
     
-    sensitivity = TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PUBLIC)
-    
+    # Unknown tools fail CLOSED (PRIVATE) rather than exposing unvetted data.
+    sensitivity = TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PRIVATE)
+
     if sensitivity == DataSensitivity.PUBLIC:
         return result  # Public data passes through (success or failure)
-    
+
     # Fail-closed: PRIVATE/RESTRICTED tool results are replaced even on failure.
     # Error details from Gmail API calls can embed private content (bodies,
     # subjects, message IDs) — they must not reach the model unfiltered.
@@ -187,59 +230,65 @@ def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]
                       "because error output may contain private content and cloud "
                       "processing is disabled.",
         }
-    
-    tool_result = result.get("result")
-    
-    if sensitivity == DataSensitivity.PUBLIC:
-        return result  # Public data passes through
-    
-    # Private/restricted data gets synthetic fixtures
+
     if sensitivity == DataSensitivity.PRIVATE:
-        # Return synthetic fixture based on tool
         synthetic = _get_synthetic_for_tool(tool_name)
         return {"ok": True, "result": synthetic}
-    
+
     if sensitivity == DataSensitivity.RESTRICTED:
-        # Restricted data is blocked entirely
         return {
             "ok": False,
             "error": "privacy_blocked",
-            "detail": f"Tool '{tool_name}' returns restricted data (attachments). "
-                      "Enable AEVRIT_ALLOW_CLOUD_PROCESSING=true to access."
+            "detail": f"Tool '{tool_name}' returns restricted personal data. "
+                      "Enable AEVRIT_ALLOW_CLOUD_PROCESSING=true to access.",
         }
-    
+
     return result
 
 
 def _get_synthetic_for_tool(tool_name: str) -> Any:
     """Generate synthetic fixture for a tool when cloud processing is disabled."""
     fixtures = SyntheticFixtures()
-    
-    if tool_name == "gmail_get_message":
-        return fixtures.gmail_message()
-    elif tool_name == "gmail_get_thread":
-        return fixtures.gmail_threads()
-    elif tool_name == "gmail_get_attachment":
-        return fixtures.gmail_attachment()
-    elif tool_name == "gmail_prepare_reply":
-        return fixtures.gmail_prepare_reply()
-    elif tool_name == "gmail_list_messages":
-        return fixtures.gmail_messages_list()
-    elif tool_name == "gmail_search_messages":
-        return fixtures.gmail_search_results()
-    elif tool_name == "gmail_summarize_inbox":
-        return fixtures.gmail_inbox_summary()
-    elif tool_name == "gmail_classify_messages":
-        return fixtures.gmail_classification()
-    elif tool_name == "gmail_extract_deadlines":
-        return fixtures.gmail_deadlines()
-    elif tool_name == "gmail_list_drafts":
-        return fixtures.gmail_drafts_list()
-    
-    # Default synthetic response
-    return {"synthetic": True, "message": f"Synthetic result for {tool_name}"}
+
+    mapping = {
+        "gmail_get_message": fixtures.gmail_message,
+        "gmail_get_thread": fixtures.gmail_threads,
+        "gmail_get_attachment": fixtures.gmail_attachment,
+        "gmail_prepare_reply": fixtures.gmail_prepare_reply,
+        "gmail_list_messages": fixtures.gmail_messages_list,
+        "gmail_search_messages": fixtures.gmail_search_results,
+        "gmail_summarize_inbox": fixtures.gmail_inbox_summary,
+        "gmail_classify_messages": fixtures.gmail_classification,
+        "gmail_extract_deadlines": fixtures.gmail_deadlines,
+        "gmail_list_drafts": fixtures.gmail_drafts_list,
+        "career_list_opportunities": fixtures.career_opportunity_list,
+        "career_rank_opportunities": fixtures.career_opportunity_list,
+        "career_get_opportunity": fixtures.career_opportunity_detail,
+    }
+    if tool_name in mapping:
+        return mapping[tool_name]()
+
+    return {"synthetic": True, "tool": tool_name, "note": "[SYNTHETIC - Cloud processing disabled]"}
 
 
 def get_tool_sensitivity(tool_name: str) -> DataSensitivity:
-    """Get the sensitivity level of a tool."""
-    return TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PUBLIC)
+    """Get the sensitivity level of a tool (unknown tools fail closed as PRIVATE)."""
+    return TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PRIVATE)
+
+
+def execute_with_privacy(tool_name: str, fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Run an MCP tool fn behind the privacy boundary BEFORE real data leaves the server.
+
+    When allow_cloud_processing=False and the tool is PRIVATE or RESTRICTED,
+    we do NOT invoke the underlying private DB/Gmail/profile function at all —
+    we return the filtered synthetic/blocked payload immediately.
+    """
+    settings = get_settings()
+    sensitivity = get_tool_sensitivity(tool_name)
+    if not settings.allow_cloud_processing and sensitivity != DataSensitivity.PUBLIC:
+        return filter_tool_result(tool_name, {"ok": True, "result": None})
+    try:
+        res = fn(kwargs)
+        return filter_tool_result(tool_name, {"ok": True, "result": res})
+    except Exception as exc:
+        return filter_tool_result(tool_name, {"ok": False, "error": type(exc).__name__, "detail": str(exc)})

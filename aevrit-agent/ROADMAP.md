@@ -13,8 +13,8 @@
 | 1 | Privacy, Permissions & Approval Security | ✅ Complete | Week 1 |
 | 2 | Hermes Agent Core & Multi-turn Chat | ✅ Complete | Week 2 |
 | 3 | Smart Mail (Gmail) | ✅ Complete | Week 3 |
-| 4 | Career Autopilot | 🟡 Next | Week 4 |
-| 5 | Persistent Memory & Reusable Skills | ⏳ Planned | Week 5 |
+| 4 | Career Autopilot | ✅ Complete | Week 4 |
+| 5 | Persistent Memory & Reusable Skills | 🟡 Next | Week 5 |
 | 6 | Calendar & Social Integrations | ⏳ Planned | Week 6 |
 | 7 | Background Automation & Recovery | ⏳ Planned | Week 7 |
 | 8 | Product Qualification & Documentation | ⏳ Planned | Week 8 |
@@ -48,33 +48,34 @@
 
 ---
 
-## Phase 4 — Career Autopilot (Next)
+## Phase 4 — Career Autopilot (Complete)
 
 ### Scope
-- Opportunity discovery (job boards, company career pages)
-- 6-component explainable ranking (match, growth, culture, compensation, location, visa)
-- Eligibility verification against profile
-- Kanban application tracking (saved → applied → interview → offer → rejected)
-- Follow-up workflow with editable draft generation
+- Opportunity discovery from Gmail alerts, user-provided JDs, synthetic fixtures, and permitted public JSON/RSS/Atom feeds (never restricted LinkedIn scraping)
+- 6-component explainable ranking with feedback-adjusted weights and AI/ML/LLM/NLP/CV/Research interest matching
+- Mandatory eligibility verification (explicit blockers vs `uncertainties`) over verified profile facts
+- Application pipeline tracking (12-stage Kanban + detail tracker + follow-up reminders)
+- Verified-facts-only (A14) resume & cover-letter generation, inline editing, versioning, `.docx`/`.md` export, and persistent Local Follow-up Drafts
 
-### Acceptance Criteria
-1. "Find internships" → discovers ≥5 relevant opportunities from test dataset
-2. Ranking explains each score component with evidence
-3. Eligibility check reads only verified profile facts (A14 guard)
-4. Shortlist → cover letter draft saved to Documents
-5. Follow-up: lists applications needing follow-up + generates editable draft text
+### Acceptance Criteria (Verified)
+1. Discovers/imports opportunities with clear source provenance, cross-source deduplication, extracted skills, and missing-field labels
+2. Ranking explains matching skills, missing skill gaps, reasons, blockers, and uncertainties
+3. Eligibility gates on verified profile facts only (`Eligible` / `Ineligible` / `Eligibility uncertain`)
+4. Tailored resume & cover letter exclude unverified imported facts (A14 guard), support editable `v2+` versioning & export
+5. Follow-up preparation creates persistent `LocalDraft` in SQLite (never auto-sent); verified end-to-end through Studio UI across backend restart
 
 ### Technical Tasks
-- [ ] Discovery adapters (Greenhouse, Lever, custom)
-- [ ] Ranking engine with explainability
-- [ ] Verified profile integration (A14)
-- [ ] Kanban board in Studio
-- [ ] Follow-up draft generation (no auto-send)
-- [ ] Integration tests with synthetic opportunities
+- [x] Permitted discovery adapters (`gmail`, `public_feed`, `manual`, `synthetic_fixture`) + cross-source dedup
+- [x] Explainable 6-component ranking + live feedback weight adjustments
+- [x] Verified profile integration (A14) + reachable `delete_fact`
+- [x] Career Autopilot workspace & Kanban pipeline in Studio
+- [x] Editable document versioning, `.docx`/`.md` export & Local Follow-up Drafts (`SENDS_ENABLED=False`)
+- [x] Privacy boundary enforcement across `career_tools`, `document_tools`, and `productivity_tools` MCP servers (`tests/security/test_career_privacy.py`)
+- [x] End-to-end unit, API, and Studio UI + restart tests (`tests/unit/test_career_autopilot.py`)
 
 ---
 
-## Phase 5 — Persistent Memory & Reusable Skills
+## Phase 5 — Persistent Memory & Reusable Skills (Next)
 
 ### Scope
 - Personal knowledge base (SQLite + vector search)

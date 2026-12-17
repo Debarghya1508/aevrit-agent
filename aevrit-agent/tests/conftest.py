@@ -8,5 +8,8 @@ touched by the test suite.
 import os
 import tempfile
 
+from pathlib import Path
+
 _TMP_DIR = tempfile.mkdtemp(prefix="aevrit-tests-")
 os.environ["AEVRIT_DATABASE_URL"] = f"sqlite:///{_TMP_DIR}/test.db"
+os.environ["AEVRIT_DOCUMENTS_DIR"] = str(Path(_TMP_DIR) / "documents")
