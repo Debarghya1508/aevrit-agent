@@ -17,7 +17,7 @@ from backend.career import discovery as career_discovery
 from backend.career import applications as career_applications
 from backend.career import profile as career_profile
 from backend.career import ranking as career_ranking
-from backend.database.models import Opportunity, OpportunityScore, UserPreference
+from backend.database.models import Opportunity, OpportunityScore, UserPreference, SkillRecord
 from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
@@ -613,6 +613,116 @@ def flow_run_now(job_name: str) -> dict[str, Any]:
     if output is None:
         raise HTTPException(status_code=404, detail="Job not found or disabled")
     return output
+
+
+# ---------------------------------------------------------------------------
+# Skills Library — reusable agent skills (authored, learned, bundled)
+# ---------------------------------------------------------------------------
+
+from sqlalchemy import select, delete
+from pydantic import BaseModel
+
+class SkillIn(BaseModel):
+    name: str
+    description: str | None = None
+    code: str
+    origin: str = "authored"  # authored | learned | bundled
+    status: str = "active"    # active | quarantined | disabled
+
+
+@app.get("/api/skills")
+def skills_list() -> dict[str, Any]:
+    with session_scope() as session:
+        skills = session.execute(select(SkillRecord).order_by(SkillRecord.created_at.desc())).scalars().all()
+        return {"skills": [{
+            "id": s.id, "name": s.name, "description": s.description,
+            "origin": s.origin, "status": s.status, "file_path": s.file_path,
+            "last_executed_at": s.last_executed_at.isoformat() if s.last_executed_at else None,
+            "success_count": s.success_count, "failure_count": s.failure_count,
+        } for s in skills]}
+
+
+@app.post("/api/skills")
+def skills_create(req: SkillIn) -> dict[str, Any]:
+    if not req.name or not req.code:
+        raise HTTPException(status_code=400, detail="Name and code are required")
+    with session_scope() as session:
+        existing = session.execute(select(SkillRecord).where(SkillRecord.name == req.name)).scalar_one_or_none()
+        if existing:
+            raise HTTPException(status_code=409, detail="Skill name already exists")
+        skill = SkillRecord(
+            name=req.name,
+            description=req.description,
+            origin=req.origin,
+            status=req.status,
+        )
+        session.add(skill)
+        session.flush()
+        return {"id": skill.id, "name": skill.name, "created": True}
+
+
+@app.patch("/api/skills/{skill_id}")
+def skills_update(skill_id: int, req: dict[str, Any]) -> dict[str, Any]:
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise HTTPException(status_code=404, detail="Skill not found")
+        for key in ("name", "description", "origin", "status", "file_path"):
+            if key in req:
+                setattr(skill, key, req[key])
+        return {"updated": True, "id": skill.id, "name": skill.name}
+
+
+@app.delete("/api/skills/{skill_id}")
+def skills_delete(skill_id: int) -> dict[str, Any]:
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise HTTPException(status_code=404, detail="Skill not found")
+        session.delete(skill)
+        return {"deleted": True}
+
+
+@app.get("/api/skills/candidates")
+def skills_candidates() -> dict[str, Any]:
+    """Extract skill candidates from recent successful task executions."""
+    from backend.database.models import ActivityLog
+    with session_scope() as session:
+        # Look for successful agent task executions in activity log
+        logs = session.execute(
+            select(ActivityLog)
+            .where(ActivityLog.module == 'agent')
+            .order_by(ActivityLog.created_at.desc())
+            .limit(50)
+        ).scalars().all()
+        
+        candidates = []
+        for log in logs:
+            detail = log.detail or {}
+            if detail.get('type') == 'task_completed' and detail.get('tools_used'):
+                # Extract a potential skill from the tool sequence
+                tools = detail.get('tools_used', [])
+                if len(tools) >= 2:
+                    name = f"auto_{log.event.lower().replace(' ', '_')[:30]}"
+                    description = f"Auto-extracted from: {detail.get('description', 'task')}"
+                    code = f"// Auto-generated from task execution\n// Tools: {', '.join(tools)}\nexport async function run(input: any) {{\n  // TODO: Implement based on tool sequence\n  return {{}};\n}}"
+                    candidates.append({
+                        "name": name,
+                        "description": description,
+                        "code": code,
+                        "source_task": detail.get('description', 'unknown'),
+                        "extracted_from": log.created_at.isoformat(),
+                    })
+        
+        # Deduplicate by name
+        seen = set()
+        unique = []
+        for c in candidates:
+            if c["name"] not in seen:
+                seen.add(c["name"])
+                unique.append(c)
+        
+        return {"candidates": unique[:10]}
 
 
 # ---------------------------------------------------------------------------
