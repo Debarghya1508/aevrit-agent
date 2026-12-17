@@ -47,8 +47,10 @@ def _make_handler(fn):
     async def _dispatch(**kwargs):
         from backend.database.session import init_db
         init_db()
-        result = await fn({k: v for k, v in kwargs.items() if v is not None})
-        return result
+        res = fn({k: v for k, v in kwargs.items() if v is not None})
+        if inspect.isawaitable(res):
+            return await res
+        return res
     return _dispatch
 
 

@@ -47,7 +47,10 @@ def _signature_from_schema(schema: dict | None) -> inspect.Signature:
 def _make_handler(fn):
     async def _dispatch(**kwargs):
         init_db()
-        return await fn({k: v for k, v in kwargs.items() if v is not None})
+        res = fn({k: v for k, v in kwargs.items() if v is not None})
+        if inspect.isawaitable(res):
+            return await res
+        return res
     return _dispatch
 
 

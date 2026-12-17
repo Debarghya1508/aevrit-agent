@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { api, type GmailStatus } from '../lib/api'
-import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban } from 'lucide-react'
+import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban, BookOpen } from 'lucide-react'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: Brain },
   { id: 'chat', label: 'Agent Chat', icon: MessageSquare },
   { id: 'inbox', label: 'Smart Inbox', icon: Inbox },
   { id: 'mail', label: 'Aevrit Mail', icon: Mail },
-  { id: 'career', label: 'Aevrit Career', icon: Briefcase },
-  { id: 'kanban', label: 'Career Kanban', icon: Kanban },
+  { id: 'career', label: 'Career', icon: Briefcase },
+  { id: 'kanban', label: 'Pipeline', icon: Kanban },
+  { id: 'skills', label: 'Skills', icon: BookOpen },
   { id: 'approvals', label: 'Approval Centre', icon: Shield },
   { id: 'memory', label: 'Memory Explorer', icon: Brain },
   { id: 'flow', label: 'Aevrit Flow', icon: Workflow },
