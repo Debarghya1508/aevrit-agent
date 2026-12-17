@@ -1,47 +1,75 @@
-# AEVRIT - Autonomous Evolving Verifiable Reasoning and Intelligence Technology
+# AEVRIT — Autonomous Evolving Verifiable Reasoning and Intelligence Technology
 
-**Intelligence That Evolves.**
+**Intelligence That Evolves.** — *Remember. Reason. Act. Evolve.*
 
-## Overview
+AEVRIT is a production-oriented, personalized, locally running, self-improving autonomous AI assistant powered by the official [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent).
 
-AEVRIT is a production-oriented, personalized, locally running, self-improving autonomous AI assistant powered by the official Nous Research Hermes Agent.
+## Quick start
 
-## Quick Start
-
-```bash
-# 1. Install dependencies
-pip install -r requirements.txt
+```powershell
+# 1. Python environment (Python 3.12)
+py -3.12 -m venv .venv
+.\.venv\Scripts\pip install -e .
 
 # 2. Configure environment
-cp .env.example .env
-# Edit .env with your credentials
+Copy-Item .env.example .env
+# Edit .env — point GMAIL_CLIENT_SECRET_FILE at your OAuth client JSON
 
-# 3. Run backend
-uvicorn backend.main:app --reload
+# 3. Authorize Gmail (one-time, Google Testing mode re-auth anytime)
+.\.venv\Scripts\python.exe scripts\gmail_authorize.py
 
-# 4. Run frontend (in separate terminal)
-cd frontend && npm install && npm run dev
+# 4. Run backend (loopback only)
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+
+# 5. Run Studio (separate terminal)
+cd frontend; npm install; npm run dev   # http://localhost:5173
 ```
 
-## Architecture
+End-to-end agent demo through Hermes:
 
-- **Core**: Hermes Agent runtime
-- **Backend**: FastAPI + Python
-- **Frontend**: React + TypeScript + Vite
-- **Database**: SQLite + SQLAlchemy
-- **Integrations**: Gmail, LinkedIn, WhatsApp, Instagram via MCP
+```powershell
+& "$env:LOCALAPPDATA\hermes\bin\hermes.exe" --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize inbox, draft a test email, request approval"
+```
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| Aevrit Core | Central Hermes-powered agent runtime |
+| Aevrit Studio | Personal AI dashboard (React 19 + TS + Vite + Tailwind 4) |
+| Aevrit Memory | Persistent personal knowledge (SQLite) |
+| Aevrit Cortex | Learning and reusable skills |
+| Aevrit Career | Career intelligence and opportunity discovery |
+| Aevrit Mail | Intelligent email management (Gmail, highest priority) |
+| Aevrit Flow | Automation and scheduling (7 workflows, durable history) |
+| Aevrit Connect | Social and communication companion workflows |
+| Aevrit Vault | Credentials and privacy controls |
+| Aevrit Insight | Analytics and productivity intelligence |
+
+## Verification
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -q   # 22 passed
+cd frontend; npm run build                      # clean production build
+```
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Integration Status](docs/INTEGRATION_STATUS.md)
-- [Acceptance Criteria](docs/ACCEPTANCE_CRITERIA.md)
-- [Security](SECURITY.md)
+- [Acceptance Criteria](ACCEPTANCE_CRITERIA.md)
+
+## Security notes
+
+- Backend binds loopback (`127.0.0.1`) only; CORS pinned to the Studio origin.
+- All external sends/posts are approval-gated: the agent can only request; a human approves; execution is one-time and payload-hash-bound.
+- Documents are generated from verified profile facts only (A14 no-fabrication guard).
+- Secrets live in `.env` / `secrets/` (gitignored); OAuth token file is ACL-hardened.
 
 ## License
 
-MIT License - See LICENSE file for details.
+MIT License — see LICENSE file for details.
 
-## Upstream Attribution
+## Upstream attribution
 
-Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research.
+Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. AEVRIT does not fork or modify Hermes core; it extends the agent via MCP servers, skills and configuration.

@@ -1,0 +1,83 @@
+# AEVRIT — Architecture
+
+**Remember. Reason. Act. Evolve.**
+
+## System overview
+
+AEVRIT is a modular monolith: one Python process (FastAPI) hosts all backend modules, the official Hermes Agent provides the autonomous reasoning runtime, and a React SPA (Aevrit Studio) provides the human control surface. All communication stays on loopback.
+
+```mermaid
+flowchart LR
+    subgraph User["Human (loopback only)"]
+        S["Aevrit Studio\nReact 19 + Vite"]
+    end
+    subgraph Backend["FastAPI monolith (127.0.0.1:8000)"]
+        API["API layer (33 routes)"]
+        APP["Approvals service"]
+        MAIL["Aevrit Mail"]
+        CAR["Aevrit Career"]
+        DOC["Documents"]
+        FLOW["Aevrit Flow"]
+        MEM["Aevrit Memory"]
+    end
+    subgraph Runtime["Agent runtime"]
+        H["Hermes Agent"]
+        MCP["aevrit-gmail MCP server\n(13 tools)"]
+    end
+    DB[("SQLite\n+ SQLAlchemy")]
+    G["Gmail API\n(OAuth 2.0)"]
+
+    S -->|HTTP + SSE| API
+    H --> MCP
+    MCP --> MAIL
+    API --> APP
+    API --> CAR
+    API --> DOC
+    API --> FLOW
+    API --> MEM
+    MAIL --> G
+    CAR --> G
+    APP --> DB
+    FLOW --> DB
+    MEM --> DB
+```
+
+## Modules
+
+| Module | Location | Responsibility |
+|---|---|---|
+| Aevrit Core | `backend/core/` | Hermes client, agent service, configuration (pydantic-settings, env-driven) |
+| Aevrit Mail | `backend/integrations/gmail/` | OAuth 2.0 (PKCE, offline), classification, deadline extraction, 13 MCP tools |
+| Aevrit Career | `backend/career/` | Discovery, 6-component explainable ranking, eligibility, verified profile, kanban + follow-ups |
+| Aevrit Studio | `frontend/` | React 19 + TypeScript + Vite + Tailwind 4; 7 pages; SSE live updates |
+| Aevrit Memory | `backend/memory/` | Persistent personal knowledge in SQLite |
+| Aevrit Cortex | skills + profile | Reusable skills and verified-facts profile (A14 guard) |
+| Aevrit Flow | `backend/automation/` | APScheduler + 7 deterministic workflows + durable `JobRun` history |
+| Aevrit Connect | `backend/integrations/` | Companion-mode helpers for WhatsApp/LinkedIn/Instagram |
+| Aevrit Vault | secrets/ + ACL | OS-protected credential storage; loopback-only binding |
+| Aevrit Insight | Studio Overview | Productivity analytics from JobRun and mail stats |
+
+## Key invariants
+
+1. **Approval gate**: the model or Studio can only *request* an external action. A human approves in the Approval Centre; execution is one-time and hash-bound to the payload. Replay is rejected.
+2. **A14 no-fabrication**: resume/cover-letter generation reads only `verified_profile()`. Attempting to overwrite a verified fact with inferred data is rejected and unit-tested.
+3. **Loopback-only**: backend binds `127.0.0.1`; CORS pinned to the Studio origin; no cloud processing without explicit consent.
+4. **Companion mode for social**: WhatsApp/LinkedIn/Instagram helpers draft and prepare; they never post autonomously (platform ToS + E2E encryption).
+
+## Hermes integration model
+
+- Hermes is used **as installed** (upstream binary), never forked.
+- AEVRIT extends it through an MCP server (`mcp_servers/gmail_tools/server.py`) built on the official `mcp` Python SDK. Raw asyncio stdio was abandoned due to a Windows asyncio stdio incompatibility; the SDK's `MCPServer.add_tool` path is used instead.
+- The Hermes config entry `aevrit-gmail` pins `cwd` to the repo root so `python -m mcp_servers...` resolves imports.
+- Cron/scheduling uses Aevrit Flow (APScheduler inside the FastAPI lifespan) with durable history, complementing Hermes' own scheduling.
+
+## Data model (SQLite)
+
+Core tables: gmail tokens, approvals (with payload hash + one-time consume), opportunities, applications (kanban), follow-ups, verified profile facts, JobRun history, memory items. All timestamps stored UTC; a `_aware()` helper treats legacy naive rows as UTC.
+
+## Security posture
+
+- Secrets in `secrets/` and `.env` (gitignored); never logged.
+- OAuth refresh token file ACL-hardened to the current user.
+- External sends, drafts and posts always pass the Approval Centre.
+- Google Testing mode: refresh tokens expire after 7 days; `scripts/gmail_authorize.py` re-authorizes in one step.
