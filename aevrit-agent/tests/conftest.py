@@ -1,0 +1,12 @@
+"""Pytest configuration — isolate tests from the production database.
+
+conftest.py is imported before any test module, so setting the environment
+variable here re-points the module-level engine in backend.database.session
+at a throwaway SQLite file. The production DB (data/aevrit.db) is never
+touched by the test suite.
+"""
+import os
+import tempfile
+
+_TMP_DIR = tempfile.mkdtemp(prefix="aevrit-tests-")
+os.environ["AEVRIT_DATABASE_URL"] = f"sqlite:///{_TMP_DIR}/test.db"

@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     gmail_client_secret_file: str = ""  # absolute path to client_secret_*.json
     gmail_scopes: str = (
         "https://www.googleapis.com/auth/gmail.readonly,"
-        "https://www.googleapis.com/auth/gmail.send"
+        "https://www.googleapis.com/auth/gmail.send,"
+        "https://www.googleapis.com/auth/gmail.compose"
     )
 
     # Security
