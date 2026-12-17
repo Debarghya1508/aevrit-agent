@@ -1,4 +1,4 @@
 """AEVRIT Career MCP Server package."""
-from .server import register_tools
+from .server import main
 
-__all__ = ["register_tools"]
+__all__ = ["main"]

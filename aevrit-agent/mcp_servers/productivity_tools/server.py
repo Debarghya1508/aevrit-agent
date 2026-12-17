@@ -1,5 +1,11 @@
 """AEVRIT Productivity MCP Server — flow jobs, briefings, memory, skills."""
-from mcp import MCPServer
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from mcp.server import MCPServer
 
 from backend.automation import scheduler as flow_scheduler
 from backend.automation import workflows as flow_workflows
@@ -8,7 +14,12 @@ from backend.database.models import SkillRecord
 from backend.database.session import session_scope
 
 
-def register_tools(mcp: MCPServer) -> None:
+def _build_server() -> MCPServer:
+    mcp = MCPServer(
+        "aevrit-productivity",
+        instructions="AEVRIT Productivity — flow automation, briefings, preferences, skills.",
+    )
+
     mcp.add_tool(
         name="automation_list_jobs",
         description="List all scheduled automation jobs with status and next run.",
@@ -56,3 +67,18 @@ def register_tools(mcp: MCPServer) -> None:
             for s in session_scope().__enter__().query(SkillRecord).all()
         ],
     )
+
+    return mcp
+
+
+def main() -> int:
+    from backend.database.session import init_db
+    init_db()
+    server = _build_server()
+    server.run()
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
