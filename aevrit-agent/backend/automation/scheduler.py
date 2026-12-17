@@ -124,7 +124,7 @@ def run_job(name: str) -> dict[str, Any] | None:
         session.flush()
         job_record_id = run.id
 
-    workflow = WORKFLOWS.get(name)
+    workflow = WORKFLOWS.get(job.workflow)
     try:
         if workflow is None:
             raise RuntimeError(f"No workflow registered for job '{name}'")

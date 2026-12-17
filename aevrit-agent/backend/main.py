@@ -417,6 +417,60 @@ def flow_run_now(job_name: str) -> dict[str, Any]:
     return output
 
 
+# ---------------------------------------------------------------------------
+# Agent Chat — Hermes-backed conversational assistant
+# ---------------------------------------------------------------------------
+
+from backend.core import agent_service as agent_svc  # noqa: E402
+from backend.core.hermes_client import HermesError  # noqa: E402
+
+
+class ChatSendIn(BaseModel):
+    message: str
+    timeout_seconds: int = 180
+
+
+@app.post("/api/agent/sessions")
+def agent_create_session(req: dict[str, Any] | None = None) -> dict[str, Any]:
+    title = (req or {}).get("title")
+    return agent_svc.create_session(title)
+
+
+@app.get("/api/agent/sessions")
+def agent_list_sessions(limit: int = 50) -> dict[str, Any]:
+    return {"sessions": agent_svc.list_sessions(limit)}
+
+
+@app.get("/api/agent/sessions/{session_id}")
+def agent_get_session(session_id: str) -> dict[str, Any]:
+    cs = agent_svc.get_session(session_id)
+    if cs is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return cs
+
+
+@app.get("/api/agent/sessions/{session_id}/messages")
+def agent_get_messages(session_id: str) -> dict[str, Any]:
+    if agent_svc.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"messages": agent_svc.get_messages(session_id)}
+
+
+@app.post("/api/agent/sessions/{session_id}/messages")
+def agent_send_message(session_id: str, req: ChatSendIn) -> dict[str, Any]:
+    try:
+        return agent_svc.send_message(session_id, req.message, req.timeout_seconds)
+    except agent_svc.AgentServiceError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except HermesError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.get("/api/agent/runtime")
+def agent_runtime_status() -> dict[str, Any]:
+    return agent_svc.runtime_status()
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=SETTINGS.host, port=SETTINGS.port)

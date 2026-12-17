@@ -40,12 +40,18 @@ def connection_status() -> dict[str, Any]:
     try:
         svc = _service()
         profile = svc.users().getProfile(userId="me").execute()
+        required_scopes = set(auth._settings().gmail_scope_list)
+        granted_scopes = set(creds.scopes or [])
+        missing_scopes = required_scopes - granted_scopes
         return {
             "connected": True,
             "email": profile.get("emailAddress"),
             "messages_total": profile.get("messagesTotal"),
             "threads_total": profile.get("threadsTotal"),
             "scopes": creds.scopes,
+            "required_scopes": auth._settings().gmail_scope_list,
+            "missing_scopes": sorted(missing_scopes),
+            "scope_upgrade_needed": len(missing_scopes) > 0,
         }
     except Exception as e:
         return {"connected": False, "reason": f"error: {e}"}
@@ -267,11 +273,15 @@ def _mime_message(to: str, subject: str, body: str, thread_id: str | None = None
 
 def send_approved(to: str, subject: str, body: str, thread_id: str | None = None) -> dict[str, Any]:
     """Send ONLY via the approval service. Never exposed as a direct model tool."""
-    from backend.approvals.service import assert_action_recorded
-    approval = assert_action_recorded(
-        action_type="gmail_send",
-        payload={"to": to, "subject": subject, "body": body, "thread_id": thread_id},
-    )
-    svc = _service()
-    sent = svc.users().messages().send(userId="me", body=_mime_message(to, subject, body, thread_id)).execute()
-    return {"sent_message_id": sent["id"], "thread_id": sent.get("threadId"), "approval_id": approval["id"]}
+    from backend.approvals.service import begin_execution, complete_execution
+    payload = {"to": to, "subject": subject, "body": body, "thread_id": thread_id}
+    approval_id, approval = begin_execution("gmail_send", payload)
+    try:
+        svc = _service()
+        sent = svc.users().messages().send(userId="me", body=_mime_message(to, subject, body, thread_id)).execute()
+        result = {"sent_message_id": sent["id"], "thread_id": sent.get("threadId"), "approval_id": approval_id}
+        complete_execution(approval_id, "gmail_send", approval["payload_hash"], True, result)
+        return result
+    except Exception as e:
+        complete_execution(approval_id, "gmail_send", approval["payload_hash"], False, error=str(e))
+        raise

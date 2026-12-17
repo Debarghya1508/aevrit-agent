@@ -8,7 +8,7 @@ Repo: https://github.com/Debarghya1508/aevrit-agent (public, `main`, 6 commits)
 - [x] **Phase 0 — Environment**: Windows 11, 16GB RAM, RTX 3050, Python 3.12, Node v26.15, Git, Hermes Agent v1.0.5 (stable e84079c39520) installed and qualified
 - [x] **Model provider**: Google AI Studio (Gemini) validated; `gemini-3.5-flash-lite` default in Hermes; direct API verified
 - [x] **Repository**: `aevrit-agent/` with backend/, mcp_servers/, frontend/, templates/, tests/, docs/, scripts/
-- [x] **Phase 1 — Gmail OAuth**: genuine Google Cloud project (client 940385331008), desktop flow with PKCE, consent completed as `rik.deb1508@gmail.com`, token stored with per-user `icacls` ACLs, auto-refresh
+- [x] **Phase 1 — Gmail OAuth**: genuine Google Cloud project (client 940385331008), desktop flow with PKCE, consent completed as `user@gmail.com`, token stored with per-user `icacls` ACLs, auto-refresh
 - [x] **Gmail MCP**: 13 tools via `mcp_servers/gmail_tools/server.py` (official `mcp` SDK, Windows-safe stdio); registered in Hermes as `aevrit-gmail` with `cwd:` fix
 - [x] **Phase 2 — Career intelligence**: Gmail discovery (2 query families, 30d window), deterministic dedup, explainable 6-component ranking, eligibility guard, application pipeline + kanban, due follow-ups
 - [x] **Documents**: tailored resume (.docx) + cover letter from **verified facts only**; provenance recorded; version history in DB

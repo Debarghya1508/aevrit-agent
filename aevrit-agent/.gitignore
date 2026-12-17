@@ -12,7 +12,6 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
 lib64/
 parts/
 sdist/
@@ -69,16 +68,18 @@ logs/
 *.log
 
 # Credentials (NEVER commit)
-*.json
-!package.json
-!tsconfig.json
-!*.config.json
-!*.example.json
+secrets/
 credentials/
 tokens/
 *.pem
 *.key
 *.crt
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!*.config.json
+!*.example.json
 
 # Hermes
 hermes/

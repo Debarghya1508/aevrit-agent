@@ -5,14 +5,18 @@ Invariants:
 - Approval is bound to the exact canonical payload (sha256).
 - Any edit to the payload after approval invalidates it (new approval required).
 - Executed actions are recorded once (idempotency) — replays are rejected.
+- Approval states: pending → approved → executing → succeeded | failed | outcome_unknown
+- Rejected/cancelled/expired are terminal.
+- Atomic execution: mark executing BEFORE external call; persist outcome after.
+- Human authorization required for approve/reject decisions.
 """
 import hashlib
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from backend.core.configuration import get_settings
 from backend.database.models import Approval, ExternalAction
@@ -25,6 +29,10 @@ class ApprovalError(Exception):
     pass
 
 
+class ApprovalConflictError(ApprovalError):
+    pass
+
+
 def _canonical(payload: dict[str, Any]) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -33,6 +41,37 @@ def payload_hash(payload: dict[str, Any]) -> str:
     # Normalize: drop None values so optional keys (thread_id) don't split hashes.
     canonical_payload = {k: v for k, v in payload.items() if v is not None}
     return hashlib.sha256(_canonical(canonical_payload).encode("utf-8")).hexdigest()
+
+
+VALID_STATES = {
+    "pending", "approved", "executing", "succeeded", "failed",
+    "outcome_unknown", "rejected", "cancelled", "expired"
+}
+
+TERMINAL_STATES = {"succeeded", "failed", "outcome_unknown", "rejected", "cancelled", "expired"}
+
+FORWARD_TRANSITIONS = {
+    "pending": {"approved", "rejected", "cancelled", "expired"},
+    "approved": {"executing", "expired", "cancelled"},
+    "executing": {"succeeded", "failed", "outcome_unknown"},
+}
+
+
+def _validate_transition(from_state: str, to_state: str) -> None:
+    if from_state not in VALID_STATES or to_state not in VALID_STATES:
+        raise ApprovalError(f"Invalid state transition: {from_state} -> {to_state}")
+    if from_state == to_state:
+        return
+    if from_state in TERMINAL_STATES:
+        raise ApprovalError(f"Cannot transition from terminal state {from_state}")
+    allowed = FORWARD_TRANSITIONS.get(from_state, set())
+    if to_state not in allowed:
+        raise ApprovalError(f"Invalid transition: {from_state} -> {to_state} (allowed: {allowed})")
+
+
+def _aware(dt: datetime) -> datetime:
+    """SQLite loses tzinfo on round-trip; treat stored naive datetimes as UTC."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def request_approval(
@@ -53,7 +92,7 @@ def request_approval(
         ).scalars():
             if _aware(a.expires_at) < now:
                 a.status = "expired"
-        # Collapse identical pending requests
+        # Collapse identical pending requests (same action_type + payload_hash)
         existing = session.execute(
             select(Approval).where(
                 Approval.action_type == action_type,
@@ -80,13 +119,14 @@ def request_approval(
         return _to_dict(approval)
 
 
-def _aware(dt: datetime) -> datetime:
-    """SQLite loses tzinfo on round-trip; treat stored naive datetimes as UTC."""
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
-def decide(approval_id: str, decision: str) -> dict[str, Any]:
-    """Human decides: approve | reject | cancel. Only a human call path may invoke this."""
+def decide(approval_id: str, decision: str, requester_ip: Optional[str] = None) -> dict[str, Any]:
+    """Human decides: approve | reject | cancel. Only a human call path may invoke this.
+    
+    Additional security:
+    - Validates state transition
+    - Requires approval to be pending and unexpired
+    - requester_ip can be used for audit logging / rate limiting
+    """
     if decision not in {"approve", "reject", "cancel"}:
         raise ApprovalError(f"Invalid decision: {decision}")
     with session_scope() as session:
@@ -98,16 +138,20 @@ def decide(approval_id: str, decision: str) -> dict[str, Any]:
         if _aware(approval.expires_at) < datetime.now(timezone.utc):
             approval.status = "expired"
             raise ApprovalError("Approval has expired; request a new one")
-        approval.status = {"approve": "approved", "reject": "rejected", "cancel": "cancelled"}[decision]
+        new_status = {"approve": "approved", "reject": "rejected", "cancel": "cancelled"}[decision]
+        _validate_transition(approval.status, new_status)
+        approval.status = new_status
         approval.decided_at = datetime.now(timezone.utc)
         return _to_dict(approval)
 
 
-def assert_action_recorded(action_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Called by the executor immediately before performing the action.
-
-    Verifies an approval exists, is approved, unexpired, and matches the payload
-    hash exactly. Marks it executed (one-time). Raises ApprovalError otherwise.
+def begin_execution(action_type: str, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Called by the executor immediately BEFORE performing the external action.
+    
+    Atomically transitions approved -> executing and returns (approval_id, approval_dict).
+    Raises ApprovalError if no valid approved approval matches the exact payload.
+    
+    This is the ONLY place where status becomes 'executing'.
     """
     ph = payload_hash(payload)
     now = datetime.now(timezone.utc)
@@ -127,25 +171,67 @@ def assert_action_recorded(action_type: str, payload: dict[str, Any]) -> dict[st
         if _aware(approval.expires_at) < now:
             approval.status = "expired"
             raise ApprovalError("Approval expired before execution")
-        approval.status = "executed"
-        approval.executed_at = now
+        _validate_transition(approval.status, "executing")
+        approval.status = "executing"
+        # Note: executed_at is set on completion, not here
+        session.flush()
+        return approval.id, _to_dict(approval)
+
+
+def complete_execution(
+    approval_id: str,
+    action_type: str,
+    payload_hash_value: str,
+    success: bool,
+    result: dict[str, Any] | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """Called by the executor AFTER the external action completes.
+    
+    Transitions executing -> succeeded | failed | outcome_unknown.
+    Records ExternalAction for audit trail.
+    """
+    with session_scope() as session:
+        approval = session.get(Approval, approval_id)
+        if approval is None:
+            raise ApprovalError(f"Approval {approval_id} not found")
+        if approval.status != "executing":
+            raise ApprovalError(f"Approval not in executing state (status={approval.status})")
+        if approval.payload_hash != payload_hash_value:
+            raise ApprovalError("Payload hash mismatch on completion")
+        
+        new_status = "succeeded" if success else "failed"
+        _validate_transition(approval.status, new_status)
+        approval.status = new_status
+        approval.executed_at = datetime.now(timezone.utc)
+        
+        # Record external action
+        session.add(ExternalAction(
+            approval_id=approval_id,
+            action_type=action_type,
+            payload_hash=payload_hash_value,
+            success=success,
+            result=result,
+            error=error,
+        ))
+        session.flush()
         return _to_dict(approval)
 
 
 def record_action(
-    approval_id: str, action_type: str, payload_hash_value: str,
-    success: bool, result: dict[str, Any] | None = None, error: str | None = None,
+    approval_id: str,
+    action_type: str,
+    payload_hash_value: str,
+    success: bool,
+    result: dict[str, Any] | None = None,
+    error: str | None = None,
 ) -> None:
-    with session_scope() as session:
-        session.add(ExternalAction(
-            approval_id=approval_id, action_type=action_type,
-            payload_hash=payload_hash_value, success=success,
-            result=result, error=error,
-        ))
+    """Legacy wrapper for backward compatibility. Use complete_execution instead."""
+    complete_execution(approval_id, action_type, payload_hash_value, success, result, error)
 
 
 def has_executed(payload_hash_value: str) -> bool:
-    """Idempotency check — has this exact action already been performed?"""
+    """Idempotency check — has this exact action already been performed successfully?"""
     with session_scope() as session:
         found = session.execute(
             select(ExternalAction).where(
@@ -178,9 +264,14 @@ def expire_stale() -> int:
 
 def _to_dict(a: Approval) -> dict[str, Any]:
     return {
-        "id": a.id, "action_type": a.action_type, "payload": a.payload,
-        "payload_hash": a.payload_hash, "status": a.status, "source": a.source,
-        "account_email": a.account_email, "recipient": a.recipient,
+        "id": a.id,
+        "action_type": a.action_type,
+        "payload": a.payload,
+        "payload_hash": a.payload_hash,
+        "status": a.status,
+        "source": a.source,
+        "account_email": a.account_email,
+        "recipient": a.recipient,
         "created_at": a.created_at.isoformat() if a.created_at else None,
         "expires_at": a.expires_at.isoformat() if a.expires_at else None,
         "decided_at": a.decided_at.isoformat() if a.decided_at else None,

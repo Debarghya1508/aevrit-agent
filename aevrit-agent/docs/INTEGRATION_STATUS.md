@@ -7,8 +7,8 @@
 
 | Module | Status | Evidence |
 |---|---|---|
-| Aevrit Core (Hermes runtime) | ✅ LIVE | Hermes v1.0.5 at `C:\Users\rikde\AppData\Local\hermes`; provider `gemini` / `gemini-3.5-flash-lite`; `--cli` headless mode verified |
-| Aevrit Mail (Gmail) | ✅ LIVE | OAuth as `rik.deb1508@gmail.com`; 20,930 messages; token ACL-hardened (`icacls` per-user only); 13 MCP tools registered in Hermes (`aevrit-gmail`) |
+| Aevrit Core (Hermes runtime) | ✅ LIVE | Hermes v1.0.5 at `%LOCALAPPDATA%\hermes`; provider `gemini` / `gemini-3.5-flash-lite`; `--cli` headless mode verified |
+| Aevrit Mail (Gmail) | ✅ LIVE | OAuth as `user@gmail.com`; 20,930 messages; token ACL-hardened (per-user only); 13 MCP tools registered in Hermes (`aevrit-gmail`) |
 | Aevrit Career | ✅ LIVE | Gmail discovery with deterministic dedup; explainable ranking (6-component weights); application pipeline + kanban; manual add API |
 | Document generation | ✅ LIVE | Tailored resume (.docx) + cover letter from **verified facts only**; A14 downgrade guard proven (inferred overwrite rejected) |
 | Aevrit Studio (frontend) | ✅ BUILT | React 19 + TypeScript + Vite + Tailwind 4; 7 pages; production build passes (`npm run build` clean); proxies to loopback :8000 |
@@ -48,7 +48,7 @@
 
 ```powershell
 # Backend (loopback :8000)
-cd C:\Users\rikde\Desktop\AEVRIT Agent\aevrit-agent
+cd <repo-root>\aevrit-agent
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 # Studio (loopback :5173, proxies /api -> :8000)

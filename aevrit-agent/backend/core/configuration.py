@@ -40,6 +40,7 @@ class Settings(BaseSettings):
 
     # Hermes runtime
     hermes_home: Path = Path.home() / "AppData" / "Local" / "hermes"
+    hermes_default_model: str = "gemini-3.5-flash-lite"
 
     # Privacy controls
     allow_cloud_processing: bool = True

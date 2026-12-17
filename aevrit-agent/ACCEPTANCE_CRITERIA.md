@@ -18,7 +18,7 @@ This document maps each acceptance criterion to concrete evidence in the reposit
 | Criterion | Evidence |
 |---|---|
 | Genuine Google Cloud project + OAuth | Client ID `940385331008-...googleusercontent.com`, OAuth desktop flow with PKCE (`S256`), `access_type=offline`, `prompt=consent`. |
-| Authorized account | `rik.deb1508@gmail.com` — 20,931 messages, 19,135 threads, scopes `readonly, send`. |
+| Authorized account | `user@gmail.com` — 20,931 messages, 19,135 threads, scopes `readonly, send`. |
 | Retrieve, analyze, draft, send | 13 MCP tools in `mcp_servers/gmail_tools/server.py`; classification and deadline extraction in `backend/integrations/gmail/service.py`. |
 | MCP server registered in Hermes | `aevrit-gmail` entry in Hermes config with `cwd` pinned to repo root. Verified: `hermes --cli` calls `gmail_connection_status` successfully. |
 | Re-authorization path | `scripts/gmail_authorize.py` (documented 7-day Google Testing mode token expiry). |
