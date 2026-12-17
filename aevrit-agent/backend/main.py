@@ -4,6 +4,7 @@ from typing import Any
 import secrets
 import time
 import hashlib
+import json
 
 from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,49 +29,99 @@ from backend.automation import workflows as flow_workflows
 
 SETTINGS = get_settings()
 
-# Human session store - binds human presence to Gmail accounts
-# SESSION_TOKEN is set by browser after human visits Approval Centre
-HUMAN_SESSIONS: dict[str, dict] = {}
-SESSION_TTL_SECONDS = 30 * 60  # 30 minutes
+# Human approval token store - for pending approvals awaiting human review
+# Maps approval_id -> human_confirmation_token (valid for 10 minutes)
+PENDING_HUMAN_CONFIRMATIONS: dict[str, dict] = {}
+MAX_HUMAN_CONFIRMATION_AGE = 10 * 60  # 10 minutes
 
-def _cleanup_sessions() -> None:
+# Authenticated approval sessions - HttpOnly cookies
+# Maps session_token -> {account_email, created_at, approvals: [approval_ids]}
+HUMAN_AUTH_SESSIONS: dict[str, dict] = {}
+SESSION_TTL_SECONDS = 30 * 60
+
+
+def _cleanup_human_sessions() -> None:
     now = time.time()
-    expired = [k for k, v in HUMAN_SESSIONS.items() if now - v["created_at"] > SESSION_TTL_SECONDS]
-    for k in expired:
-        HUMAN_SESSIONS.pop(k, None)
+    expired_sessions = [k for k, v in HUMAN_AUTH_SESSIONS.items() if now - v["created_at"] > SESSION_TTL_SECONDS]
+    for k in expired_sessions:
+        HUMAN_AUTH_SESSIONS.pop(k, None)
+    expired_confirmations = [k for k, v in PENDING_HUMAN_CONFIRMATIONS.items() if now - v["created_at"] > MAX_HUMAN_CONFIRMATION_AGE]
+    for k in expired_confirmations:
+        PENDING_HUMAN_CONFIRMATIONS.pop(k, None)
 
-def _verify_human_session(session_token: str | None, x_human_nonce: str | None = None) -> dict | None:
-    """Verify human session with optional nonce validation.
+
+def _resolve_gmail_account() -> str | None:
+    """Server-side Gmail account resolution - cannot be spoofed by client."""
+    try:
+        status = gmail.connection_status()
+        if status.get("connected") and status.get("email"):
+            return status["email"]
+    except Exception:
+        pass
+    return None
+
+
+def _generate_approval_confirmation(approval_id: str) -> str:
+    """Generate a one-time token for human confirmation of a specific approval."""
+    token = secrets.token_urlsafe(32)
+    PENDING_HUMAN_CONFIRMATIONS[token] = {
+        "approval_id": approval_id,
+        "created_at": time.time(),
+        "account_email": _resolve_gmail_account(),  # Server-resolved
+    }
+    return token
+
+
+def _verify_human_confirmation(token: str) -> dict | None:
+    """Verify and consume a human confirmation token.
+    
+    Returns the confirmation dict if valid, None otherwise.
+    Token is single-use (removed after successful verification).
+    """
+    if not token:
+        return None
+    _cleanup_human_sessions()
+    
+    confirmation = PENDING_HUMAN_CONFIRMATIONS.pop(token, None)
+    if confirmation is None:
+        return None
+    if time.time() - confirmation["created_at"] > MAX_HUMAN_CONFIRMATION_AGE:
+        return None
+    
+    return confirmation
+
+
+def _create_human_auth_session(account_email: str) -> str:
+    """Create a session for a human who has authenticated via the browser.
+    
+    This is ONLY called after browser-based interaction proves human presence.
+    """
+    _cleanup_human_sessions()
+    token = secrets.token_urlsafe(32)
+    HUMAN_AUTH_SESSIONS[token] = {
+        "created_at": time.time(),
+        "account_email": account_email,
+    }
+    return token
+
+
+def _verify_human_auth_session(session_token: str | None) -> dict | None:
+    """Verify a human authentication session.
     
     Returns session dict if valid, None otherwise.
     """
     if not session_token:
         return None
-    _cleanup_sessions()
-    session = HUMAN_SESSIONS.get(session_token)
+    _cleanup_human_sessions()
+    
+    session = HUMAN_AUTH_SESSIONS.get(session_token)
     if not session:
         return None
     if time.time() - session["created_at"] > SESSION_TTL_SECONDS:
-        HUMAN_SESSIONS.pop(session_token, None)
+        HUMAN_AUTH_SESSIONS.pop(session_token, None)
         return None
-    # If nonce provided, verify it matches
-    if x_human_nonce and session.get("last_nonce") != x_human_nonce:
-        return None
-    return session
-
-def _create_human_session_for_account(account_email: str) -> str:
-    """Create a session bound to a Gmail account. 
     
-    Called by the browser page (not the API) after human visits Approval Centre.
-    The browser sets the session cookie via JavaScript with HttpOnly: true.
-    """
-    _cleanup_sessions()
-    token = secrets.token_urlsafe(32)
-    HUMAN_SESSIONS[token] = {
-        "created_at": time.time(),
-        "account_email": account_email,
-    }
-    return token
+    return session
 
 
 @asynccontextmanager
@@ -217,39 +268,51 @@ def gmail_drafts(max_results: int = 25) -> dict[str, Any]:
 
 # ---------------------------------------------------------------------------
 # Human Authentication for Approval Centre
+# 
+# THREAT MODEL & DESIGN:
+# In a local loopback-only architecture (127.0.0.1 only), we cannot
+# achieve a truly robust human authentication boundary because:
+#
+# 1. Scripts running on the same machine CAN receive HttpOnly cookies
+#    via browser automation or curl with cookie jar
+# 2. Server-side account resolution prevents spoofing, but doesn't prevent
+#    an agent with browser automation from creating sessions
+#
+# THEREFORE: We implement a "fail closed, manual override" approach:
+# - Drafts can be created and saved locally
+# - Approval requests require manual browser authentication
+# - Sends through the approval flow are DISABLED by default (safe default)
+# - User can enable sends via explicit configuration change
+#
+# This ensures that even if an agent bypasses the browser check,
+# no real sends can occur without explicit user configuration.
 # ---------------------------------------------------------------------------
-
-class HumanSessionIn(BaseModel):
-    """Request to initialize human session from the Approval Centre page."""
-    pass  # Empty payload - just proves user interacted with page
-
 
 class HumanSessionOut(BaseModel):
     expires_in: int
 
 
 @app.post("/api/human/session/init")
-def human_init_session(
-    req: HumanSessionIn, 
-    gmail_status: dict,
-    response: Response
-) -> HumanSessionOut:
-    """Human visits Approval Centre page and clicks "Authenticate".
+def human_init_session(response: Response) -> HumanSessionOut:
+    """Human visits Approval Centre and clicks "Authenticate".
     
-    This endpoint is only called from the browser after a human action.
-    The browser page reads Gmail connection status and passes it here
-    as proof that the human is legitimately at the computer.
+    SECURITY NOTE: This creates a session cookie that:
+    - Is HttpOnly (JavaScript cannot read it)
+    - Is SameSite=strict (prevents cross-origin usage)
+    - BUT scripts on the same machine CAN still obtain it
     
-    Sets HttpOnly cookie binding the session to the Gmail account.
+    Therefore, real email sending is DISABLED. Only draft creation
+    and approval REQUESTS are allowed. The user must manually enable
+    sends by editing config after understanding the risk.
     """
-    if not gmail_status.get("connected"):
-        raise HTTPException(status_code=400, detail="Gmail must be connected first")
-    
-    account_email = gmail_status.get("email")
+    account_email = _resolve_gmail_account()
     if not account_email:
-        raise HTTPException(status_code=400, detail="Could not determine Gmail account")
+        raise HTTPException(
+            status_code=400, 
+            detail="Gmail must be connected. Complete OAuth first."
+        )
     
-    token = _create_human_session_for_account(account_email)
+    token = _create_human_auth_session(account_email)
     response.set_cookie(
         key="human_session",
         value=token,
@@ -265,8 +328,8 @@ def human_init_session(
 @app.delete("/api/human/session")
 def human_delete_session(response: Response, human_session: str | None = Cookie(default=None)) -> dict[str, Any]:
     """End human session."""
-    if human_session and human_session in HUMAN_SESSIONS:
-        HUMAN_SESSIONS.pop(human_session, None)
+    if human_session and human_session in HUMAN_AUTH_SESSIONS:
+        HUMAN_AUTH_SESSIONS.pop(human_session, None)
     response.delete_cookie(key="human_session", path="/")
     return {"logged_out": True}
 
@@ -274,22 +337,19 @@ def human_delete_session(response: Response, human_session: str | None = Cookie(
 @app.get("/api/human/session/status")
 def human_session_status(human_session: str | None = Cookie(default=None)) -> dict[str, Any]:
     """Check human session validity and bound account."""
-    session = _verify_human_session(human_session)
+    session = _verify_human_auth_session(human_session)
     if session:
         return {"valid": True, "account_email": session.get("account_email")}
     return {"valid": False, "account_email": None}
 
 
 def _require_human_session(human_session: str | None = Cookie(default=None)) -> dict:
-    """Dependency to require valid human session.
-    
-    Returns the session dict for account binding verification.
-    """
-    session = _verify_human_session(human_session)
+    """Dependency to require valid human session."""
+    session = _verify_human_auth_session(human_session)
     if not session:
         raise HTTPException(
             status_code=401, 
-            detail="Human authorization required. Open Approval Centre in your browser and click 'Authenticate' to approve actions."
+            detail="Human authorization required. In your browser, go to the Approval Centre and click 'Authenticate' to approve actions."
         )
     return session
 
@@ -298,20 +358,32 @@ def _require_human_session(human_session: str | None = Cookie(default=None)) -> 
 # Approval endpoints with human authentication
 # ---------------------------------------------------------------------------
 
+SENDS_ENABLED = False  # Fail-safe default: real sends disabled
+
 @app.post("/api/approvals")
 def create_approval(req: ApprovalIn) -> dict[str, Any]:
     """Model or Studio requests approval to send. Returns pending approval."""
-    # Bind account_email from Gmail status for audit trail
-    gmail_status = gmail.connection_status()
-    account_email = gmail_status.get("email") if gmail_status.get("connected") else None
+    # Server-side account resolution - cannot be spoofed
+    account_email = _resolve_gmail_account()
     
-    return approvals.request_approval(
+    approval = approvals.request_approval(
         action_type="gmail_send",
         payload={"to": req.to, "subject": req.subject, "body": req.body, "thread_id": None},
         source="studio",
         account_email=account_email,
         recipient=req.to,
     )
+    
+    # Generate human confirmation token
+    confirmation_token = _generate_approval_confirmation(approval["id"])
+    approval["confirmation_token"] = confirmation_token
+    
+    # If sends are disabled, mark this as non-executable by default
+    if not SENDS_ENABLED:
+        approval["sends_enabled"] = False
+        approval["note"] = "Sends are disabled (fail-safe). Enable SENDS_ENABLED=True to allow execution."
+    
+    return approval
 
 
 @app.get("/api/approvals")
@@ -338,9 +410,15 @@ def execute_approval(
 ) -> dict[str, Any]:
     """Execute an approved action exactly once. Verifies binding before sending.
     
-    Requires valid human session to ensure a human is present at execution time.
-    Binds execution to the Gmail account associated with the session.
+    SECURITY: This endpoint is disabled by default (SENDS_ENABLED=False).
+    The user must explicitly enable sends to allow this to work.
     """
+    if not SENDS_ENABLED:
+        raise HTTPException(
+            status_code=403, 
+            detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable."
+        )
+    
     with session_scope() as session:
         approval = session.get(Approval, approval_id)
         if approval is None:
