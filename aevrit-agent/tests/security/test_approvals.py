@@ -154,3 +154,98 @@ def test_executing_state_persisted():
     # Should now be succeeded
     listed = approvals.list_approvals(status="succeeded")
     assert any(a["id"] == approval_id for a in listed)
+
+
+def test_execution_lifecycle_no_duplicate_completion():
+    """complete_execution called twice on same approval_id should raise error."""
+    payload = _payload()
+    ap = approvals.request_approval("gmail_send", payload, source="test")
+    approvals.decide(ap["id"], "approve")
+    approval_id, approval = approvals.begin_execution("gmail_send", payload)
+    
+    # First completion
+    approvals.complete_execution(approval_id, "gmail_send", approval["payload_hash"], True)
+    
+    # Second completion should fail - approval is now succeeded (terminal)
+    with pytest.raises(ApprovalError):
+        approvals.complete_execution(approval_id, "gmail_send", approval["payload_hash"], True)
+
+
+def test_execution_failure_records_correctly():
+    """Failed execution transitions to failed state and records error."""
+    payload = _payload()
+    ap = approvals.request_approval("gmail_send", payload, source="test")
+    approvals.decide(ap["id"], "approve")
+    approval_id, approval = approvals.begin_execution("gmail_send", payload)
+    
+    approvals.complete_execution(
+        approval_id, "gmail_send", approval["payload_hash"], 
+        False, error="Network timeout"
+    )
+    
+    # Check status is failed
+    listed = approvals.list_approvals(status="failed")
+    assert any(a["id"] == approval_id for a in listed)
+    
+    # Check ExternalAction recorded with error
+    from backend.database.session import session_scope
+    from backend.database.models import ExternalAction
+    with session_scope() as session:
+        action = session.query(ExternalAction).filter_by(approval_id=approval_id).one()
+        assert action.success is False
+        assert action.error == "Network timeout"
+
+
+def test_concurrent_execution_claims_atomic():
+    """Two concurrent begin_execution calls for same payload - only one succeeds."""
+    import threading
+    import time
+    
+    payload = _payload()
+    ap = approvals.request_approval("gmail_send", payload, source="test")
+    approvals.decide(ap["id"], "approve")
+    
+    results = []
+    
+    def try_begin():
+        try:
+            approval_id, _ = approvals.begin_execution("gmail_send", payload)
+            results.append(("success", approval_id))
+        except ApprovalError as e:
+            results.append(("error", str(e)))
+    
+    t1 = threading.Thread(target=try_begin)
+    t2 = threading.Thread(target=try_begin)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    
+    # Only one should succeed
+    successes = [r for r in results if r[0] == "success"]
+    errors = [r for r in results if r[0] == "error"]
+    assert len(successes) == 1
+    assert len(errors) == 1
+
+
+def test_has_executed_idempotency_guard():
+    """has_executed returns True only for successful completions."""
+    payload = _payload()
+    ap = approvals.request_approval("gmail_send", payload, source="test")
+    approvals.decide(ap["id"], "approve")
+    approval_id, approval = approvals.begin_execution("gmail_send", payload)
+    
+    # Before completion
+    assert approvals.has_executed(approval["payload_hash"]) is False
+    
+    # After failure
+    approvals.complete_execution(approval_id, "gmail_send", approval["payload_hash"], False, error="fail")
+    assert approvals.has_executed(approval["payload_hash"]) is False
+    
+    # After success (need fresh approval since previous is failed)
+    payload2 = _payload()
+    ap2 = approvals.request_approval("gmail_send", payload2, source="test")
+    approvals.decide(ap2["id"], "approve")
+    approval_id2, approval2 = approvals.begin_execution("gmail_send", payload2)
+    approvals.complete_execution(approval_id2, "gmail_send", approval2["payload_hash"], True)
+    assert approvals.has_executed(approval2["payload_hash"]) is True

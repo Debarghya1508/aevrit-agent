@@ -107,7 +107,7 @@ TOOLS: dict[str, dict[str, Any]] = {
         "input_schema": {"type": "object", "properties": {"max_results": {"type": "integer"}}},
         "fn": lambda max_results=25: [
             {**m.__dict__, "category": gmail.classify(m.from_addr, m.subject, m.snippet)}
-            for m in gmail.list_messages(max_results=max_results)
+            for m in gmail.list_messages(max_results=max_results)[0]
         ],
     },
     "gmail_extract_deadlines": {

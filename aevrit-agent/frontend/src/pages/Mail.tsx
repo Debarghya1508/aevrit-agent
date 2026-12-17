@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type GmailStatus, type InboxSummary, type Approval } from '../lib/api'
-import { Send, ShieldAlert, Check, X } from 'lucide-react'
+import { Send, ShieldAlert, Check, X, UserCheck, Loader2 } from 'lucide-react'
 
 export default function Mail() {
   const [gmail, setGmail] = useState<GmailStatus | null>(null)
@@ -11,6 +11,29 @@ export default function Mail() {
   const [body, setBody] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  const [humanSessionValid, setHumanSessionValid] = useState<boolean | null>(null)
+  const [checkingSession, setCheckingSession] = useState(false)
+
+  const checkHumanSession = useCallback(async () => {
+    setCheckingSession(true)
+    try {
+      const res = await api.get<{ valid: boolean }>('/human/session/status')
+      setHumanSessionValid(res.valid)
+    } catch {
+      setHumanSessionValid(false)
+    } finally {
+      setCheckingSession(false)
+    }
+  }, [])
+
+  const createHumanSession = useCallback(async () => {
+    try {
+      await api.post('/human/session')
+      setHumanSessionValid(true)
+    } catch (e) {
+      setErr('Failed to create human session: ' + String(e))
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -23,13 +46,16 @@ export default function Mail() {
     try { setApprovals((await api.get<{ approvals: Approval[] }>('/approvals')).approvals) } catch { /* */ }
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { 
+    load()
+    checkHumanSession()
+  }, [load, checkHumanSession])
 
   const requestApproval = async () => {
     setMsg(''); setErr('')
     try {
       await api.post<Approval>('/approvals', { to, subject, body })
-      setMsg('Approval requested. Open the Approval Centre to review and execute.')
+      setMsg('Approval requested. Authenticate below to review and execute.')
       setTo(''); setSubject(''); setBody('')
       load()
     } catch (e) { setErr(String(e)) }
@@ -120,29 +146,48 @@ export default function Mail() {
       </div>
 
       <section className="mt-6 rounded-xl border border-white/10 bg-[#111827] p-5">
-        <h3 className="font-medium mb-3">Pending approvals ({approvals.filter((a) => a.status === 'pending').length})</h3>
-        {approvals.length === 0 && <p className="text-sm text-slate-500">No approvals yet.</p>}
-        <ul className="space-y-3">
-          {approvals.filter((a) => a.status === 'pending').map((a) => (
-            <li key={a.id} className="rounded-lg border border-white/10 p-3">
-              <div className="flex items-center justify-between gap-3 mb-1">
-                <span className="text-sm font-medium">{a.payload.subject}</span>
-                <span className="text-xs text-slate-500">to {a.payload.to}</span>
-              </div>
-              <p className="text-xs text-slate-400 line-clamp-2 mb-2">{a.payload.body}</p>
-              <div className="flex gap-2">
-                <button onClick={() => decide(a.id, 'approve')}
-                  className="rounded-md bg-emerald-500/20 text-emerald-300 text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-emerald-500/30">
-                  <Check size={12} /> Approve &amp; send
-                </button>
-                <button onClick={() => decide(a.id, 'reject')}
-                  className="rounded-md bg-red-500/20 text-red-300 text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-red-500/30">
-                  <X size={12} /> Reject
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-medium">Pending approvals ({approvals.filter((a) => a.status === 'pending').length})</h3>
+          {checkingSession && <Loader2 size={16} className="animate-spin text-slate-400" />}
+        </div>
+        
+        {humanSessionValid === null ? (
+          <p className="text-sm text-slate-500">Checking human session...</p>
+        ) : humanSessionValid === false ? (
+          <div className="space-y-3 p-4 rounded-lg border border-amber-500/30 bg-amber-500/5">
+            <p className="text-sm text-amber-300 flex items-center gap-2">
+              <UserCheck size={14} /> Human authentication required to approve or execute actions.
+            </p>
+            <button onClick={createHumanSession} className="px-4 py-2 rounded-lg bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 flex items-center gap-2">
+              <UserCheck size={14} /> Authenticate (Human Session)
+            </button>
+          </div>
+        ) : (
+          <>
+            {approvals.length === 0 && <p className="text-sm text-slate-500">No approvals yet.</p>}
+            <ul className="space-y-3">
+              {approvals.filter((a) => a.status === 'pending').map((a) => (
+                <li key={a.id} className="rounded-lg border border-white/10 p-3">
+                  <div className="flex items-center justify-between gap-3 mb-1">
+                    <span className="text-sm font-medium">{a.payload.subject}</span>
+                    <span className="text-xs text-slate-500">to {a.payload.to}</span>
+                  </div>
+                  <p className="text-xs text-slate-400 line-clamp-2 mb-2">{a.payload.body}</p>
+                  <div className="flex gap-2">
+                    <button onClick={() => decide(a.id, 'approve')}
+                      className="rounded-md bg-emerald-500/20 text-emerald-300 text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-emerald-500/30">
+                      <Check size={12} /> Approve &amp; send
+                    </button>
+                    <button onClick={() => decide(a.id, 'reject')}
+                      className="rounded-md bg-red-500/20 text-red-300 text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-red-500/30">
+                      <X size={12} /> Reject
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </section>
     </div>
   )
