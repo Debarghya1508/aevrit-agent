@@ -14,8 +14,8 @@
 | 2 | Hermes Agent Core & Multi-turn Chat | ✅ Complete | Week 2 |
 | 3 | Smart Mail (Gmail) | ✅ Complete | Week 3 |
 | 4 | Career Autopilot | ✅ Complete | Week 4 |
-| 5 | Persistent Memory & Reusable Skills | 🟡 Next | Week 5 |
-| 6 | Calendar & Social Integrations | ⏳ Planned | Week 6 |
+| 5 | Persistent Memory & Reusable Skills | ✅ Complete | Week 5 |
+| 6 | Calendar & Social Integrations | 🟡 Next | Week 6 |
 | 7 | Background Automation & Recovery | ⏳ Planned | Week 7 |
 | 8 | Product Qualification & Documentation | ⏳ Planned | Week 8 |
 
@@ -75,29 +75,30 @@
 
 ---
 
-## Phase 5 — Persistent Memory & Reusable Skills (Next)
+## Phase 5 — Persistent Memory & Reusable Skills (Complete)
 
 ### Scope
-- Personal knowledge base (SQLite + vector search)
-- Hermes skills for reusable procedures
-- Profile facts with A14 no-fabrication guard
-- Skill discovery and versioning
+- User-controlled SQLite memory (`MemoryEntry`) across approved preferences, inferred preferences (isolated), task outcomes, and reusable procedures, alongside A14 `ProfileFact`
+- Secret/OAuth-token scrubbing (`sanitize_memory_text`), relevant retrieval (`retrieve_relevant`), and JSON export
+- Real Hermes v1.0.5 `SKILL.md` skills in `.hermes/skills/` (trusted via `hermes skills trust`)
+- Governed skill learning (candidate extraction, human approve/reject, versioning, rollback, disable/delete) and strict permission/privacy policy validation
 
-### Acceptance Criteria
-1. "Remember that I prefer remote work" → stored, retrieved in future chats
-2. Skill "tailor_resume" → learns from feedback, improves over time
-3. Profile facts: verified vs inferred clearly separated
-4. Skills exportable/importable as JSON
+### Acceptance Criteria (Verified)
+1. Approved career preferences persist, feed Career ranking & skill runs, and disappear from retrieval when deleted
+2. 4 real Hermes `SKILL.md` skills (`internship-opportunity-assessment`, `verified-profile-resume-tailoring`, `professional-followup-drafting`, `email-triage-permitted`) execute real procedures with tracking
+3. Inferred preferences stay unapproved/separate from verified profile facts until explicitly approved
+4. Governed learning validates candidates, blocks secret/permission/send violations, versions updates, supports rollback, and survives backend restarts
 
 ### Technical Tasks
-- [ ] Memory schema + vector index
-- [ ] Skill registry (Hermes-compatible)
-- [ ] A14 guard in document generation
-- [ ] Memory/skill UI in Studio
+- [x] `MemoryEntry` schema, secret scrubber, relevant retrieval & JSON export (`backend/memory/store.py`)
+- [x] Hermes-compatible `.hermes/skills/*/SKILL.md` manager, versioning, rollback & execution (`backend/skills/manager.py`)
+- [x] Governed candidate proposal & human review workflow (`/api/skills/candidates*`)
+- [x] Memory & Skills UI upgrades in Studio (`Memory.tsx`, `SkillsLibrary.tsx`)
+- [x] Privacy, concurrency, session isolation & restart persistence tests (`test_memory_and_skills.py`, `test_memory_skills_privacy.py`)
 
 ---
 
-## Phase 6 — Calendar & Social Integrations
+## Phase 6 — Calendar & Social Integrations (Next)
 
 ### Scope
 - Google Calendar (OAuth) for interview scheduling

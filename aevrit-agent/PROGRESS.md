@@ -1,52 +1,57 @@
 # AEVRIT — Progress Tracker
 
-**Phase:** Phase 4 — Career Autopilot (Qualified Checkpoint)  
+**Phase:** Phase 5 — Persistent Memory & Reusable Skills (Qualified Checkpoint)  
 **Date:** 2026-12-18  
-**Status:** ✅ Phase 4 Complete & Verified (Discovery, Eligibility, Ranking + Feedback, Verified-Facts Docs, Local Follow-Up Drafts, Privacy & Studio UI)
+**Status:** ✅ Phase 5 Complete & Verified (User-Controlled Memory, Real Hermes `SKILL.md` Skills, Governed Learning, Privacy & Studio E2E + Restart Qualification)
 
 ---
 
 ## Current State (Verified)
 
 ### Git & Runtime
-- **Branch:** `main` (building on Phase 3 checkpoint `3557223`)
+- **Branch:** `main` (building on Phase 4 checkpoint `d650cbf`)
 - **Hermes Runtime:** Hermes Agent v1.0.5 (2026.9.24) at `%LOCALAPPDATA%\hermes\bin\hermes.exe`
+- **Hermes Project Skills Trust:** `hermes skills trust` registered repo `.hermes/skills/` (4 project `SKILL.md` skills loaded natively)
 - **Default Model:** `gemini-3.5-flash-lite`
-- **Real Sends:** `SENDS_ENABLED=False` enforced (no automatic applications or sends)
+- **Real Sends:** `SENDS_ENABLED=False` enforced (no automatic sends or permission escalation)
 
 ---
 
-## Phase 4 Summary — Career Autopilot
+## Phase 5 Summary — Persistent Memory & Reusable Skills
 
-### 1. Career, Document & Productivity Privacy Boundary Hardening ✅
-- **`backend/core/privacy.py`:**
-  - Unknown tools now **fail closed** as `DataSensitivity.PRIVATE` (previously defaulted to `PUBLIC`).
-  - Added `TOOL_SENSITIVITY` classifications + `SyntheticFixtures` for `career_*`, `documents_*` (`RESTRICTED` for profile/resume/cover-letter, `PRIVATE` for version metadata), and `productivity_*`.
-  - Added shared `execute_with_privacy(tool_name, fn, kwargs)` helper enforcing filtering before execution when `allow_cloud_processing=False`.
-- **MCP Servers (`mcp_servers/career_tools/server.py`, `document_tools/server.py`, `productivity_tools/server.py`):**
-  - Routed all tool execution through `execute_with_privacy` and added `call_tool()` wrappers + lazy `_build_server()` handler initialization.
-  - Fixed broken handlers (`career_get_opportunity`, `career_shortlist_opportunity` default `status="shortlisted"`, `career_list_opportunities` filtering, `cover_letter_generator.generate_cover_letter`, `resume_generator.list_versions`).
-- **Tests (`tests/security/test_career_privacy.py`):** 3/3 passed — verified real opportunity titles, SSNs, and profile PII (`CANARY-PERSON-NAME`, `canary.private@test.local`) never leave any Career, Document, Productivity, or unknown MCP tool when `allow_cloud_processing=False`.
+### 1. User-Controlled Memory (`backend/memory/store.py`, `MemoryEntry`) ✅
+- **Categories Supported:**
+  - Verified profile facts (`ProfileFact` — A14 single source of truth)
+  - User-approved preferences (`approved_preference`, mirrored to `UserPreference` for Career ranking)
+  - Inferred preferences (`inferred_preference` — forced `approved=False`, excluded from default retrieval until promoted)
+  - Task outcomes (`task_outcome`)
+  - Reusable procedures (`reusable_procedure`)
+- **Controls & Safety:**
+  - `sanitize_memory_text()` scrubs OAuth tokens (`ya29.*`, `1//*`), API keys (`AIza*`, `sk-*`, `ghp_*`), Bearer headers, and SSN patterns before persistence.
+  - Endpoints: `GET/POST /api/memory`, `PATCH/DELETE /api/memory/{id}`, `GET /api/memory/retrieve`, `GET /api/memory/export` (JSON export).
+  - Deletion cleanly removes both `MemoryEntry` and mirrored `UserPreference` so deleted items never reappear in retrieval.
 
-### 2. Core Fixes, Permitted Public Feeds, Dedup, Eligibility & Ranking ✅
-- **Profile & Configuration:** Fixed unreachable `delete_fact()` in `backend/career/profile.py` and added configurable `documents_dir` in `backend/core/configuration.py` + `tests/conftest.py` isolation.
-- **Discovery (`backend/career/discovery.py`):** Added permitted public JSON/RSS/Atom feed discovery (`discover_from_public_feeds()`, rejecting restricted `linkedin.com` URLs), automatic skill/URL extraction on ingestion, full serialization (`required_skills`, `eligibility`, `eligibility_confirmed`, `location`, `remote`, `application_status`), `get_opportunity()`, and cross-source deduplication (exact `dedup_key` + `is_same_opportunity()` title/company/URL check).
-- **Eligibility & Ranking (`backend/career/eligibility.py`, `backend/career/ranking.py`):**
-  - Unified `build_ranking_profile()` using verified `education`, `skill`, `preference`, `experience`, and `project` facts plus AI/ML/LLM/agentic AI/NLP/CV/data-science/research interests.
-  - Explicit `eligible` (`True` / `False` / `None` uncertain), `eligibility_reasons`, `eligibility_blockers`, `uncertainties`, and `missing_fields` surfaced per listing.
-- **Feedback Weight Loop (`backend/main.py`):**
-  - Fixed `career_feedback()` SQLite nested-write lock by committing `FeedbackEvent`/`OpportunityScore` before `_apply_weight_adjustments()`.
-  - Fixed missing `OpportunityScore` bootstrap (computes live score when none cached), fixed negative feedback sign bug in `_compute_weight_adjustment()`, and fixed `DEFAULT_WEIGHTS` `NameError` in `POST /api/career/ranking/weights/reset`.
+### 2. Real Hermes `SKILL.md` Skills (`backend/skills/manager.py`, `.hermes/skills/`) ✅
+- **Initial Qualified Skill Set (4 real `SKILL.md` skills in `.hermes/skills/`):**
+  1. `internship-opportunity-assessment`
+  2. `verified-profile-resume-tailoring`
+  3. `professional-followup-drafting`
+  4. `email-triage-permitted`
+- Each skill declares YAML frontmatter, `Purpose`, `Required Tools & Permissions`, `Procedure`, `Verification`, and `Failure Handling`.
+- **Real Execution & Lifecycle:**
+  - `sync_skills_from_disk()` keeps `SkillRecord` + `SkillVersion` in sync with `.hermes/skills/*/SKILL.md`.
+  - `execute_skill()` runs the real underlying AEVRIT procedure (refuses `disabled`/`quarantined` skills with HTTP 403), updates `success_count`/`failure_count`/`last_executed_at`, and logs scrubbed `task_outcome` memory.
+  - Supports versioning (`v1`, `v2`, ...), `POST /api/skills/{id}/rollback`, `PATCH` enable/disable/edit, and full deletion (DB + disk).
 
-### 3. Document Versioning, Editing & Follow-Up Local Drafts ✅
-- **`backend/documents/resume_generator.py` & `cover_letter_generator.py`:**
-  - Verified-facts-only generation (A14 guard raises error without verified facts; unverified `resume_import` skills excluded).
-  - Added `list_versions()`, `get_document()`, `save_edited_version()` (creates a new version `v2+` preserving provenance), and `.docx` + `.md` export (`GET /api/documents/{id}/download`).
-- **Follow-up Local Drafts (`POST /api/career/opportunities/{id}/followup-draft`):** Generates truthful follow-up text from verified facts + opportunity fields and saves directly into `LocalDraft` SQLite (`is_gmail_draft=False`), completely separate from Gmail drafts and never auto-sent.
+### 3. Governed Learning & Skill Security Policy ✅
+- `propose_skill_candidate()` / `extract_candidates_from_outcomes()` extract scrubbed `SKILL.md` candidates into `SkillCandidateRecord(status="pending")`.
+- `review_candidate()` requires explicit human `approve` or `reject`; approval validates, writes `SKILL.md`, creates `SkillRecord(origin="learned", status="active")`, and records `reusable_procedure` memory.
+- **Security Policy Enforcement (`validate_skill_markdown`):** Rejects any skill or candidate attempting `allow_cloud_processing=True`, `SENDS_ENABLED=True`, `send_approved`, `gmail_send`, `secrets/tokens`, raw OAuth tokens/keys, or `bypass approval`.
+- **MCP Privacy (`backend/core/privacy.py`, `mcp_servers/productivity_tools/server.py`):** `memory_retrieve_relevant` & `memory_list_entries` classified `RESTRICTED` (`privacy_blocked` when `allow_cloud_processing=False`); `skills_execute` & `skills_get_content` classified `PRIVATE`.
 
-### 4. Studio Career UI (`Career.tsx`, `CareerKanban.tsx`, `OpportunityDetail.tsx`) ✅
-- Upgraded `frontend/src/pages/Career.tsx` with `+ Add / Paste JD` (distinguishing `manual` vs `synthetic_fixture`), `Scan Public Feeds`, `Discover from Gmail`, `Weights` viewer/reset, source/status filters, explicit `Eligible`/`Ineligible`/`Eligibility uncertain` badges, `Matching Skills` vs `Skill Gaps, Blockers & Uncertainties`, `Shortlist`/`Reject`/`+Boost`/`-Downrank` actions, editable Document Preview + `Save as New Version` + `.docx`/`.md` downloads + Saved Versions list, Application Tracker (`status`, `follow_up_at`, `notes`), and `Prepare Follow-up Local Draft`.
-- Fixed `CareerKanban.tsx` `moveToColumn()` (`app.opportunity.id` instead of `app.id`) and `OpportunityDetail.tsx` initial load + `/followup-draft` endpoint.
+### 4. Studio UI (`Memory.tsx`, `SkillsLibrary.tsx`) ✅
+- `Memory.tsx` upgraded with category tabs, search, inline edit, `Approve` promotion for inferred items, delete, and `Export Memory JSON`.
+- `SkillsLibrary.tsx` upgraded with real `SKILL.md` path/status/permissions display, `Run`, `Disable`/`Enable`, `Edit` (creates new version), `Versions` + `Rollback`, `Delete`, and `Propose from Outcomes` / `Candidates` review modal.
 
 ---
 
@@ -54,28 +59,26 @@
 
 | Check | Scope | Observed Result |
 |-------|-------|-----------------|
-| Full pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **80 passed, 4 skipped, 0 failed** (48.69 s) |
-| Career & Doc privacy tests | `tests/security/test_career_privacy.py` | **3 passed** (fail-closed unknown tool + Career/Document/Productivity MCP redaction/blocking) |
-| Career Autopilot tests | `tests/unit/test_career_autopilot.py` | **3 passed** (public feed + LinkedIn block + cross-source dedup, eligibility/ranking/uncertainties, A14 guard + v2 edit + feedback weight shift + follow-up `LocalDraft`) |
-| Frontend production build | `npm.cmd run build` (`tsc -b && vite build`) | **Passed** in 546 ms (2,241 modules) |
-| Studio UI E2E (isolated temp DB, synthetic data) | `http://localhost:5173/` (`Memory` -> `Career` -> `Smart Inbox -> Local Drafts` -> `Career Pipeline`) | **All 5 stages PASSED** with 0 console/HTTP errors: A14 unverified vs verified separation, synthetic eligible vs PhD-ineligible ranking (`71%` vs `36%`), `Shortlist` weight shift (`73%`), resume `.docx` + cover letter + edited `resume v2`, tracker + follow-up `LocalDraft`, Kanban `Shortlisted (1)` |
-| Backend restart persistence | Restart `uvicorn` against same isolated SQLite DB | **All 3 UI persistence checks PASSED** after `page.reload()`: `shortlisted` (`73%`), `resume v2` (`[SYNTHETIC EDITED v2]`), tracker (`2027-02-01` / `SYNTHETIC TEST TRACKER`), `Local Draft (SQLite only)`, and Kanban `Shortlisted (1)` |
+| Full pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **86 passed, 4 skipped, 0 failed** (55.94 s) |
+| Phase 5 Memory & Skills unit tests | `tests/unit/test_memory_and_skills.py` | **4 passed** (memory scrubbing/separation/deletion, real Hermes skill run + edit + v1 rollback + disable + delete, governed candidate learning + session isolation, concurrent writes) |
+| Phase 5 Security & Privacy tests | `tests/security/test_memory_skills_privacy.py` | **2 passed** (malicious skill rejection across 5 policy vectors + MCP canary blocking on `memory_retrieve_relevant` and `skills_execute`) |
+| Frontend production build | `npm.cmd run build` (`tsc -b && vite build`) | **Passed** in 527 ms (2,241 modules) |
+| Studio UI E2E (isolated temp DB & skills dir) | `http://localhost:5173/` (`Memory` -> `Career` -> `Skills`) | **All 3 stages PASSED** with 0 console/HTTP errors: approved vs inferred separation + search, synthetic opportunity + real `internship-opportunity-assessment` run (`memory_applied: ["career_pref_interest_areas"]`, `1 ok`), governed candidate approval (`learned`, `active`, `v1`) + toggle |
+| Backend restart persistence & deletion | Restart `uvicorn` against same isolated DB/skills dir | **All 3 UI checks PASSED** after `page.reload()`: 4 persisted memory entries, persisted learned skill execution (`1 ok`), and deletion of preference + learned skill verified across reload |
 
-### Skipped Tests (4 total) & Reasons
-1. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_no_automated_path_to_real_send` — Documented P2 limitation (`SENDS_ENABLED=False` mitigates cookie spoofing in loopback mode).
-2. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_trustworthy_human_channel_required_for_send` — Requires out-of-band/WebAuthn channel (deferred P2).
-3. `tests/unit/test_hermes_client.py::TestRunPrompt::test_fresh_session_returns_session_id` — Live Hermes gateway unavailable during test run (exit 1).
-4. `tests/unit/test_hermes_client.py::TestRunPrompt::test_resumed_session_uses_provided_session_id` — Live Hermes gateway failed to resume session during test run (exit 1).
+### Skipped Tests (4 total) & Investigation Findings
+1. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_no_automated_path_to_real_send` — Documented P2 limitation: local loopback cookie channel cannot prove hardware human presence against same-machine scripts; mitigated by `SENDS_ENABLED=False`.
+2. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_trustworthy_human_channel_required_for_send` — Requires out-of-band/WebAuthn confirmation channel (deferred P2).
+3. `tests/unit/test_hermes_client.py::TestRunPrompt::test_fresh_session_returns_session_id` — Standalone `hermes.exe chat -q "Reply with OK"` and standalone `run_prompt("Hello, this is a test.")` both succeeded (`ok: True`, ~20–28 s), but inside the shared `pytest` run the live Hermes CLI gateway intermittently returned `exit 1` (`Hermes gateway unavailable: exit 1`).
+4. `tests/unit/test_hermes_client.py::TestRunPrompt::test_resumed_session_uses_provided_session_id` — Skipped for the same intermittent live Hermes gateway `exit 1` during the suite run.
 
 ---
 
 ## Known Limitations & Blockers
-- **Real sending & auto-submit disabled:** `SENDS_ENABLED=False` remains enforced; follow-ups save as local SQLite drafts requiring manual human review.
-- **Public feed discovery in UI:** Tested live via mocked unit test (`test_discovery_dedup_across_sources_and_public_feeds`), while live outbound `boards-api.greenhouse.io` calls depend on internet access and board availability.
-- **Plain URL lines in resume heuristic importer (`import_resume_text`):** Unlabeled `https://...` lines require `http://`/`https://` prefix matching; observed `link: 0` when pasted without `https://` directly recognized alongside `Skills:` in heuristic mode — structured link/fact entry via `Add verified fact` handles all links reliably.
-- **Shared Hermes gateway contention:** Live Hermes CLI gateway intermittently returns exit 1; live session tests skip cleanly when unavailable.
+- **Intermittent live Hermes gateway contention:** Standalone CLI prompts succeed (~20–28 s), while back-to-back calls inside full suite runs occasionally encounter `exit 1` from the shared Hermes gateway/state lock.
+- **No automatic sends or credential access in skills:** `SENDS_ENABLED=False` remains enforced and skill policy blocks credential/privacy bypass patterns.
 
 ---
 
 ## Next Phase
-- **Phase 5 — Persistent Memory & Reusable Skills:** Searchable memory, user editing/export, versioned `SKILL.md` procedures for email triage, discovery, assessment, tailoring, follow-ups, and daily briefings, verified across full restart.
+- **Phase 6 — Calendar & Social Integrations:** Authorized Google Calendar read/event preparation (approval-gated) and LinkedIn/WhatsApp/Instagram companion draft workflows with explicit live vs companion state separation.

@@ -309,4 +309,50 @@ class LocalDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class MemoryEntry(Base):
+    """User-controlled persistent memory across preferences, outcomes, and procedures.
+
+    Verified profile facts remain in ProfileFact (A14). Inferred preferences stay
+    separate (`approved=False`) and never masquerade as verified facts.
+    """
+    __tablename__ = "memory_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(48), index=True)  # approved_preference|inferred_preference|task_outcome|reusable_procedure
+    key: Mapped[str] = mapped_column(String(255), index=True)
+    value: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[str] = mapped_column(String(255), default="user")
+    approved: Mapped[bool] = mapped_column(Boolean, default=True)
+    tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SkillVersion(Base):
+    """Version history for SKILL.md procedures (supports rollback)."""
+    __tablename__ = "skill_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    skill_id: Mapped[int] = mapped_column(ForeignKey("skill_records.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    content_markdown: Mapped[str] = mapped_column(Text)
+    required_tools: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    required_permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    changelog: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SkillCandidateRecord(Base):
+    """Proposed skill extracted from a verified task outcome, awaiting user review."""
+    __tablename__ = "skill_candidates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    content_markdown: Mapped[str] = mapped_column(Text)
+    required_tools: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    required_permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    source_task: Mapped[str] = mapped_column(String(255))
+    provenance: Mapped[str] = mapped_column(String(255), default="task_learning")
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)  # pending|approved|rejected
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

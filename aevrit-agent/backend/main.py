@@ -26,6 +26,8 @@ from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
 from backend.automation import workflows as flow_workflows
+from backend.memory import store as memory_store
+from backend.skills import manager as skills_manager
 
 SETTINGS = get_settings()
 
@@ -128,6 +130,7 @@ def _verify_human_auth_session(session_token: str | None) -> dict | None:
 async def lifespan(app: FastAPI):
     init_db()
     approvals.expire_stale()
+    skills_manager.ensure_default_skills()
     flow_workflows.register_all()
     flow_scheduler.start_scheduler()
     yield
@@ -1140,11 +1143,73 @@ def flow_run_now(job_name: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Skills Library — reusable agent skills (authored, learned, bundled)
+# User-Controlled Persistent Memory (Preferences, Outcomes, Procedures)
 # ---------------------------------------------------------------------------
 
-from sqlalchemy import select, delete
-from pydantic import BaseModel
+class MemoryEntryIn(BaseModel):
+    category: str  # approved_preference | inferred_preference | task_outcome | reusable_procedure
+    key: str
+    value: str
+    provenance: str = "user"
+    approved: bool | None = None
+    tags: list[str] | None = None
+
+
+class MemoryEntryUpdate(BaseModel):
+    value: str | None = None
+    approved: bool | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+
+
+@app.get("/api/memory")
+def memory_list(category: str | None = None, search: str | None = None, limit: int = 100) -> dict[str, Any]:
+    return {"entries": memory_store.list_memory(category=category, search=search, limit=limit)}
+
+
+@app.post("/api/memory")
+def memory_create(req: MemoryEntryIn) -> dict[str, Any]:
+    try:
+        return memory_store.upsert_memory(
+            req.category, req.key, req.value, req.provenance, req.approved, req.tags
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/memory/retrieve")
+def memory_retrieve(query: str = "", limit: int = 5, include_inferred: bool = False) -> dict[str, Any]:
+    return memory_store.retrieve_relevant(query, limit=limit, include_inferred=include_inferred)
+
+
+@app.get("/api/memory/export")
+def memory_export() -> dict[str, Any]:
+    return memory_store.export_memory()
+
+
+@app.patch("/api/memory/{entry_id}")
+def memory_update(entry_id: int, req: MemoryEntryUpdate) -> dict[str, Any]:
+    try:
+        res = memory_store.update_memory(
+            entry_id, value=req.value, approved=req.approved, category=req.category, tags=req.tags
+        )
+        if res is None:
+            raise HTTPException(status_code=404, detail="Memory entry not found")
+        return res
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/memory/{entry_id}")
+def memory_delete(entry_id: int) -> dict[str, Any]:
+    if not memory_store.delete_memory(entry_id):
+        raise HTTPException(status_code=404, detail="Memory entry not found")
+    return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# Skills Library — real Hermes SKILL.md management & governed learning
+# ---------------------------------------------------------------------------
 
 class SkillIn(BaseModel):
     name: str
@@ -1152,101 +1217,134 @@ class SkillIn(BaseModel):
     code: str
     origin: str = "authored"  # authored | learned | bundled
     status: str = "active"    # active | quarantined | disabled
+    required_tools: list[str] | None = None
+    required_permissions: list[str] | None = None
+
+
+class SkillPatchIn(BaseModel):
+    description: str | None = None
+    code: str | None = None
+    status: str | None = None
+    changelog: str | None = None
+
+
+class CandidateProposeIn(BaseModel):
+    name: str
+    description: str
+    source_task: str
+    procedure_steps: list[str]
+    required_tools: list[str] | None = None
+    required_permissions: list[str] | None = None
+
+
+class CandidateReviewIn(BaseModel):
+    decision: str  # approve | reject
+    edited_content: str | None = None
+
+
+class SkillExecuteIn(BaseModel):
+    context: dict[str, Any] | None = None
+
+
+class SkillRollbackIn(BaseModel):
+    version: int
 
 
 @app.get("/api/skills")
 def skills_list() -> dict[str, Any]:
-    with session_scope() as session:
-        skills = session.execute(select(SkillRecord).order_by(SkillRecord.created_at.desc())).scalars().all()
-        return {"skills": [{
-            "id": s.id, "name": s.name, "description": s.description,
-            "origin": s.origin, "status": s.status, "file_path": s.file_path,
-            "last_executed_at": s.last_executed_at.isoformat() if s.last_executed_at else None,
-            "success_count": s.success_count, "failure_count": s.failure_count,
-        } for s in skills]}
+    skills_manager.ensure_default_skills()
+    return {"skills": skills_manager.sync_skills_from_disk()}
 
 
 @app.post("/api/skills")
 def skills_create(req: SkillIn) -> dict[str, Any]:
-    if not req.name or not req.code:
-        raise HTTPException(status_code=400, detail="Name and code are required")
-    with session_scope() as session:
-        existing = session.execute(select(SkillRecord).where(SkillRecord.name == req.name)).scalar_one_or_none()
-        if existing:
-            raise HTTPException(status_code=409, detail="Skill name already exists")
-        skill = SkillRecord(
-            name=req.name,
-            description=req.description,
-            origin=req.origin,
-            status=req.status,
+    try:
+        return skills_manager.create_skill(
+            req.name, req.description, req.code, req.origin, req.status,
+            req.required_tools, req.required_permissions,
         )
-        session.add(skill)
-        session.flush()
-        return {"id": skill.id, "name": skill.name, "created": True}
+    except skills_manager.SkillSecurityError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        code = 409 if "already exists" in str(e) else 400
+        raise HTTPException(status_code=code, detail=str(e))
+
+
+@app.get("/api/skills/candidates")
+def skills_candidates(status: str | None = None) -> dict[str, Any]:
+    return {"candidates": skills_manager.list_candidates(status=status)}
+
+
+@app.post("/api/skills/candidates")
+def skills_candidates_extract() -> dict[str, Any]:
+    return {"candidates": skills_manager.extract_candidates_from_outcomes()}
+
+
+@app.post("/api/skills/candidates/propose")
+def skills_candidates_propose(req: CandidateProposeIn) -> dict[str, Any]:
+    try:
+        return skills_manager.propose_skill_candidate(
+            req.name, req.description, req.source_task, req.procedure_steps,
+            req.required_tools, req.required_permissions,
+        )
+    except skills_manager.SkillSecurityError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/skills/candidates/{candidate_id}/review")
+def skills_candidates_review(candidate_id: int, req: CandidateReviewIn) -> dict[str, Any]:
+    try:
+        return skills_manager.review_candidate(candidate_id, req.decision, req.edited_content)
+    except skills_manager.SkillSecurityError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.patch("/api/skills/{skill_id}")
-def skills_update(skill_id: int, req: dict[str, Any]) -> dict[str, Any]:
-    with session_scope() as session:
-        skill = session.get(SkillRecord, skill_id)
-        if skill is None:
+def skills_update(skill_id: int, req: SkillPatchIn) -> dict[str, Any]:
+    try:
+        res = skills_manager.update_skill(
+            skill_id, description=req.description, content=req.code,
+            status=req.status, changelog=req.changelog,
+        )
+        if res is None:
             raise HTTPException(status_code=404, detail="Skill not found")
-        for key in ("name", "description", "origin", "status", "file_path"):
-            if key in req:
-                setattr(skill, key, req[key])
-        return {"updated": True, "id": skill.id, "name": skill.name}
+        return res
+    except skills_manager.SkillSecurityError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.delete("/api/skills/{skill_id}")
 def skills_delete(skill_id: int) -> dict[str, Any]:
-    with session_scope() as session:
-        skill = session.get(SkillRecord, skill_id)
-        if skill is None:
-            raise HTTPException(status_code=404, detail="Skill not found")
-        session.delete(skill)
-        return {"deleted": True}
+    if not skills_manager.delete_skill(skill_id):
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return {"deleted": True}
 
 
-@app.get("/api/skills/candidates")
-def skills_candidates() -> dict[str, Any]:
-    """Extract skill candidates from recent successful task executions."""
-    from backend.database.models import ActivityLog
-    with session_scope() as session:
-        # Look for successful agent task executions in activity log
-        logs = session.execute(
-            select(ActivityLog)
-            .where(ActivityLog.module == 'agent')
-            .order_by(ActivityLog.created_at.desc())
-            .limit(50)
-        ).scalars().all()
-        
-        candidates = []
-        for log in logs:
-            detail = log.detail or {}
-            if detail.get('type') == 'task_completed' and detail.get('tools_used'):
-                # Extract a potential skill from the tool sequence
-                tools = detail.get('tools_used', [])
-                if len(tools) >= 2:
-                    name = f"auto_{log.event.lower().replace(' ', '_')[:30]}"
-                    description = f"Auto-extracted from: {detail.get('description', 'task')}"
-                    code = f"// Auto-generated from task execution\n// Tools: {', '.join(tools)}\nexport async function run(input: any) {{\n  // TODO: Implement based on tool sequence\n  return {{}};\n}}"
-                    candidates.append({
-                        "name": name,
-                        "description": description,
-                        "code": code,
-                        "source_task": detail.get('description', 'unknown'),
-                        "extracted_from": log.created_at.isoformat(),
-                    })
-        
-        # Deduplicate by name
-        seen = set()
-        unique = []
-        for c in candidates:
-            if c["name"] not in seen:
-                seen.add(c["name"])
-                unique.append(c)
-        
-        return {"candidates": unique[:10]}
+@app.get("/api/skills/{skill_id}/versions")
+def skills_versions(skill_id: int) -> dict[str, Any]:
+    return {"versions": skills_manager.list_skill_versions(skill_id)}
+
+
+@app.post("/api/skills/{skill_id}/rollback")
+def skills_rollback(skill_id: int, req: SkillRollbackIn) -> dict[str, Any]:
+    try:
+        return skills_manager.rollback_skill(skill_id, req.version)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/skills/{skill_id}/execute")
+def skills_execute(skill_id: int, req: SkillExecuteIn | None = None) -> dict[str, Any]:
+    try:
+        return skills_manager.execute_skill(skill_id, req.context if req else None)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # ---------------------------------------------------------------------------

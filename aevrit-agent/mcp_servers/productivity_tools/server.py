@@ -22,6 +22,8 @@ from backend.automation import workflows as flow_workflows  # noqa: E402
 from backend.career import profile as career_profile  # noqa: E402
 from backend.database.models import SkillRecord  # noqa: E402
 from backend.database.session import session_scope  # noqa: E402
+from backend.memory import store as memory_store  # noqa: E402
+from backend.skills import manager as skills_manager  # noqa: E402
 
 
 JSON_TO_PY = {"string": str, "integer": int, "number": float, "boolean": bool, "array": list, "object": dict}
@@ -130,10 +132,30 @@ def _build_server() -> MCPServer:
             "fn": lambda kwargs: career_profile.verified_profile(),
         },
         {
+            "name": "memory_retrieve_relevant",
+            "description": "Retrieve relevant verified facts and approved preferences for a task.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+                "required": ["query"],
+            },
+            "fn": lambda kwargs: memory_store.retrieve_relevant(kwargs["query"], limit=kwargs.get("limit", 5)),
+        },
+        {
             "name": "skills_list_available",
             "description": "List installed AEVRIT skills with status and success/failure counts.",
             "input_schema": {"type": "object", "properties": {}},
             "fn": _list_skills,
+        },
+        {
+            "name": "skills_execute",
+            "description": "Execute an active AEVRIT skill by skill_id.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"skill_id": {"type": "integer"}, "context": {"type": "object"}},
+                "required": ["skill_id"],
+            },
+            "fn": lambda kwargs: skills_manager.execute_skill(kwargs["skill_id"], kwargs.get("context")),
         },
     ]
 

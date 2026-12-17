@@ -45,8 +45,9 @@ class Settings(BaseSettings):
     # Privacy controls
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
 
-    # Generated documents output directory
+    # Generated documents & Hermes project skills directories
     documents_dir: Path = BASE_DIR / "data" / "documents"
+    hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
 
     @property
     def gmail_scope_list(self) -> list[str]:

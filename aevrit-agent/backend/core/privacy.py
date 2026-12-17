@@ -47,12 +47,16 @@ TOOL_SENSITIVITY = {
     "documents_generate_resume": DataSensitivity.RESTRICTED,       # Personal tailored resume + provenance
     "documents_generate_cover_letter": DataSensitivity.RESTRICTED, # Personal tailored cover letter
     "documents_list_versions": DataSensitivity.PRIVATE,            # Personal document version metadata
-    # Productivity MCP tools
+    # Productivity, Memory & Skill MCP tools
     "automation_list_jobs": DataSensitivity.PUBLIC,                # Job config names/schedules
     "automation_request_job_execution": DataSensitivity.PRIVATE,   # May run Gmail/briefing workflows
     "productivity_generate_briefing": DataSensitivity.PRIVATE,     # Aggregates Gmail/career summaries
     "memory_get_approved_preferences": DataSensitivity.RESTRICTED, # Exposes verified_profile() PII
-    "skills_list_available": DataSensitivity.PUBLIC,               # Skill metadata/counts
+    "memory_retrieve_relevant": DataSensitivity.RESTRICTED,        # Exposes personal facts, preferences, outcomes
+    "memory_list_entries": DataSensitivity.RESTRICTED,             # Exposes stored user memory entries
+    "skills_list_available": DataSensitivity.PUBLIC,               # Skill metadata/counts (no private bodies)
+    "skills_get_content": DataSensitivity.PRIVATE,                 # Skill markdown body
+    "skills_execute": DataSensitivity.PRIVATE,                     # Runs local workflow & returns outcomes
 }
 
 
