@@ -138,11 +138,17 @@ export interface FlowJob {
   id: number
   name: string
   schedule: string
+  timezone?: string
   workflow: string
   enabled: boolean
+  is_one_time?: boolean
+  missed_policy?: string
+  max_retries?: number
   last_run_at: string | null
+  next_run_at?: string | null
   last_status: string | null
   last_error: string | null
+  last_output?: Record<string, unknown> | null
 }
 
 export interface ProfileFact {

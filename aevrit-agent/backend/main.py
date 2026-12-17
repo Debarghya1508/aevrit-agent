@@ -1289,9 +1289,31 @@ def documents_download(document_id: int, format: str = "docx"):
 # Aevrit Flow — scheduler status and control
 # ---------------------------------------------------------------------------
 
+class FlowJobIn(BaseModel):
+    name: str
+    workflow: str
+    schedule_spec: dict[str, Any]
+    timezone: str = "Asia/Kolkata"
+    missed_policy: str = "run_once"
+    max_retries: int = 2
+    enabled: bool = True
+
+
 @app.get("/api/flow/jobs")
 def flow_jobs() -> dict[str, Any]:
-    return {"jobs": flow_scheduler.list_jobs()}
+    flow_scheduler.ensure_default_jobs()
+    return {"jobs": flow_scheduler.list_jobs(), "workflows": sorted(flow_scheduler.WORKFLOWS.keys())}
+
+
+@app.post("/api/flow/jobs")
+def flow_upsert_job(req: FlowJobIn) -> dict[str, Any]:
+    try:
+        return flow_scheduler.create_or_update_job(
+            req.name, req.workflow, req.schedule_spec, req.timezone,
+            req.missed_policy, req.max_retries, req.enabled,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/flow/runs")
@@ -1310,10 +1332,17 @@ def flow_toggle_job(job_name: str, req: JobToggleIn) -> dict[str, Any]:
     return {"ok": True, "name": job_name, "enabled": req.enabled}
 
 
+@app.post("/api/flow/jobs/{job_name}/cancel")
+def flow_cancel_job(job_name: str) -> dict[str, Any]:
+    if not flow_scheduler.cancel_job(job_name):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"cancelled": True, "name": job_name}
+
+
 @app.post("/api/flow/run/{job_name}")
 def flow_run_now(job_name: str) -> dict[str, Any]:
     """Run a scheduled workflow immediately (manual trigger)."""
-    output = flow_scheduler.run_job(job_name)
+    output = flow_scheduler.run_job(job_name, trigger_type="manual")
     if output is None:
         raise HTTPException(status_code=404, detail="Job not found or disabled")
     return output

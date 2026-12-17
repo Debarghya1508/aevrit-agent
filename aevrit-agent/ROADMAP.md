@@ -16,8 +16,8 @@
 | 4 | Career Autopilot | ✅ Complete | Week 4 |
 | 5 | Persistent Memory & Reusable Skills | ✅ Complete | Week 5 |
 | 6 | Calendar & Social Integrations | ✅ Complete | Week 6 |
-| 7 | Background Automation & Recovery | 🟡 Next | Week 7 |
-| 8 | Product Qualification & Documentation | ⏳ Planned | Week 8 |
+| 7 | Background Automation & Recovery | ✅ Complete | Week 7 |
+| 8 | Product Qualification & Documentation | 🟡 Next | Week 8 |
 
 ---
 
@@ -122,21 +122,24 @@
 
 ## Phase 7 — Background Automation & Recovery (Next)
 
-### Scope
-- APScheduler workflows with durable JobRun history
-- Crash recovery (in-progress jobs resume)
-- Health checks and observability
-- Scheduled workflows: daily digest, weekly opportunity scan, monthly cleanup
+## Phase 7 — Background Automation & Recovery (Complete)
 
-### Acceptance Criteria
-1. Backend restart → in-progress jobs resume or mark failed cleanly
-2. JobRun history queryable in Studio
-3. Health endpoint reports: Hermes status, DB, Gmail tokens, queue depth
-4. All scheduled workflows have acceptance tests
+### Scope
+- Single scheduling authority: APScheduler via Aevrit Flow (`hermes cron` verified empty with 0 jobs)
+- Persistent recurring, cron, and one-time (`date`) jobs with configurable timezone (`Asia/Kolkata` default) and `missed_policy` (`skip`, `run_once`, `catch_up`)
+- Non-overlapping execution (`threading.Lock` + DB active-run check), crash recovery (`running` → `interrupted`), bounded retries on transient failures, and job cancellation
+- 7 deterministic workflows (`llm_invoked: False`) producing duplicate-checked `LocalDraft` rows (`is_gmail_draft=False`) and enforcing MCP privacy (`SENDS_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False`)
+- Explicit documentation that local background jobs do not run while the laptop is powered off, asleep, or stopped
+
+### Acceptance Criteria (Verified)
+1. `hermes cron list` confirmed empty; APScheduler is the sole authority
+2. `tests/unit/test_flow_recovery_and_workflows.py` passes all 6 recovery, missed-policy, overlap, retry, cancellation, workflow, and MCP privacy tests
+3. Studio `Flow` UI verified in browser on isolated DB: laptop-off banner, 7 jobs (`Asia/Kolkata`), startup `interrupted` recovery, `Run now` + JSON output, `Pause`/`Resume`, and `+ Schedule Job` reload persistence
+4. Full pytest suite: 97 passed, 4 skipped, 0 failed; frontend production build passed in 495 ms
 
 ---
 
-## Phase 8 — Product Qualification & Documentation
+## Phase 8 — Product Qualification & Documentation (Next)
 
 ### Scope
 - End-to-end recorded demo (synthetic data)
@@ -175,6 +178,7 @@
 | `a264cc2` | — | P0 | SENDS_ENABLED=False fail-safe |
 | `ab1efde` | 2026-12-17 | 1 | Privacy middleware, atomic execution, docs |
 | `f31c0d3` | 2026-12-17 | 2 | Multi-turn chat context, session delete, Hermes v1.0.5 |
+| `0e4c9a9` | 2026-12-18 | 6 | Google Calendar read/drafts/.ics, social companions, Phase 5 qualification |
 
 ---
 

@@ -170,17 +170,23 @@ class FeedbackEvent(Base):
 
 
 class ScheduledJob(Base):
-    """Automation registry (mirrors/extends Hermes cron with local metadata)."""
+    """Automation registry (APScheduler single scheduling authority with durable metadata)."""
     __tablename__ = "scheduled_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(128), unique=True)
-    schedule: Mapped[str] = mapped_column(String(64))                        # cron expression or interval
+    schedule: Mapped[str] = mapped_column(String(64))                        # human summary
+    schedule_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # interval | cron | once
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     workflow: Mapped[str] = mapped_column(String(128))                       # workflow function name
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_one_time: Mapped[bool] = mapped_column(Boolean, default=False)
+    missed_policy: Mapped[str] = mapped_column(String(24), default="run_once")  # skip | run_once | catch_up
+    max_retries: Mapped[int] = mapped_column(Integer, default=2)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)  # success|failed|skipped
+    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)  # success|failed|skipped|interrupted|cancelled
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -190,7 +196,9 @@ class JobRun(Base):
     job_id: Mapped[int] = mapped_column(ForeignKey("scheduled_jobs.id"), index=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    status: Mapped[str] = mapped_column(String(32), default="running")       # running|success|failed|skipped
+    status: Mapped[str] = mapped_column(String(32), default="running")       # running|success|failed|skipped|interrupted|cancelled
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    trigger_type: Mapped[str] = mapped_column(String(24), default="scheduled")  # scheduled|manual|missed|recovery
     output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 

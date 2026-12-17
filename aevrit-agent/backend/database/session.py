@@ -44,14 +44,29 @@ def init_db() -> None:
     Base.metadata.create_all(_engine)
 
     # --- Lightweight column migrations (idempotent) ---
-    # Phase 2: ChatSession.hermes_session_id for native Hermes session continuity.
     with _engine.begin() as conn:
-        cols = conn.execute(text("PRAGMA table_info(chat_sessions)")).fetchall()
-        col_names = {c[1] for c in cols}
-        if "hermes_session_id" not in col_names:
-            conn.execute(text(
-                "ALTER TABLE chat_sessions ADD COLUMN hermes_session_id VARCHAR(128) NULL"
-            ))
+        migrations = {
+            "chat_sessions": [
+                ("hermes_session_id", "VARCHAR(128) NULL"),
+            ],
+            "scheduled_jobs": [
+                ("schedule_spec", "JSON NULL"),
+                ("timezone", "VARCHAR(64) DEFAULT 'Asia/Kolkata'"),
+                ("is_one_time", "BOOLEAN DEFAULT 0"),
+                ("missed_policy", "VARCHAR(24) DEFAULT 'run_once'"),
+                ("max_retries", "INTEGER DEFAULT 2"),
+                ("last_output", "JSON NULL"),
+            ],
+            "job_runs": [
+                ("attempt", "INTEGER DEFAULT 1"),
+                ("trigger_type", "VARCHAR(24) DEFAULT 'scheduled'"),
+            ],
+        }
+        for table, cols_to_add in migrations.items():
+            existing = {c[1] for c in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+            for col_name, col_def in cols_to_add:
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
 
 
 @contextmanager
