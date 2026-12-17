@@ -523,6 +523,71 @@ def profile_verified() -> dict[str, Any]:
     return {"profile": career_profile.verified_profile()}
 
 
+# ---------------------------------------------------------------------------
+# User Preferences — learned settings separate from verified facts
+# ---------------------------------------------------------------------------
+
+class PreferenceIn(BaseModel):
+    key: str
+    value: str
+    approved: bool = True
+
+@app.get("/api/preferences")
+def preferences_list() -> dict[str, Any]:
+    """Get all user preferences (approved only)."""
+    with session_scope() as session:
+        prefs = session.execute(
+            select(UserPreference).where(UserPreference.approved == True)
+        ).scalars().all()
+        return {
+            "preferences": {p.key: {"value": p.value, "learned_from": p.learned_from} for p in prefs}
+        }
+
+@app.post("/api/preferences")
+def preference_upsert(req: PreferenceIn) -> dict[str, Any]:
+    """Set or update a user preference."""
+    with session_scope() as session:
+        pref = session.execute(
+            select(UserPreference).where(UserPreference.key == req.key)
+        ).scalar_one_or_none()
+        if pref is None:
+            pref = UserPreference(key=req.key, value=req.value, approved=req.approved)
+            session.add(pref)
+        else:
+            pref.value = req.value
+            pref.approved = req.approved
+        return {"key": req.key, "value": req.value, "saved": True}
+
+@app.delete("/api/preferences/{key}")
+def preference_delete(key: str) -> dict[str, Any]:
+    """Delete a user preference."""
+    with session_scope() as session:
+        pref = session.execute(
+            select(UserPreference).where(UserPreference.key == key)
+        ).scalar_one_or_none()
+        if pref is None:
+            raise HTTPException(status_code=404, detail="Preference not found")
+        session.delete(pref)
+        return {"deleted": True}
+
+
+@app.get("/api/prefs/career")
+def career_preferences() -> dict[str, Any]:
+    """Get career-specific preferences (locations, interests, etc.)."""
+    with session_scope() as session:
+        from backend.career.ranking import DEFAULT_WEIGHTS
+        
+        locs = session.execute(
+            select(UserPreference).where(UserPreference.key.like("career_pref_%"))
+        ).scalars().all()
+        
+        return {
+            "preferred_locations": [p.value for p in locs if p.key == "career_pref_locations"],
+            "preferred_interest_areas": [p.value for p in locs if p.key == "career_pref_interest_areas"],
+            "ranking_weights": DEFAULT_WEIGHTS,  # served from career_ranking_weights
+        }
+
+
 class ResumeImportIn(BaseModel):
     text: str
 

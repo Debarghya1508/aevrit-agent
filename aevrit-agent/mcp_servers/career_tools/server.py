@@ -51,8 +51,8 @@ def _make_handler(fn):
         init_db()
         res = fn({k: v for k, v in kwargs.items() if v is not None})
         if inspect.isawaitable(res):
-            return await res
-        return res
+            res = await res
+        return json.dumps(res, ensure_ascii=False, default=str)
     return _dispatch
 
 
