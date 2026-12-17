@@ -153,15 +153,19 @@ def update_memory(
         entry.updated_at = datetime.now(timezone.utc)
         session.flush()
 
+        pref = session.execute(
+            select(UserPreference).where(UserPreference.key == entry.key)
+        ).scalar_one_or_none()
         if entry.category == "approved_preference" and entry.approved:
-            pref = session.execute(
-                select(UserPreference).where(UserPreference.key == entry.key)
-            ).scalar_one_or_none()
             if pref is None:
                 session.add(UserPreference(key=entry.key, value=entry.value, learned_from=entry.provenance, approved=True))
             else:
                 pref.value = entry.value
+                pref.learned_from = entry.provenance
                 pref.approved = True
+        elif pref is not None:
+            # Unapproved or demoted to inferred_preference -> remove mirrored active preference
+            session.delete(pref)
 
         return _serialize_entry(entry)
 

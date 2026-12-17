@@ -15,8 +15,8 @@
 | 3 | Smart Mail (Gmail) | ✅ Complete | Week 3 |
 | 4 | Career Autopilot | ✅ Complete | Week 4 |
 | 5 | Persistent Memory & Reusable Skills | ✅ Complete | Week 5 |
-| 6 | Calendar & Social Integrations | 🟡 Next | Week 6 |
-| 7 | Background Automation & Recovery | ⏳ Planned | Week 7 |
+| 6 | Calendar & Social Integrations | ✅ Complete | Week 6 |
+| 7 | Background Automation & Recovery | 🟡 Next | Week 7 |
 | 8 | Product Qualification & Documentation | ⏳ Planned | Week 8 |
 
 ---
@@ -98,21 +98,29 @@
 
 ---
 
-## Phase 6 — Calendar & Social Integrations (Next)
+## Phase 6 — Calendar & Social Integrations (Complete)
 
 ### Scope
-- Google Calendar (OAuth) for interview scheduling
-- WhatsApp/LinkedIn/Instagram companion mode (draft-only)
-- No autonomous posting (ToS + E2E encryption)
+- Minimum-scope Google Calendar OAuth (`calendar.readonly`), upcoming events (`Asia/Kolkata` default, configurable), combined interview/deadline reminders, editable event drafts, `.ics` export, and write gating (`CALENDAR_WRITES_ENABLED=False`)
+- LinkedIn (pasted JD skill analysis + outreach drafts), WhatsApp (pasted message reply drafting), Instagram (caption drafts + content calendar) in truthful `companion_only` mode
+- Phase 5 carry-forward: skill execution mode distinction (`predefined_handler`, `procedure_loaded`, `hermes_session_executed`) + `MemoryEntry` ↔ `UserPreference` unapproval sync
 
-### Acceptance Criteria
-1. Calendar: "Show my interviews this week" → lists from Google Calendar
-2. Social: "Draft LinkedIn connection note for X" → editable text, user posts manually
-3. Privacy: no message content sent to cloud without explicit consent
+### Acceptance Criteria (Verified)
+1. Google Calendar status, timezone handling, reminders, editable drafts, `.ics` export, and blocked write enforcement (`401`/`403`) verified
+2. Social companions display truthful `companion_only` / `disconnected` state with documented API blockers and persist drafts in SQLite
+3. Calendar MCP tools enforce fail-closed privacy (`allow_cloud_processing=False`)
+4. Reviewed learned `SKILL.md` executed through a live Hermes session (`hermes_session_executed`)
+
+### Technical Tasks
+- [x] Google Calendar auth, service, `CalendarEventDraft`, `.ics` export & Studio `Calendar.tsx`
+- [x] Calendar MCP privacy classification & tests (`test_calendar_privacy.py`)
+- [x] Social companion backend & UI upgrades (`Connect.tsx`)
+- [x] Phase 5 carry-forward fixes (`update_memory` sync + `execute_skill` modes)
+- [x] Unit, API & Studio UI tests (`test_calendar_and_social.py`)
 
 ---
 
-## Phase 7 — Background Automation & Recovery
+## Phase 7 — Background Automation & Recovery (Next)
 
 ### Scope
 - APScheduler workflows with durable JobRun history

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
         "https://www.googleapis.com/auth/gmail.send,"
         "https://www.googleapis.com/auth/gmail.compose"
     )
+    # Google Calendar OAuth (minimum read-only scope by default)
+    calendar_scopes: str = "https://www.googleapis.com/auth/calendar.readonly"
 
     # Security
     secret_key: str = "change-me-in-production"
@@ -52,6 +54,10 @@ class Settings(BaseSettings):
     @property
     def gmail_scope_list(self) -> list[str]:
         return [s.strip() for s in self.gmail_scopes.split(",") if s.strip()]
+
+    @property
+    def calendar_scope_list(self) -> list[str]:
+        return [s.strip() for s in self.calendar_scopes.split(",") if s.strip()]
 
     @property
     def token_dir(self) -> Path:

@@ -47,7 +47,7 @@ TOOL_SENSITIVITY = {
     "documents_generate_resume": DataSensitivity.RESTRICTED,       # Personal tailored resume + provenance
     "documents_generate_cover_letter": DataSensitivity.RESTRICTED, # Personal tailored cover letter
     "documents_list_versions": DataSensitivity.PRIVATE,            # Personal document version metadata
-    # Productivity, Memory & Skill MCP tools
+    # Productivity, Memory, Skill & Calendar MCP tools
     "automation_list_jobs": DataSensitivity.PUBLIC,                # Job config names/schedules
     "automation_request_job_execution": DataSensitivity.PRIVATE,   # May run Gmail/briefing workflows
     "productivity_generate_briefing": DataSensitivity.PRIVATE,     # Aggregates Gmail/career summaries
@@ -57,6 +57,12 @@ TOOL_SENSITIVITY = {
     "skills_list_available": DataSensitivity.PUBLIC,               # Skill metadata/counts (no private bodies)
     "skills_get_content": DataSensitivity.PRIVATE,                 # Skill markdown body
     "skills_execute": DataSensitivity.PRIVATE,                     # Runs local workflow & returns outcomes
+    "calendar_connection_status": DataSensitivity.PUBLIC,          # Just connected/disconnected
+    "calendar_list_events": DataSensitivity.PRIVATE,               # Exposes personal calendar events
+    "calendar_get_reminders": DataSensitivity.PRIVATE,             # Exposes interview/deadline reminders
+    "calendar_suggest_event": DataSensitivity.PRIVATE,             # Reads email/opportunity context
+    "calendar_list_drafts": DataSensitivity.PRIVATE,               # Exposes local event draft notes
+    "calendar_create_event": DataSensitivity.RESTRICTED,           # External write attempt
 }
 
 
@@ -193,6 +199,35 @@ class SyntheticFixtures:
             "source": "synthetic_fixture",
         }
 
+    @staticmethod
+    def calendar_events() -> dict[str, Any]:
+        return {
+            "timezone": "Asia/Kolkata",
+            "days": 14,
+            "events": [{
+                "id": "ev_synthetic",
+                "summary": "[SYNTHETIC] Mock Technical Screening",
+                "start": "2026-12-20T10:00:00+05:30",
+                "end": "2026-12-20T10:45:00+05:30",
+                "timezone": "Asia/Kolkata",
+                "is_interview": True,
+            }],
+        }
+
+    @staticmethod
+    def calendar_reminders() -> dict[str, Any]:
+        return {
+            "timezone": "Asia/Kolkata",
+            "calendar_connected": False,
+            "reminders": [{
+                "kind": "application_deadline",
+                "title": "[SYNTHETIC] Sample Deadline",
+                "when": "2026-12-22T18:00:00+05:30",
+                "timezone": "Asia/Kolkata",
+                "source": "synthetic_fixture",
+            }],
+        }
+
 
 def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
     """Filter/redact tool result based on privacy settings.
@@ -268,6 +303,8 @@ def _get_synthetic_for_tool(tool_name: str) -> Any:
         "career_list_opportunities": fixtures.career_opportunity_list,
         "career_rank_opportunities": fixtures.career_opportunity_list,
         "career_get_opportunity": fixtures.career_opportunity_detail,
+        "calendar_list_events": fixtures.calendar_events,
+        "calendar_get_reminders": fixtures.calendar_reminders,
     }
     if tool_name in mapping:
         return mapping[tool_name]()

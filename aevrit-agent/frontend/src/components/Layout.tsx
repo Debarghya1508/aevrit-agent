@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type GmailStatus } from '../lib/api'
-import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban, BookOpen, Settings as SettingsIcon } from 'lucide-react'
+import { Mail, Shield, Brain, Briefcase, Users, Workflow, RefreshCw, MessageSquare, Inbox, Kanban, BookOpen, Calendar as CalendarIcon, Settings as SettingsIcon } from 'lucide-react'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: Brain },
@@ -9,6 +9,7 @@ const NAV = [
   { id: 'mail', label: 'Aevrit Mail', icon: Mail },
   { id: 'career', label: 'Career', icon: Briefcase },
   { id: 'kanban', label: 'Pipeline', icon: Kanban },
+  { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
   { id: 'skills', label: 'Skills', icon: BookOpen },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
   { id: 'approvals', label: 'Approvals', icon: Shield },

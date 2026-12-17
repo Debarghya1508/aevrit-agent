@@ -17,6 +17,8 @@ from backend.database.session import init_db, session_scope
 from backend.database.models import Approval
 from backend.integrations.gmail import auth as gmail_auth
 from backend.integrations.gmail import service as gmail
+from backend.integrations.calendar import auth as calendar_auth
+from backend.integrations.calendar import service as calendar_service
 from backend.career import discovery as career_discovery
 from backend.career import applications as career_applications
 from backend.career import profile as career_profile
@@ -157,9 +159,22 @@ def health() -> dict[str, Any]:
 def integrations() -> dict[str, Any]:
     return {
         "gmail": gmail.connection_status(),
-        "whatsapp": {"connected": False, "status": "not_configured"},
-        "linkedin": {"connected": False, "status": "companion_only"},
-        "instagram": {"connected": False, "status": "not_configured"},
+        "calendar": calendar_service.connection_status(),
+        "whatsapp": {
+            "connected": False,
+            "status": "companion_only",
+            "blocker": "WhatsApp Business Cloud API requires Meta Business verification; local companion drafting active.",
+        },
+        "linkedin": {
+            "connected": False,
+            "status": "companion_only",
+            "blocker": "LinkedIn restricts automated scraping/messaging; local JD analysis & outreach drafting active.",
+        },
+        "instagram": {
+            "connected": False,
+            "status": "companion_only",
+            "blocker": "Instagram Graph API requires eligible Business/Creator account + Meta app review; local caption & calendar drafts active.",
+        },
     }
 
 
@@ -185,6 +200,156 @@ def gmail_auth_status() -> dict[str, Any]:
 @app.delete("/api/gmail/auth")
 def gmail_disconnect() -> dict[str, Any]:
     return {"revoked": gmail_auth.revoke_and_forget()}
+
+
+# ---------------------------------------------------------------------------
+# Google Calendar (minimum-scope OAuth, events, reminders, editable drafts)
+# ---------------------------------------------------------------------------
+
+CALENDAR_OAUTH_STATES: set[str] = set()
+
+
+class CalendarAuthStartIn(BaseModel):
+    include_write_scope: bool = False
+
+
+class CalendarCallbackIn(BaseModel):
+    code: str
+    state: str
+
+
+class CalendarDraftIn(BaseModel):
+    title: str
+    event_date: str
+    start_time: str = "10:00"
+    end_time: str = "11:00"
+    timezone: str = "Asia/Kolkata"
+    notes: str | None = None
+    source_type: str = "manual"
+    source_ref: str | None = None
+
+
+class CalendarDraftUpdate(BaseModel):
+    title: str | None = None
+    event_date: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    timezone: str | None = None
+    notes: str | None = None
+
+
+class CalendarSuggestIn(BaseModel):
+    source_type: str  # opportunity | email
+    source_id: str
+    timezone: str = "Asia/Kolkata"
+
+
+@app.get("/api/calendar/auth/status")
+def calendar_auth_status() -> dict[str, Any]:
+    return calendar_service.connection_status()
+
+
+@app.post("/api/calendar/auth/start")
+def calendar_auth_start(req: CalendarAuthStartIn | None = None) -> dict[str, Any]:
+    try:
+        url, state = calendar_auth.build_authorization_url(
+            include_write_scope=bool(req and req.include_write_scope)
+        )
+        CALENDAR_OAUTH_STATES.add(state)
+        return {"authorization_url": url, "state": state}
+    except calendar_auth.CalendarAuthError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/calendar/auth/callback")
+def calendar_auth_callback(req: CalendarCallbackIn) -> dict[str, Any]:
+    if req.state not in CALENDAR_OAUTH_STATES:
+        raise HTTPException(status_code=400, detail="Invalid or expired Calendar OAuth state")
+    CALENDAR_OAUTH_STATES.discard(req.state)
+    try:
+        return calendar_auth.exchange_code(req.code, req.state)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Calendar OAuth exchange failed: {e}")
+
+
+@app.delete("/api/calendar/auth")
+def calendar_disconnect() -> dict[str, Any]:
+    return {"revoked": calendar_auth.revoke_and_forget()}
+
+
+@app.get("/api/calendar/events")
+def calendar_events(days: int = 14, timezone: str = "Asia/Kolkata") -> dict[str, Any]:
+    try:
+        return calendar_service.list_upcoming_events(days=days, timezone_name=timezone)
+    except calendar_service.CalendarNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/calendar/reminders")
+def calendar_reminders(days: int = 14, timezone: str = "Asia/Kolkata") -> dict[str, Any]:
+    try:
+        return calendar_service.get_reminders(days=days, timezone_name=timezone)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/calendar/drafts")
+def calendar_drafts_list() -> dict[str, Any]:
+    return {"drafts": calendar_service.draft_list(), "writes_enabled": calendar_service.CALENDAR_WRITES_ENABLED}
+
+
+@app.post("/api/calendar/drafts")
+def calendar_drafts_create(req: CalendarDraftIn) -> dict[str, Any]:
+    try:
+        return calendar_service.draft_create(
+            req.title, req.event_date, req.start_time, req.end_time,
+            req.timezone, req.notes, req.source_type, req.source_ref,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/calendar/drafts/suggest")
+def calendar_drafts_suggest(req: CalendarSuggestIn) -> dict[str, Any]:
+    try:
+        return calendar_service.suggest_event_draft(req.source_type, req.source_id, req.timezone)
+    except gmail.GmailNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.patch("/api/calendar/drafts/{draft_id}")
+def calendar_drafts_update(draft_id: int, req: CalendarDraftUpdate) -> dict[str, Any]:
+    try:
+        res = calendar_service.draft_update(draft_id, **req.model_dump(exclude_unset=True))
+        if res is None:
+            raise HTTPException(status_code=404, detail="Calendar draft not found")
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/calendar/drafts/{draft_id}")
+def calendar_drafts_delete(draft_id: int) -> dict[str, Any]:
+    if not calendar_service.draft_delete(draft_id):
+        raise HTTPException(status_code=404, detail="Calendar draft not found")
+    return {"deleted": True}
+
+
+@app.get("/api/calendar/drafts/{draft_id}/ics")
+def calendar_drafts_ics(draft_id: int):
+    try:
+        filename, ics = calendar_service.draft_export_ics(draft_id)
+        return Response(
+            content=ics,
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +746,18 @@ def execute_approval(
     except Exception as e:
         approvals.complete_execution(approval_id, action_type, ph, False, error=str(e))
         raise HTTPException(status_code=502, detail=f"Execution failed: {e}")
+
+
+@app.post("/api/calendar/drafts/{draft_id}/approve-create")
+def calendar_drafts_approve_create(draft_id: int, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
+    try:
+        return calendar_service.create_approved_event(draft_id)
+    except calendar_service.CalendarWriteDisabled as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except calendar_service.CalendarNotAuthorized as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -1244,6 +1421,7 @@ class CandidateReviewIn(BaseModel):
 
 class SkillExecuteIn(BaseModel):
     context: dict[str, Any] | None = None
+    use_hermes: bool = False
 
 
 class SkillRollbackIn(BaseModel):
@@ -1340,9 +1518,15 @@ def skills_rollback(skill_id: int, req: SkillRollbackIn) -> dict[str, Any]:
 @app.post("/api/skills/{skill_id}/execute")
 def skills_execute(skill_id: int, req: SkillExecuteIn | None = None) -> dict[str, Any]:
     try:
-        return skills_manager.execute_skill(skill_id, req.context if req else None)
+        return skills_manager.execute_skill(
+            skill_id,
+            req.context if req else None,
+            use_hermes=bool(req and req.use_hermes),
+        )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1375,6 +1559,7 @@ def connect_whatsapp_drafts() -> dict[str, Any]:
 
 @app.post("/api/connect/whatsapp/drafts")
 def connect_whatsapp_drafts_create(req: WhatsAppDraftIn) -> dict[str, Any]:
+    from datetime import datetime, timezone
     with session_scope() as session:
         draft = ConnectDraft(
             id=req.id,
@@ -1382,10 +1567,58 @@ def connect_whatsapp_drafts_create(req: WhatsAppDraftIn) -> dict[str, Any]:
             contact=req.contact,
             body=req.body,
             tone=req.tone,
-            created_at=req.created,
+            created_at=datetime.now(timezone.utc),
         )
         session.add(draft)
         return {"saved": True, "id": req.id}
+
+
+@app.delete("/api/connect/whatsapp/drafts/{draft_id}")
+def connect_whatsapp_drafts_delete(draft_id: str) -> dict[str, Any]:
+    with session_scope() as session:
+        draft = session.get(ConnectDraft, draft_id)
+        if draft is None:
+            raise HTTPException(status_code=404, detail="Draft not found")
+        session.delete(draft)
+        return {"deleted": True}
+
+
+class LinkedInAnalyzeIn(BaseModel):
+    title: str
+    company: str
+    description: str
+    tone: str = "professional"
+
+
+@app.post("/api/connect/linkedin/analyze")
+def connect_linkedin_analyze(req: LinkedInAnalyzeIn) -> dict[str, Any]:
+    """Analyze user-provided LinkedIn JD against verified profile facts (never scrapes LinkedIn)."""
+    facts = career_profile.verified_profile()
+    skills = list((facts.get("skill") or {}).values())
+    name = (facts.get("basic") or {}).get("name") or "[Your Name]"
+    extracted = career_discovery.extract_skills_from_text(f"{req.title} {req.description}")
+    user_l = {s.lower(): s for s in skills}
+    matching = [s for s in extracted if s.lower() in user_l]
+    missing = [s for s in extracted if s.lower() not in user_l]
+    skills_phrase = ", ".join(matching[:4]) if matching else (", ".join(skills[:3]) or "AI/ML projects")
+    greeting = "Hi [Name]," if req.tone != "direct" else "Hello [Name],"
+    closing = (
+        "Would you be open to a brief 10-minute chat or sharing any tips on the hiring process?"
+        if req.tone == "warm"
+        else "I'd welcome the chance to discuss how my verified work aligns with your team."
+    )
+    outreach = (
+        f"{greeting}\n\n"
+        f"I noticed the {req.title} role at {req.company} and was excited by the focus on "
+        f"{', '.join(extracted[:4]) or 'applied AI'}. My verified background includes hands-on work with {skills_phrase}.\n\n"
+        f"{closing}\n\nBest regards,\n{name}"
+    )
+    return {
+        "extracted_skills": extracted,
+        "matching_skills": matching,
+        "missing_skills": missing,
+        "outreach_draft": outreach,
+    }
 
 
 class LinkedInHistoryIn(BaseModel):
@@ -1402,28 +1635,40 @@ def connect_linkedin_history() -> dict[str, Any]:
             select(ConnectHistory).where(ConnectHistory.platform == 'linkedin')
             .order_by(ConnectHistory.created_at.desc())
         ).scalars().all()
-        return {"history": [{"jobTitle": h.job_title, "company": h.company, "draft": h.draft, "created": h.created_at.isoformat() if h.created_at else None} for h in history]}
+        return {"history": [{"id": h.id, "jobTitle": h.job_title, "company": h.company, "draft": h.draft, "created": h.created_at.isoformat() if h.created_at else None} for h in history]}
 
 
 @app.post("/api/connect/linkedin/history")
 def connect_linkedin_history_create(req: LinkedInHistoryIn) -> dict[str, Any]:
+    from datetime import datetime, timezone
     with session_scope() as session:
         record = ConnectHistory(
             platform='linkedin',
             job_title=req.jobTitle,
             company=req.company,
             draft=req.draft,
-            created_at=req.created,
+            created_at=datetime.now(timezone.utc),
         )
         session.add(record)
-        return {"saved": True}
+        session.flush()
+        return {"saved": True, "id": record.id}
+
+
+@app.delete("/api/connect/linkedin/history/{item_id}")
+def connect_linkedin_history_delete(item_id: int) -> dict[str, Any]:
+    with session_scope() as session:
+        rec = session.get(ConnectHistory, item_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="History item not found")
+        session.delete(rec)
+        return {"deleted": True}
 
 
 class InstagramCalendarIn(BaseModel):
     date: str
     caption: str
     hashtags: list[str]
-    status: str
+    status: str = "scheduled"
 
 
 @app.get("/api/connect/instagram/calendar")
@@ -1433,7 +1678,7 @@ def connect_instagram_calendar() -> dict[str, Any]:
             select(ConnectCalendar).where(ConnectCalendar.platform == 'instagram')
             .order_by(ConnectCalendar.date)
         ).scalars().all()
-        return {"calendar": [{"date": c.date, "caption": c.caption, "hashtags": c.hashtags, "status": c.status} for c in cal]}
+        return {"calendar": [{"id": c.id, "date": c.date, "caption": c.caption, "hashtags": c.hashtags, "status": c.status} for c in cal]}
 
 
 @app.post("/api/connect/instagram/calendar")
@@ -1447,7 +1692,30 @@ def connect_instagram_calendar_create(req: InstagramCalendarIn) -> dict[str, Any
             status=req.status,
         )
         session.add(entry)
-        return {"saved": True}
+        session.flush()
+        return {"saved": True, "id": entry.id}
+
+
+@app.patch("/api/connect/instagram/calendar/{item_id}")
+def connect_instagram_calendar_update(item_id: int, req: dict[str, Any]) -> dict[str, Any]:
+    with session_scope() as session:
+        entry = session.get(ConnectCalendar, item_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Calendar item not found")
+        for key in ("date", "caption", "hashtags", "status"):
+            if key in req:
+                setattr(entry, key, req[key])
+        return {"updated": True, "id": entry.id}
+
+
+@app.delete("/api/connect/instagram/calendar/{item_id}")
+def connect_instagram_calendar_delete(item_id: int) -> dict[str, Any]:
+    with session_scope() as session:
+        entry = session.get(ConnectCalendar, item_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Calendar item not found")
+        session.delete(entry)
+        return {"deleted": True}
 
 
 # ---------------------------------------------------------------------------

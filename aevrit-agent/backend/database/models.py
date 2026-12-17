@@ -355,4 +355,22 @@ class SkillCandidateRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CalendarEventDraft(Base):
+    """Locally stored editable calendar event draft (never auto-written to Google Calendar)."""
+    __tablename__ = "calendar_event_drafts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    event_date: Mapped[str] = mapped_column(String(16))         # YYYY-MM-DD
+    start_time: Mapped[str] = mapped_column(String(8), default="10:00")  # HH:MM
+    end_time: Mapped[str] = mapped_column(String(8), default="11:00")    # HH:MM
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_type: Mapped[str] = mapped_column(String(32), default="manual")  # manual | email | opportunity
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="draft")  # draft | approved_pending_write | created
+    google_event_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

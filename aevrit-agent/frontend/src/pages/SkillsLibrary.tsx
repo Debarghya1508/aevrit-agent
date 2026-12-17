@@ -76,6 +76,7 @@ export default function SkillsLibrary() {
   const [err, setErr] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [execOutput, setExecOutput] = useState<string | null>(null)
+  const [execMode, setExecMode] = useState<string | null>(null)
 
   // Create / Edit modal
   const [showModal, setShowModal] = useState(false)
@@ -150,11 +151,16 @@ export default function SkillsLibrary() {
     } catch (e) { setErr(String(e)) }
   }
 
-  const handleExecuteSkill = async (skill: Skill) => {
-    setErr(null); setNotice(null); setExecOutput(null)
+  const handleExecuteSkill = async (skill: Skill, useHermes = false) => {
+    setErr(null); setNotice(null); setExecOutput(null); setExecMode(null)
     try {
-      const res = await api.post<{ ok: boolean; skill: string; result: unknown }>(`/skills/${skill.id}/execute`, {})
-      setNotice(`Executed '${skill.name}' cleanly.`)
+      const res = await api.post<{ ok: boolean; skill: string; execution_mode?: string; result: unknown }>(
+        `/skills/${skill.id}/execute`,
+        { use_hermes: useHermes },
+      )
+      const mode = res.execution_mode || 'predefined_handler'
+      setExecMode(mode)
+      setNotice(`Skill '${skill.name}' completed (${mode}).`)
       setExecOutput(JSON.stringify(res.result, null, 2))
       await loadSkills()
       await loadCandidates()
@@ -256,7 +262,9 @@ export default function SkillsLibrary() {
       {execOutput && (
         <div className="rounded-xl border border-indigo-500/30 bg-[#0d1220] p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-indigo-300">Latest Skill Execution Output (Real Execution)</span>
+            <span className="text-xs font-semibold text-indigo-300">
+              Latest Skill Output — Mode: <code className="px-1.5 py-0.5 rounded bg-indigo-500/20">{execMode || 'unknown'}</code>
+            </span>
             <button onClick={() => setExecOutput(null)} className="text-xs text-slate-400">Dismiss</button>
           </div>
           <pre className="text-xs text-slate-200 max-h-56 overflow-y-auto bg-black/30 rounded p-3 font-mono">{execOutput}</pre>
@@ -315,11 +323,19 @@ export default function SkillsLibrary() {
 
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
                   <button
-                    onClick={() => handleExecuteSkill(skill)}
+                    onClick={() => handleExecuteSkill(skill, false)}
                     disabled={skill.status !== 'active'}
                     className="text-xs px-2.5 py-1 rounded bg-indigo-500/20 hover:bg-indigo-500/30 disabled:opacity-40 text-indigo-200 flex items-center gap-1"
                   >
                     <Play size={11} /> Run
+                  </button>
+                  <button
+                    onClick={() => handleExecuteSkill(skill, true)}
+                    disabled={skill.status !== 'active'}
+                    className="text-xs px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 text-emerald-200 flex items-center gap-1"
+                    title="Execute SKILL.md directly through a Hermes CLI session"
+                  >
+                    <Sparkles size={11} /> Run via Hermes
                   </button>
                   <button
                     onClick={() => handleToggleStatus(skill)}

@@ -420,8 +420,9 @@ def delete_skill(skill_id: int) -> bool:
     return True
 
 
-def execute_skill(skill_id: int, context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Execute a real active AEVRIT skill procedure (never simulated) and record outcome."""
+def execute_skill(skill_id: int, context: dict[str, Any] | None = None,
+                  use_hermes: bool = False) -> dict[str, Any]:
+    """Execute a real active AEVRIT skill or load its procedure, distinguishing execution modes."""
     ctx = context or {}
     with session_scope() as session:
         rec = session.get(SkillRecord, skill_id)
@@ -436,16 +437,41 @@ def execute_skill(skill_id: int, context: dict[str, Any] | None = None) -> dict[
         skill_name = rec.name
 
     ok = True
+    execution_mode = "predefined_handler"
     output: dict[str, Any] = {}
     err_msg = None
     try:
-        if skill_name == "internship-opportunity-assessment" or "assessment" in skill_name:
+        if use_hermes:
+            from backend.core import hermes_client
+            execution_mode = "hermes_session_executed"
+            task_input = str(ctx.get("prompt") or f"Follow skill '{skill_name}' step by step on synthetic input and summarize the outcome.")
+            hermes_prompt = (
+                f"You are executing AEVRIT skill '{skill_name}'. Follow the procedure below strictly and "
+                f"never bypass privacy or approval gates.\n\n{content}\n\nTask Input:\n{task_input}"
+            )
+            res = hermes_client.run_prompt(
+                hermes_prompt,
+                timeout_seconds=int(ctx.get("timeout_seconds") or 90),
+            )
+            if not res.ok:
+                raise RuntimeError(f"Hermes skill execution blocked/failed: {res.error or 'unknown error'}")
+            output = {
+                "skill": skill_name,
+                "execution_mode": execution_mode,
+                "hermes_session_id": res.session_id,
+                "duration_ms": res.duration_ms,
+                "hermes_output": res.output,
+            }
+        elif skill_name == "internship-opportunity-assessment" or (
+            skill_name.startswith("internship-") and "assessment" in skill_name
+        ):
             from backend.career import ranking as career_ranking
             opp_id = ctx.get("opportunity_id")
             ranked = career_ranking.rank_opportunities([int(opp_id)] if opp_id else None)
             mem = memory_store.retrieve_relevant(ctx.get("query") or "ai ml llm internship", limit=4)
             output = {
                 "skill": skill_name,
+                "execution_mode": execution_mode,
                 "assessed_count": len(ranked),
                 "top_matches": [
                     {
@@ -465,7 +491,7 @@ def execute_skill(skill_id: int, context: dict[str, Any] | None = None) -> dict[
             opp_id = ctx.get("opportunity_id")
             if not opp_id:
                 raise ValueError("opportunity_id is required to run verified-profile-resume-tailoring")
-            output = resume_generator.generate(int(opp_id))
+            output = {"execution_mode": execution_mode, **resume_generator.generate(int(opp_id))}
         elif skill_name == "professional-followup-drafting":
             from backend.career import discovery as career_discovery
             from backend.integrations.gmail import service as gmail
@@ -480,18 +506,20 @@ def execute_skill(skill_id: int, context: dict[str, Any] | None = None) -> dict[
                 subject=f"Follow-up: {opp['title']}",
                 body=f"Following up on {opp['title']} at {opp.get('company') or 'your organization'}.",
             )
-            output = {"skill": skill_name, "local_draft": draft}
+            output = {"skill": skill_name, "execution_mode": execution_mode, "local_draft": draft}
         elif skill_name == "email-triage-permitted":
             from backend.integrations.gmail import service as gmail
-            output = {"skill": skill_name, "deadlines": gmail.extract_deadlines()}
+            output = {"skill": skill_name, "execution_mode": execution_mode, "deadlines": gmail.extract_deadlines()}
         else:
-            # Generic learned/authored procedure: retrieve relevant memory & return verified SKILL.md steps
+            execution_mode = "procedure_loaded"
             mem = memory_store.retrieve_relevant(ctx.get("query") or skill_name.replace("-", " "), limit=5)
             output = {
                 "skill": skill_name,
+                "execution_mode": execution_mode,
                 "procedure_loaded": True,
                 "relevant_memory": mem["entries"],
                 "verified_facts_count": len(mem["verified_facts"]),
+                "note": "Procedure loaded and memory retrieved; invoke with use_hermes=True to execute via Hermes.",
             }
     except Exception as exc:
         ok = False
@@ -520,7 +548,9 @@ def execute_skill(skill_id: int, context: dict[str, Any] | None = None) -> dict[
             approved=True,
             tags=["skill_outcome", skill_name],
         )
-        return {"ok": True, "skill": skill_name, "result": output}
+        return {"ok": True, "skill": skill_name, "execution_mode": execution_mode, "result": output}
+    if execution_mode == "hermes_session_executed":
+        raise RuntimeError(err_msg or "Hermes skill execution failed")
     raise ValueError(err_msg or "Skill execution failed")
 
 

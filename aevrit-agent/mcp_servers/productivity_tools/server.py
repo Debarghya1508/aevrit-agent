@@ -24,6 +24,7 @@ from backend.database.models import SkillRecord  # noqa: E402
 from backend.database.session import session_scope  # noqa: E402
 from backend.memory import store as memory_store  # noqa: E402
 from backend.skills import manager as skills_manager  # noqa: E402
+from backend.integrations.calendar import service as calendar_service  # noqa: E402
 
 
 JSON_TO_PY = {"string": str, "integer": int, "number": float, "boolean": bool, "array": list, "object": dict}
@@ -156,6 +157,34 @@ def _build_server() -> MCPServer:
                 "required": ["skill_id"],
             },
             "fn": lambda kwargs: skills_manager.execute_skill(kwargs["skill_id"], kwargs.get("context")),
+        },
+        {
+            "name": "calendar_connection_status",
+            "description": "Check Google Calendar connection status and active timezone.",
+            "input_schema": {"type": "object", "properties": {}},
+            "fn": lambda kwargs: calendar_service.connection_status(),
+        },
+        {
+            "name": "calendar_list_events",
+            "description": "List upcoming Google Calendar events.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"days": {"type": "integer", "default": 14}, "timezone": {"type": "string", "default": "Asia/Kolkata"}},
+            },
+            "fn": lambda kwargs: calendar_service.list_upcoming_events(
+                days=kwargs.get("days", 14), timezone_name=kwargs.get("timezone")
+            ),
+        },
+        {
+            "name": "calendar_get_reminders",
+            "description": "Get upcoming interview and application deadline reminders.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"days": {"type": "integer", "default": 14}, "timezone": {"type": "string", "default": "Asia/Kolkata"}},
+            },
+            "fn": lambda kwargs: calendar_service.get_reminders(
+                days=kwargs.get("days", 14), timezone_name=kwargs.get("timezone")
+            ),
         },
     ]
 
