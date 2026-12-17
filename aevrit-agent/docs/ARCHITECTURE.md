@@ -59,10 +59,11 @@ flowchart LR
 
 ## Key invariants
 
-1. **Approval gate**: the model or Studio can only *request* an external action. A human approves in the Approval Centre; execution is one-time and hash-bound to the payload. Replay is rejected.
-2. **A14 no-fabrication**: resume/cover-letter generation reads only `verified_profile()`. Attempting to overwrite a verified fact with inferred data is rejected and unit-tested.
-3. **Loopback-only**: backend binds `127.0.0.1`; CORS pinned to the Studio origin; no cloud processing without explicit consent.
-4. **Companion mode for social**: WhatsApp/LinkedIn/Instagram helpers draft and prepare; they never post autonomously (platform ToS + E2E encryption).
+1. **Approval gate (draft-only workflow)**: the model or Studio can only *request* an external action. A human reviews the full payload in the Approval Centre; the agent creates Gmail drafts — **real sends are disabled by default** (`SENDS_ENABLED=False`). Draft creation is one-time and hash-bound; replay is rejected. No automated sending path exists.
+2. **Privacy middleware at tool boundary**: `backend/core/privacy.py` intercepts MCP tool results before they reach Hermes. Tools classified by sensitivity (`PUBLIC`/`PRIVATE`/`RESTRICTED`); when `AEVRIT_ALLOW_CLOUD_PROCESSING=False` (default), private/restricted data is blocked or replaced with synthetic fixtures. Cloud provider never receives private Gmail content.
+3. **A14 no-fabrication**: resume/cover-letter generation reads only `verified_profile()`. Attempting to overwrite a verified fact with inferred data is rejected and unit-tested.
+4. **Loopback-only**: backend binds `127.0.0.1`; CORS pinned to the Studio origin; no cloud processing without explicit consent.
+5. **Companion mode for social**: WhatsApp/LinkedIn/Instagram helpers draft and prepare; they never post autonomously (platform ToS + E2E encryption).
 
 ## Hermes integration model
 

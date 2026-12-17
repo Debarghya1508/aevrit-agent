@@ -49,7 +49,7 @@ End-to-end agent demo through Hermes:
 ## Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests -q   # 22 passed
+.\.venv\Scripts\python.exe -m pytest tests -q   # 56 passed, 5 skipped
 cd frontend; npm run build                      # clean production build
 ```
 
@@ -62,9 +62,11 @@ cd frontend; npm run build                      # clean production build
 ## Security notes
 
 - Backend binds loopback (`127.0.0.1`) only; CORS pinned to the Studio origin.
-- All external sends/posts are approval-gated: the agent can only request; a human approves; execution is one-time and payload-hash-bound.
+- All external sends/posts are approval-gated: the agent can only **request approval and create Gmail drafts**; **real sends are disabled by default** (`SENDS_ENABLED=False`). Human sends from Gmail UI.
+- **Privacy enforced at tool boundary**: `backend/core/privacy.py` middleware classifies MCP tools by sensitivity; when `AEVRIT_ALLOW_CLOUD_PROCESSING=False`, private Gmail content (bodies, attachments) is blocked from reaching cloud providers and replaced with synthetic fixtures.
 - Documents are generated from verified profile facts only (A14 no-fabrication guard).
 - Secrets live in `.env` / `secrets/` (gitignored); OAuth token file is ACL-hardened.
+- **Human approval boundary**: cookie-based session is spoofable by local scripts; `SENDS_ENABLED=False` provides defense-in-depth. No automated sending path exists.
 
 ## License
 

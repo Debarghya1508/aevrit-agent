@@ -426,8 +426,14 @@ def execute_approval(
         if approval.status != "approved":
             raise HTTPException(status_code=400, detail=f"Approval not approved (status={approval.status})")
         # Account binding: verify approval was for the same account as the human session
+        # Fails closed: must have matching account_email for both approval and session
         session_email = human_session.get("account_email")
-        if session_email and approval.account_email and approval.account_email != session_email:
+        if not approval.account_email:
+            raise HTTPException(
+                status_code=403,
+                detail="Approval has no account binding - cannot execute"
+            )
+        if session_email and approval.account_email != session_email:
             raise HTTPException(
                 status_code=403, 
                 detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}"

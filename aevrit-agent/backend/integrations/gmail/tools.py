@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from backend.approvals import service as approvals
 from backend.integrations.gmail import service as gmail
+from backend.core.privacy import filter_tool_result, get_tool_sensitivity
 
 
 def _serialize(obj: Any) -> Any:
@@ -164,11 +165,19 @@ async def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     entry = TOOLS.get(name)
     if entry is None:
         return {"ok": False, "error": "unknown_tool", "detail": name}
-    return _run(entry["fn"], args)
+    result = _run(entry["fn"], args)
+    # Apply privacy filter to result before returning to Hermes
+    return filter_tool_result(name, result)
 
 
 def tool_manifest() -> list[dict[str, Any]]:
+    from backend.core.privacy import get_tool_sensitivity
     return [
-        {"name": name, "description": spec["description"], "inputSchema": spec["input_schema"]}
+        {
+            "name": name,
+            "description": spec["description"],
+            "inputSchema": spec["input_schema"],
+            "privacyLevel": get_tool_sensitivity(name).value
+        }
         for name, spec in TOOLS.items()
     ]

@@ -83,11 +83,49 @@ def check_deadlines() -> dict[str, Any]:
 
 
 def prepare_follow_up_drafts() -> dict[str, Any]:
-    """18:00: list applications needing follow-up (drafts prepared, NOT sent)."""
+    """18:00: list applications needing follow-up and prepare draft message text (drafts prepared, NOT sent)."""
     from backend.career.applications import due_follow_ups
+    from backend.career.profile import verified_facts_by_category
+    from datetime import datetime, timezone
+    
     items = due_follow_ups()
-    drafts = [{"application_id": i["id"], "opportunity": i["opportunity"]["title"],
-               "status": i["status"]} for i in items]
+    drafts = []
+    facts = verified_facts_by_category()
+    name = facts.get('basic', {}).get('name', 'Candidate')
+    
+    for i in items:
+        opp = i.get('opportunity', {})
+        company = opp.get('company', 'your organization')
+        role = opp.get('title', 'the open role')
+        deadline = opp.get('deadline', '')
+        
+        # Generate draft follow-up message text
+        paragraphs = []
+        paragraphs.append(f"Dear {company} team,")
+        paragraphs.append('')
+        paragraphs.append(f'I wanted to follow up on my application for the {role} position. I remain very interested in this opportunity and would welcome any update on the application status.')
+        if deadline:
+            try:
+                dt = datetime.fromisoformat(deadline.replace('Z', '+00:00'))
+                days = (dt - datetime.now(timezone.utc)).days
+                if days > 0:
+                    paragraphs.append(f'With the deadline of {dt.strftime("%B %d, %Y")} approaching, I wanted to ensure my application was being considered.')
+            except:
+                pass
+        paragraphs.append('')
+        paragraphs.append(f'Thank you for your time and consideration. I look forward to hearing from you.')
+        paragraphs.append('')
+        paragraphs.append(f'Best regards,')
+        paragraphs.append(name)
+        
+        draft_text = '\n\n'.join(paragraphs)
+        drafts.append({
+            "application_id": i['id'], 
+            "opportunity": i['opportunity']['title'],
+            "status": i['status'],
+            "draft_text": draft_text
+        })
+    
     return {"ok": True, "draft_follow_ups": drafts, "note": "Drafts only — sending requires approval."}
 
 

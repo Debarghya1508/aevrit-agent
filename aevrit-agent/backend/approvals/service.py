@@ -152,17 +152,25 @@ def begin_execution(action_type: str, payload: dict[str, Any]) -> tuple[str, dic
     Raises ApprovalError if no valid approved approval matches the exact payload.
     
     This is the ONLY place where status becomes 'executing'.
+    
+    Implementation note: Uses conditional UPDATE for atomicity. Returns rows affected
+    to detect concurrent execution attempts.
     """
+    from sqlalchemy import update
+    
     ph = payload_hash(payload)
     now = datetime.now(timezone.utc)
+    
     with session_scope() as session:
+        # First check if approval exists and is approved (with lock)
         approval = session.execute(
             select(Approval).where(
                 Approval.action_type == action_type,
                 Approval.payload_hash == ph,
                 Approval.status == "approved",
-            )
+            ).with_for_update()  # Lock the row for update
         ).scalar_one_or_none()
+        
         if approval is None:
             raise ApprovalError(
                 "No approved authorization matches this exact action. "
@@ -171,9 +179,24 @@ def begin_execution(action_type: str, payload: dict[str, Any]) -> tuple[str, dic
         if _aware(approval.expires_at) < now:
             approval.status = "expired"
             raise ApprovalError("Approval expired before execution")
-        _validate_transition(approval.status, "executing")
-        approval.status = "executing"
-        # Note: executed_at is set on completion, not here
+        
+        # Atomic transition: only update if still approved
+        # This prevents race conditions with concurrent executions
+        result = session.execute(
+            update(Approval)
+            .where(
+                Approval.id == approval.id,
+                Approval.status == "approved",  # Double-check condition
+            )
+            .values(status="executing")
+        )
+        
+        if result.rowcount == 0:
+            # Another thread already began execution
+            raise ApprovalError(
+                "Concurrent execution detected. Another process already began executing this approval."
+            )
+        
         session.flush()
         return approval.id, _to_dict(approval)
 
