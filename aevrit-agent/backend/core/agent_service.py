@@ -52,7 +52,10 @@ def get_messages(session_id: str) -> list[dict[str, Any]]:
 
 
 def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> dict[str, Any]:
-    """Send a user message to the Hermes runtime and persist the exchange."""
+    """Send a user message to the Hermes runtime and persist the exchange.
+    
+    Multi-turn: retrieves message history and passes to Hermes for context.
+    """
     with session_scope() as session:
         cs = session.get(ChatSession, session_id)
         if cs is None:
@@ -66,7 +69,17 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
         if cs.title == "New conversation":
             cs.title = message[:80]
 
-    result = hermes_client.run_prompt(message, timeout_seconds=timeout_seconds)
+    # Get conversation history for multi-turn context (Hermes expects: {role, content})
+    messages_history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in get_messages(session_id)
+    ]
+    
+    result = hermes_client.run_prompt(
+        message, 
+        timeout_seconds=timeout_seconds,
+        messages=messages_history
+    )
 
     with session_scope() as session:
         cs = session.get(ChatSession, session_id)

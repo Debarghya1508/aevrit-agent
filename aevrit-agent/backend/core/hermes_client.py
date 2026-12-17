@@ -44,19 +44,35 @@ def run_prompt(
     model: str = "gemini-3.5-flash-lite",
     timeout_seconds: int = 120,
     cwd: Path | None = None,
-    continue_session: str | None = None,
+    messages: list[dict[str, str]] | None = None,
 ) -> HermesResult:
     """Run one bounded Hermes CLI prompt. Returns a HermesResult.
 
-    Security: only `prompt`, `model` and `continue_session` are passed as
+    Security: only `prompt`, `model`, `cwd` and `messages` are passed as
     arguments. The prompt is passed via `-z` (not interpolated into a shell).
     Timeout bounds execution. Output is captured, never executed.
+    
+    Args:
+        prompt: The user message to send
+        model: Hermes model to use (default: gemini-3.5-flash-lite)
+        timeout_seconds: Maximum execution time
+        cwd: Working directory for Hermes subprocess
+        messages: Optional list of {role: 'user'|'assistant', content: str} for context
+    
+    Returns:
+        HermesResult with ok flag, output, error, duration_ms, and tool_calls
     """
     started = datetime.now(timezone.utc)
     exe = _hermes_exe()
     args = [str(exe), "--cli", "-m", model, "-z", prompt]
-    if continue_session:
-        args += ["--continue", continue_session]
+    
+    # Pass conversation history for multi-turn context
+    if messages:
+        # Hermes expects messages as JSON via --messages flag
+        import json
+        messages_json = json.dumps(messages)
+        args.extend(["--messages", messages_json])
+    
     try:
         proc = subprocess.run(
             args,
