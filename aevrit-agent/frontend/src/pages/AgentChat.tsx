@@ -1,9 +1,9 @@
 /** Agent Chat — conversational assistant backed by the Hermes runtime. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import { Send, Plus, Bot, User, Clock, AlertCircle, Loader2 } from 'lucide-react'
+import { Send, Plus, Bot, User, Clock, AlertCircle, Loader2, Trash2 } from 'lucide-react'
 
-interface Session { id: string; title: string; updated_at: string; last_status?: string | null }
+interface Session { id: string; title: string; updated_at: string; last_status?: string | null; hermes_session_id?: string | null }
 interface Message {
   id: number
   role: 'user' | 'assistant' | 'system'
@@ -20,6 +20,7 @@ export default function AgentChat() {
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const loadSessions = useCallback(async () => {
@@ -46,6 +47,21 @@ export default function AgentChat() {
     await loadSessions()
     setActiveId(s.id)
     setMessages([])
+  }
+
+  async function deleteSession(sid: string) {
+    if (!confirm('Delete this conversation?')) return
+    try {
+      await api.del(`/agent/sessions/${sid}`)
+      setConfirmDeleteId(null)
+      await loadSessions()
+      if (activeId === sid) {
+        setActiveId(null)
+        setMessages([])
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   async function send() {
@@ -83,15 +99,28 @@ export default function AgentChat() {
         </button>
         <div className="flex-1 overflow-y-auto">
           {sessions.map(s => (
-            <button
+            <div
               key={s.id}
-              onClick={() => setActiveId(s.id)}
-              className={`w-full text-left rounded-lg px-3 py-2 text-xs truncate ${
-                activeId === s.id ? 'bg-white/10 text-slate-200' : 'text-slate-400 hover:bg-white/5'
+              className={`flex items-center gap-1 px-2 py-1.5 rounded-lg transition-colors ${
+                activeId === s.id ? 'bg-white/10' : 'hover:bg-white/5'
               }`}
             >
-              {s.title}
-            </button>
+              <button
+                onClick={() => setActiveId(s.id)}
+                className={`flex-1 text-left text-xs truncate px-2 py-1 ${
+                  activeId === s.id ? 'text-slate-200' : 'text-slate-400'
+                }`}
+              >
+                {s.title}
+              </button>
+              <button
+                onClick={() => setConfirmDeleteId(s.id)}
+                className="shrink-0 p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded"
+                title="Delete conversation"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
           ))}
           {sessions.length === 0 && <p className="text-xs text-slate-500 px-3 py-2">No conversations yet.</p>}
         </div>
@@ -176,6 +205,29 @@ export default function AgentChat() {
           </button>
         </div>
       </div>
+
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setConfirmDeleteId(null)}>
+          <div className="bg-[#0d1220] border border-white/10 rounded-xl p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-medium text-slate-100 mb-2">Delete conversation?</h3>
+            <p className="text-sm text-slate-400 mb-4">This will permanently delete the conversation and its messages.</p>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => setConfirmDeleteId(null)}
+                className="px-4 py-2 text-sm rounded-lg bg-white/5 text-slate-300 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => deleteSession(confirmDeleteId)}
+                className="px-4 py-2 text-sm rounded-lg bg-rose-500 text-white hover:bg-rose-400"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

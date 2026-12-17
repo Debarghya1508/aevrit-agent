@@ -31,10 +31,27 @@ _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
 
 
 def init_db() -> None:
-    """Create all tables (alembic handles migrations after first release)."""
+    """Create all tables and apply lightweight SQLite column migrations.
+
+    Alembic handles migrations after first release; for now `create_all`
+    plus explicit ALTER TABLE statements keep existing databases compatible
+    with newly added (nullable) columns.
+    """
     from pathlib import Path
+    from sqlalchemy import text
+
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(_engine)
+
+    # --- Lightweight column migrations (idempotent) ---
+    # Phase 2: ChatSession.hermes_session_id for native Hermes session continuity.
+    with _engine.begin() as conn:
+        cols = conn.execute(text("PRAGMA table_info(chat_sessions)")).fetchall()
+        col_names = {c[1] for c in cols}
+        if "hermes_session_id" not in col_names:
+            conn.execute(text(
+                "ALTER TABLE chat_sessions ADD COLUMN hermes_session_id VARCHAR(128) NULL"
+            ))
 
 
 @contextmanager

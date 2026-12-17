@@ -5,6 +5,7 @@ shell commands reach the host; only the prompt is forwarded.
 """
 import json
 import logging
+import re
 import subprocess
 import uuid
 from dataclasses import dataclass, field
@@ -39,39 +40,97 @@ def _hermes_exe() -> Path:
     return exe
 
 
+_BANNER_LINE_RE = re.compile(r'^[\u2500\-_=]{3,}$')  # divider lines like ──── or ----
+_METADATA_MARKERS = ("Resume this session with:", "\nSession:", "\nDuration:", "\nMessages:")
+
+
+def _extract_answer(text: str) -> str:
+    """Extract the assistant's answer from Hermes CLI output.
+
+    Hermes `chat -q` output shape (after ANSI stripping):
+
+        Query: <prompt>
+
+        ────────────────────────────────────────
+        ☤ Hermes
+        <answer — may span multiple lines>
+        ────────────────────────────────────────
+
+        Resume this session with:
+          hermes --resume <session_id>
+
+        Session:        <session_id>
+        Duration:       13s
+        Messages:       2 (1 user, 0 tool calls)
+
+    Everything before the "☤ Hermes" marker (query echo, "↻ Resumed
+    session" notice, model reasoning traces) and everything after the
+    closing banner (resume hint, session metadata) is discarded, as are
+    the banner divider lines themselves. Multi-paragraph answers are
+    preserved.
+    """
+    # Remove ANSI escape codes first
+    text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+
+    # Keep only the final answer block (after the ☤ Hermes marker).
+    # NOTE: ☤ is U+2624 (STAFF OF HERMES) — not U+2604 (☄ COMET).
+    if '\u2624 Hermes' in text:
+        text = text.split('\u2624 Hermes', 1)[1]
+        # Strip leading colon/space after the marker (": " or " ")
+        text = text.lstrip(': ')
+    else:
+        # Fallback: drop the echoed query line if present
+        text = re.sub(r'^Query:.*\n?', '', text)
+
+    # Cut trailing session metadata
+    for marker in _METADATA_MARKERS:
+        idx = text.find(marker)
+        if idx != -1:
+            text = text[:idx]
+
+    # Drop banner divider lines (──── or ----) and trim
+    lines = [ln for ln in text.split('\n') if not _BANNER_LINE_RE.match(ln.strip())]
+    return '\n'.join(lines).strip()
+
+
 def run_prompt(
     prompt: str,
     model: str = "gemini-3.5-flash-lite",
     timeout_seconds: int = 120,
     cwd: Path | None = None,
-    messages: list[dict[str, str]] | None = None,
+    hermes_session_id: str | None = None,
 ) -> HermesResult:
     """Run one bounded Hermes CLI prompt. Returns a HermesResult.
 
-    Security: only `prompt`, `model`, `cwd` and `messages` are passed as
-    arguments. The prompt is passed via `-z` (not interpolated into a shell).
+    Security: only `prompt`, `model`, `cwd` and `hermes_session_id` are passed as
+    arguments. The prompt is passed via `-q` to hermes chat (not interpolated into a shell).
     Timeout bounds execution. Output is captured, never executed.
     
+    Session continuity: pass `hermes_session_id` to resume an existing Hermes session.
+    The returned HermesResult.session_id contains the session ID for persistence.
+
     Args:
         prompt: The user message to send
         model: Hermes model to use (default: gemini-3.5-flash-lite)
         timeout_seconds: Maximum execution time
         cwd: Working directory for Hermes subprocess
-        messages: Optional list of {role: 'user'|'assistant', content: str} for context
+        hermes_session_id: Optional Hermes session ID to resume
     
     Returns:
-        HermesResult with ok flag, output, error, duration_ms, and tool_calls
+        HermesResult with ok flag, output, error, duration_ms, session_id, and tool_calls
     """
     started = datetime.now(timezone.utc)
     exe = _hermes_exe()
-    args = [str(exe), "--cli", "-m", model, "-z", prompt]
     
-    # Pass conversation history for multi-turn context
-    if messages:
-        # Hermes expects messages as JSON via --messages flag
-        import json
-        messages_json = json.dumps(messages)
-        args.extend(["--messages", messages_json])
+    # Build args: hermes chat -q "prompt" [-m model] [--resume session_id]
+    args = [str(exe), "chat", "-q", prompt]
+    
+    # Pass Hermes session ID for context continuity (must come after -q)
+    if hermes_session_id:
+        args.extend(["--resume", hermes_session_id])
+    
+    if model:
+        args.extend(["-m", model])
     
     try:
         proc = subprocess.run(
@@ -93,7 +152,23 @@ def run_prompt(
     if proc.returncode != 0:
         return HermesResult(ok=False, error=proc.stderr.strip() or f"exit {proc.returncode}",
                             output=proc.stdout.strip(), duration_ms=duration_ms)
-    return HermesResult(ok=True, output=proc.stdout.strip(), duration_ms=duration_ms)
+    
+    # Extract session_id from output (format: "Session: <id>" or "Resume this session with:\n  hermes --resume <id>")
+    session_id = hermes_session_id
+    combined_output = proc.stdout + '\n' + proc.stderr
+    for line in combined_output.split('\n'):
+        line = line.strip()
+        if line.startswith('Session:'):
+            session_id = line.split(':', 1)[1].strip()
+            break
+        if line.startswith('hermes --resume '):
+            session_id = line.replace('hermes --resume ', '').strip()
+            break
+    
+    # Extract just the answer from output
+    output = _extract_answer(proc.stdout)
+    
+    return HermesResult(ok=True, output=output, duration_ms=duration_ms, session_id=session_id)
 
 
 def runtime_status() -> dict[str, Any]:

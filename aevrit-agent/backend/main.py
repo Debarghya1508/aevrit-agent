@@ -1159,6 +1159,23 @@ def agent_get_messages(session_id: str) -> dict[str, Any]:
     return {"messages": agent_svc.get_messages(session_id)}
 
 
+@app.delete("/api/agent/sessions/{session_id}")
+def agent_delete_session(session_id: str):
+    """Delete a chat session and its messages."""
+    from backend.database.session import session_scope
+    from sqlalchemy import delete
+    from backend.database.models import ChatSession, ChatMessage
+    
+    with session_scope() as session:
+        # Delete messages first (cascade)
+        session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
+        # Delete session
+        result = session.execute(delete(ChatSession).where(ChatSession.id == session_id))
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Session not found")
+    return {"deleted": session_id}
+
+
 @app.post("/api/agent/sessions/{session_id}/messages")
 def agent_send_message(session_id: str, req: ChatSendIn) -> dict[str, Any]:
     try:
