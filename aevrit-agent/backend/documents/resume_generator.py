@@ -175,3 +175,13 @@ def build_tailored_resume(opportunity_id: int | None, job_description: str,
         "content": content, "provenance": provenance,
         "keywords_used": keywords[:10],
     }
+
+
+def generate(opportunity_id: int) -> dict[str, Any]:
+    with session_scope() as session:
+        opp = session.get(Opportunity, opportunity_id)
+        if not opp:
+            raise ValueError(f"Opportunity {opportunity_id} not found")
+        jd = f"{opp.title} {opp.description or ''}"
+    return build_tailored_resume(opportunity_id, jd)
+

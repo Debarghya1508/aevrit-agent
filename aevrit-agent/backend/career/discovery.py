@@ -57,7 +57,7 @@ def discover_from_gmail(max_results: int = 25) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
     for q in queries:
         try:
-            msgs = gmail.list_messages(query=q, max_results=max_results)
+            msgs, _ = gmail.list_messages(query=q, max_results=max_results)
         except gmail.GmailNotAuthorized as e:
             return {"ok": False, "error": "gmail_not_authorized", "detail": str(e)}
         for m in msgs:

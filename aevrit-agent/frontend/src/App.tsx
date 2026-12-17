@@ -5,6 +5,7 @@ import AgentChat from './pages/AgentChat'
 import SmartInbox from './pages/SmartInbox'
 import Mail from './pages/Mail'
 import Career from './pages/Career'
+import CareerKanban from './pages/CareerKanban'
 import Flow from './pages/Flow'
 import Memory from './pages/Memory'
 import Connect from './pages/Connect'
@@ -19,6 +20,7 @@ export default function App() {
       {page === 'inbox' && <SmartInbox />}
       {page === 'mail' && <Mail />}
       {page === 'career' && <Career />}
+      {page === 'kanban' && <CareerKanban />}
       {page === 'approvals' && <Mail />}
       {page === 'memory' && <Memory />}
       {page === 'flow' && <Flow />}

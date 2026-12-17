@@ -17,6 +17,7 @@ from backend.career import discovery as career_discovery
 from backend.career import applications as career_applications
 from backend.career import profile as career_profile
 from backend.career import ranking as career_ranking
+from backend.database.models import Opportunity, OpportunityScore, UserPreference
 from backend.documents import resume_generator
 from backend.documents import cover_letter_generator
 from backend.automation import scheduler as flow_scheduler
@@ -316,6 +317,180 @@ def career_kanban() -> dict[str, Any]:
 @app.get("/api/career/followups")
 def career_followups() -> dict[str, Any]:
     return {"followups": career_applications.due_follow_ups()}
+
+
+# ---------------------------------------------------------------------------
+# Career Feedback Loop — adjust ranking weights from human feedback (A13)
+# ---------------------------------------------------------------------------
+
+from sqlalchemy import select
+
+FEEDBACK_TYPES = [
+    "interested", "not_interested", "shortlisted", "rejected",
+    "applied", "interview", "offer", "withdrawn",
+]
+
+
+class FeedbackIn(BaseModel):
+    target_type: str  # opportunity | email | document
+    target_id: int
+    feedback: str  # one of FEEDBACK_TYPES
+    detail: str | None = None
+
+
+@app.post("/api/career/feedback")
+def career_feedback(req: FeedbackIn) -> dict[str, Any]:
+    """Record feedback on an opportunity; adjusts ranking weights for future discoveries."""
+    if req.feedback not in FEEDBACK_TYPES:
+        raise HTTPException(status_code=400, detail=f"Invalid feedback type. Must be one of: {FEEDBACK_TYPES}")
+    if req.target_type != "opportunity":
+        raise HTTPException(status_code=400, detail="Currently only target_type=opportunity is supported")
+
+    from backend.database.session import session_scope
+    from backend.database.models import FeedbackEvent, Opportunity, UserPreference, OpportunityScore
+    from backend.career import ranking as career_ranking
+
+    with session_scope() as session:
+        # Verify opportunity exists
+        opp = session.get(Opportunity, req.target_id)
+        if opp is None:
+            raise HTTPException(status_code=404, detail="Opportunity not found")
+
+        # Record feedback event
+        event = FeedbackEvent(
+            target_type=req.target_type,
+            target_id=req.target_id,
+            feedback=req.feedback,
+            detail=req.detail,
+        )
+        session.add(event)
+        session.flush()
+
+        # Get or create score for this opportunity
+        score = session.execute(
+            select(OpportunityScore).where(OpportunityScore.opportunity_id == req.target_id)
+        ).scalar_one_or_none()
+
+        # Adjust weights based on feedback
+        weight_adjustments = _compute_weight_adjustment(req.feedback, opp, score)
+        if weight_adjustments:
+            _apply_weight_adjustments(weight_adjustments)
+
+    return {
+        "recorded": True,
+        "event_id": event.id,
+        "feedback": req.feedback,
+        "weight_adjustments": weight_adjustments or {},
+    }
+
+
+def _compute_weight_adjustment(feedback: str, opportunity: Opportunity, score: OpportunityScore | None) -> dict[str, float]:
+    """Compute weight deltas from feedback and opportunity characteristics.
+    Positive feedback → boost weights for matching components.
+    Negative feedback → reduce weights for mismatched components."""
+    if not score:
+        return {}
+
+    # Positive signals
+    positive = feedback in ("interested", "shortlisted", "applied", "interview", "offer")
+    # Negative signals
+    negative = feedback in ("not_interested", "rejected", "withdrawn")
+
+    if not positive and not negative:
+        return {}
+
+    delta = 0.02 if positive else -0.02
+    adjustments = {}
+
+    # Skill alignment: boost if matching skills exist
+    if score.matching_skills:
+        adjustments["skill_alignment"] = delta * (1 if positive else -1)
+    # Interest alignment: boost if interest hits exist
+    if score.reasons and any("Aligned interests" in r for r in score.reasons):
+        adjustments["interest_alignment"] = delta * (1 if positive else -1)
+    # Eligibility: boost if confirmed eligible
+    if score.eligibility_score == 1.0:
+        adjustments["eligibility"] = delta * (1 if positive else -1)
+    # Location: boost if remote/preferred
+    if score.location_score == 1.0:
+        adjustments["location"] = delta * (1 if positive else -1)
+    # Deadline urgency: boost if deadline soon
+    if score.deadline_urgency > 0.7:
+        adjustments["deadline_urgency"] = delta * (1 if positive else -1)
+
+    return {k: round(v, 4) for k, v in adjustments.items() if v != 0}
+
+
+def _apply_weight_adjustments(adjustments: dict[str, float]) -> None:
+    """Persist adjusted weights to UserPreference table (learned + approved by default)."""
+    from backend.database.session import session_scope
+    from backend.database.models import UserPreference
+    from backend.career.ranking import DEFAULT_WEIGHTS
+
+    with session_scope() as session:
+        current = dict(DEFAULT_WEIGHTS)
+        for key in list(current.keys()):
+            pref = session.execute(
+                select(UserPreference).where(UserPreference.key == f"ranking_weight_{key}")
+            ).scalar_one_or_none()
+            if pref and pref.approved:
+                current[key] = float(pref.value)
+
+        for key, delta in adjustments.items():
+            if key in current:
+                new_val = max(0.0, min(1.0, current[key] + delta))
+                # Renormalize to sum 1.0
+                current[key] = new_val
+
+        # Renormalize
+        total = sum(current.values())
+        if total > 0:
+            current = {k: round(v / total, 4) for k, v in current.items()}
+
+        for key, value in current.items():
+            pref = session.execute(
+                select(UserPreference).where(UserPreference.key == f"ranking_weight_{key}")
+            ).scalar_one_or_none()
+            if pref is None:
+                pref = UserPreference(key=f"ranking_weight_{key}", value=str(value), learned_from="feedback", approved=True)
+                session.add(pref)
+            else:
+                pref.value = str(value)
+                pref.learned_from = "feedback"
+                pref.approved = True
+
+
+@app.get("/api/career/ranking/weights")
+def career_ranking_weights() -> dict[str, Any]:
+    """Get current effective ranking weights (defaults + learned overrides)."""
+    from backend.database.session import session_scope
+    from backend.database.models import UserPreference
+    from backend.career.ranking import DEFAULT_WEIGHTS
+    from sqlalchemy import select
+
+    effective = dict(DEFAULT_WEIGHTS)
+    with session_scope() as session:
+        for key in list(effective.keys()):
+            pref = session.execute(
+                select(UserPreference).where(UserPreference.key == f"ranking_weight_{key}")
+            ).scalar_one_or_none()
+            if pref and pref.approved:
+                effective[key] = float(pref.value)
+
+    return {"weights": effective, "default": DEFAULT_WEIGHTS}
+
+
+@app.post("/api/career/ranking/weights/reset")
+def career_reset_weights() -> dict[str, Any]:
+    """Reset learned weights to defaults."""
+    from backend.database.session import session_scope
+    from backend.database.models import UserPreference
+    from sqlalchemy import select, delete
+
+    with session_scope() as session:
+        for key in DEFAULT_WEIGHTS.keys():
+            session.execute(delete(UserPreference).where(UserPreference.key == f"ranking_weight_{key}"))
+    return {"reset": True, "weights": DEFAULT_WEIGHTS}
 
 
 @app.get("/api/profile/facts")

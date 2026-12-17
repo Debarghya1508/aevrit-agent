@@ -6,6 +6,7 @@ Initial engineering defaults (sum to 1.0):
 """
 from datetime import datetime, timezone
 from typing import Any
+from sqlalchemy import select
 
 DEFAULT_WEIGHTS = {
     "skill_alignment": 0.30,
@@ -21,6 +22,21 @@ DEFAULT_INTERESTS = [
     "large language models", "retrieval-augmented generation", "agentic ai", "computer vision",
     "data science", "research", "applied ai", "llm",
 ]
+
+
+def get_effective_weights() -> dict[str, float]:
+    """Get effective weights including learned overrides from UserPreference."""
+    from backend.database.session import session_scope
+    from backend.database.models import UserPreference
+    effective = dict(DEFAULT_WEIGHTS)
+    with session_scope() as session:
+        for key in list(effective.keys()):
+            pref = session.execute(
+                select(UserPreference).where(UserPreference.key == f"ranking_weight_{key}")
+            ).scalar_one_or_none()
+            if pref and pref.approved:
+                effective[key] = float(pref.value)
+    return effective
 
 
 def _norm(tokens: list[str]) -> set[str]:
@@ -156,9 +172,30 @@ def score_opportunity(opportunity: dict[str, Any], profile: dict[str, Any],
 
 def rank(opportunities: list[dict[str, Any]], profile: dict[str, Any],
          weights: dict[str, float] | None = None) -> list[dict[str, Any]]:
+    effective = weights or get_effective_weights()
     scored = []
     for opp in opportunities:
-        s = score_opportunity(opp, profile, weights)
+        s = score_opportunity(opp, profile, effective)
         scored.append({**opp, "score": s})
     scored.sort(key=lambda x: x["score"]["total"], reverse=True)
     return scored
+
+
+def rank_opportunities(opportunity_ids: list[int] | None = None) -> list[dict[str, Any]]:
+    from backend.career import discovery as career_discovery
+    from backend.career import profile as career_profile
+    opps = career_discovery.list_opportunities(limit=500)
+    if opportunity_ids:
+        id_set = set(opportunity_ids)
+        opps = [o for o in opps if o["id"] in id_set]
+    facts = career_profile.verified_profile()
+    skills = list(facts.get("skill", {}).keys())
+    prefs = facts.get("preference", {})
+    profile = {
+        "skills": skills,
+        "interests": DEFAULT_INTERESTS,
+        "preferred_locations": [v for v in prefs.values()],
+        "experience_keywords": list(facts.get("experience", {}).keys()),
+    }
+    return rank(opps, profile)
+

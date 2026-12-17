@@ -19,24 +19,17 @@ VENV_PYTHON = REPO_ROOT / ".venv" / "Scripts" / "python.exe"
 
 def add_server(name: str, module: str, cwd: str | None = None) -> bool:
     """Add an MCP server via Hermes CLI."""
-    cmd = [
-        str(VENV_PYTHON),
-        "-m", "mcp_servers." + module,
-    ]
-    # Hermes CLI expects: hermes mcp add <name> -- <command> <args...>
-    # For stdio servers, we pass the python -m module command
     full_cmd = [
         "hermes", "mcp", "add", name,
         "--", str(VENV_PYTHON), "-m", "mcp_servers." + module,
     ]
-    if cwd:
-        full_cmd = ["hermes", "mcp", "add", name, "--cwd", cwd, "--", str(VENV_PYTHON), "-m", "mcp_servers." + module]
     try:
         subprocess.run(full_cmd, check=True, capture_output=True, text=True)
         return True
     except subprocess.CalledProcessError as e:
         print(f"Failed to add {name}: {e.stderr}")
         return False
+
 
 
 if __name__ == "__main__":

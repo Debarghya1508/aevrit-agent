@@ -1,72 +1,135 @@
-"""AEVRIT Productivity MCP Server — flow jobs, briefings, memory, skills."""
+"""AEVRIT Productivity MCP Server — flow jobs, briefings, memory, skills.
+
+Run from repo root: .venv/Scripts/python.exe -m mcp_servers.productivity_tools.server
+"""
 import sys
+import inspect
 from pathlib import Path
+from typing import Any, Optional, Annotated
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from mcp.server import MCPServer
+try:
+    from mcp.server import MCPServer  # noqa: E402
+except ImportError as exc:
+    raise ImportError(f"Productivity MCP server requires the 'mcp' package: {exc}") from exc
 
-from backend.automation import scheduler as flow_scheduler
-from backend.automation import workflows as flow_workflows
-from backend.career import profile as career_profile
-from backend.database.models import SkillRecord
-from backend.database.session import session_scope
+from backend.automation import scheduler as flow_scheduler  # noqa: E402
+from backend.automation import workflows as flow_workflows  # noqa: E402
+from backend.career import profile as career_profile  # noqa: E402
+from backend.database.models import SkillRecord  # noqa: E402
+from backend.database.session import session_scope  # noqa: E402
+
+
+JSON_TO_PY = {"string": str, "integer": int, "number": float, "boolean": bool, "array": list, "object": dict}
+
+
+def _signature_from_schema(schema: dict | None) -> inspect.Signature:
+    from pydantic import Field
+
+    props = (schema or {}).get("properties") or {}
+    required = set((schema or {}).get("required") or [])
+    params = []
+    for pname, pspec in props.items():
+        if pname.startswith("_"):
+            continue
+        py = JSON_TO_PY.get((pspec or {}).get("type"), Any)
+        ann, default = (py, inspect.Parameter.empty) if pname in required else (Optional[py], None)
+        advertised = {key: value for key, value in (pspec or {}).items() if key != "type"}
+        if advertised:
+            ann = Annotated[ann, Field(json_schema_extra=advertised)]
+        params.append(inspect.Parameter(pname, inspect.Parameter.KEYWORD_ONLY, annotation=ann, default=default))
+    return inspect.Signature(params, return_annotation=str)
+
+
+def _make_handler(fn):
+    async def _dispatch(**kwargs):
+        from backend.database.session import init_db
+        init_db()
+        result = await fn({k: v for k, v in kwargs.items() if v is not None})
+        return result
+    return _dispatch
+
+
+def _list_skills(kwargs):
+    with session_scope() as session:
+        skills = session.query(SkillRecord).all()
+        return [
+            {"id": s.id, "name": s.name, "origin": s.origin, "status": s.status,
+             "success_count": s.success_count, "failure_count": s.failure_count}
+            for s in skills
+        ]
+
+
+def _generate_briefing(kwargs):
+    kind = (kwargs or {}).get("type", "morning")
+    fn = {
+        "morning": flow_workflows.morning_briefing,
+        "daily": flow_workflows.daily_productivity_summary,
+        "weekly": flow_workflows.weekly_career_report,
+    }.get(kind, flow_workflows.morning_briefing)
+    return fn()
 
 
 def _build_server() -> MCPServer:
     mcp = MCPServer(
         "aevrit-productivity",
-        instructions="AEVRIT Productivity — flow automation, briefings, preferences, skills.",
+        instructions="AEVRIT Productivity — flow automation, briefings, approved preferences, skills.",
     )
 
-    mcp.add_tool(
-        name="automation_list_jobs",
-        description="List all scheduled automation jobs with status and next run.",
-        input_schema={"type": "object", "properties": {}},
-        fn=lambda: flow_scheduler.list_jobs(),
-    )
-    mcp.add_tool(
-        name="automation_request_job_execution",
-        description="Request immediate execution of a scheduled job.",
-        input_schema={
-            "type": "object",
-            "properties": {"job_name": {"type": "string"}},
-            "required": ["job_name"],
+    tools = [
+        {
+            "name": "automation_list_jobs",
+            "description": "List all scheduled automation jobs with status and next run.",
+            "input_schema": {"type": "object", "properties": {}},
+            "fn": lambda kwargs: flow_scheduler.list_jobs(),
         },
-        fn=lambda job_name: flow_scheduler.run_job(job_name),
-    )
-    mcp.add_tool(
-        name="productivity_generate_briefing",
-        description="Generate a deterministic daily/weekly productivity briefing.",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "type": {"type": "string", "enum": ["morning", "daily", "weekly"]},
+        {
+            "name": "automation_request_job_execution",
+            "description": "Request immediate execution of a scheduled Flow job.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"job_name": {"type": "string", "description": "Name of the scheduled job"}},
+                "required": ["job_name"],
             },
+            "fn": lambda kwargs: flow_scheduler.run_job(kwargs["job_name"]),
         },
-        fn=lambda type="morning": {
-            "morning": flow_workflows.morning_briefing,
-            "daily": flow_workflows.daily_productivity_summary,
-            "weekly": flow_workflows.weekly_career_report,
-        }[type](),
-    )
-    mcp.add_tool(
-        name="memory_get_approved_preferences",
-        description="Get user-approved preferences from the profile fact store.",
-        input_schema={"type": "object", "properties": {}},
-        fn=lambda: career_profile.verified_profile(),
-    )
-    mcp.add_tool(
-        name="skills_list_available",
-        description="List installed Hermes skills with status.",
-        input_schema={"type": "object", "properties": {}},
-        fn=lambda: [
-            {"id": s.id, "name": s.name, "origin": s.origin, "status": s.status,
-             "success_count": s.success_count, "failure_count": s.failure_count}
-            for s in session_scope().__enter__().query(SkillRecord).all()
-        ],
-    )
+        {
+            "name": "productivity_generate_briefing",
+            "description": "Generate a deterministic productivity briefing (morning, daily, or weekly).",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["morning", "daily", "weekly"]},
+                },
+            },
+            "fn": _generate_briefing,
+        },
+        {
+            "name": "memory_get_approved_preferences",
+            "description": "Get user-approved preferences from the profile fact store.",
+            "input_schema": {"type": "object", "properties": {}},
+            "fn": lambda kwargs: career_profile.verified_profile(),
+        },
+        {
+            "name": "skills_list_available",
+            "description": "List installed AEVRIT skills with status and success/failure counts.",
+            "input_schema": {"type": "object", "properties": {}},
+            "fn": _list_skills,
+        },
+    ]
+
+    for spec in tools:
+        sig = _signature_from_schema(spec["input_schema"])
+        handler = _make_handler(spec["fn"])
+        handler.__name__ = spec["name"]
+        handler.__doc__ = spec["description"]
+        handler.__signature__ = sig
+        handler.__annotations__ = {p.name: p.annotation for p in sig.parameters.values()}
+        handler.__annotations__["return"] = str
+
+        mcp.add_tool(handler, name=spec["name"], description=spec["description"])
 
     return mcp
 
@@ -80,5 +143,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    import sys
     sys.exit(main())
