@@ -7,8 +7,14 @@ from backend.integrations.gmail import auth
 from backend.core.configuration import get_settings
 
 
+def _set_secret_file(monkeypatch, path) -> None:
+    """Point settings at a temp client-secret file via env + cache reset."""
+    monkeypatch.setenv("AEVRIT_GMAIL_CLIENT_SECRET_FILE", str(path))
+    get_settings.cache_clear()
+
+
 def test_build_authorization_url_requires_secret(monkeypatch, tmp_path):
-    monkeypatch.setattr(type(get_settings()), "gmail_client_secret_file", str(tmp_path / "nope.json"))
+    _set_secret_file(monkeypatch, tmp_path / "nope.json")
     with pytest.raises(auth.GmailAuthError):
         auth.build_authorization_url()
 
@@ -21,7 +27,7 @@ def test_build_authorization_url_with_secret(monkeypatch, tmp_path):
         ' "token_uri": "https://oauth2.googleapis.com/token",'
         ' "redirect_uris": ["http://localhost"]}}'
     )
-    monkeypatch.setattr(type(get_settings()), "gmail_client_secret_file", str(secret_file))
+    _set_secret_file(monkeypatch, secret_file)
     url, state = auth.build_authorization_url()
     assert url.startswith("https://accounts.google.com/o/oauth2/auth")
     assert state

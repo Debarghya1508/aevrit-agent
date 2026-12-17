@@ -165,10 +165,14 @@ CATEGORY_KEYWORDS = {
 
 
 def classify(from_addr: str | None, subject: str | None, snippet: str | None) -> str:
-    text = f"{from_addr or ''} {subject or ''} {snippet or ''}".lower()
-    for category, keywords in CATEGORY_KEYWORDS.items():
-        if any(k in text for k in keywords):
-            return category
+    """Subject is the strongest signal; then from+subject+snippet. Within a
+    signal, CATEGORY_KEYWORDS order decides (recruiter before deadline)."""
+    subject_l = (subject or "").lower()
+    text = f"{from_addr or ''} {subject_l} {(snippet or '').lower()}"
+    for keywords in (subject_l, text):
+        for category, kws in CATEGORY_KEYWORDS.items():
+            if any(k in keywords for k in kws):
+                return category
     return "other"
 
 

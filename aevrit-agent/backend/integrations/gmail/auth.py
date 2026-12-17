@@ -10,9 +10,12 @@ from google_auth_oauthlib.flow import Flow
 
 from backend.core.configuration import get_settings
 
-SETTINGS = get_settings()
 
-TOKEN_PATH = SETTINGS.token_dir / "gmail_token.json"
+def _settings():
+    """Lazy settings access — honors test-time env overrides (cache cleared)."""
+    return get_settings()
+
+TOKEN_PATH = get_settings().token_dir / "gmail_token.json"
 OAUTH_PORT = 8765
 OAUTH_REDIRECT = f"http://localhost:{OAUTH_PORT}/"
 
@@ -33,7 +36,7 @@ def _harden(path: Path) -> None:
 
 
 def load_client_secret() -> dict[str, Any]:
-    raw = SETTINGS.gmail_client_secret_file
+    raw = _settings().gmail_client_secret_file
     if not raw:
         raise GmailAuthError(
             "Gmail client secret not configured. Download the OAuth Desktop client JSON from "
@@ -56,7 +59,7 @@ def _flow(state: str | None = None) -> Flow:
         "token_uri": secret["token_uri"],
         "redirect_uris": [OAUTH_REDIRECT],
     }}
-    flow = Flow.from_client_config(client, scopes=SETTINGS.gmail_scope_list, state=state)
+    flow = Flow.from_client_config(client, scopes=_settings().gmail_scope_list, state=state)
     flow.redirect_uri = OAUTH_REDIRECT
     return flow
 
@@ -78,7 +81,7 @@ def exchange_code(code: str, state: str) -> dict[str, Any]:
 
 
 def _persist(creds: Credentials) -> None:
-    SETTINGS.token_dir.mkdir(parents=True, exist_ok=True)
+    _settings().token_dir.mkdir(parents=True, exist_ok=True)
     TOKEN_PATH.write_text(json.dumps({
         "token": creds.token,
         "refresh_token": creds.refresh_token,
@@ -101,7 +104,7 @@ def get_credentials() -> Credentials | None:
             token_uri=data.get("token_uri"),
             client_id=data.get("client_id"),
             client_secret=data.get("client_secret"),
-            scopes=data.get("scopes") or SETTINGS.gmail_scope_list,
+            scopes=data.get("scopes") or _settings().gmail_scope_list,
         )
         if creds.expired or not creds.token:
             if not creds.refresh_token:

@@ -47,6 +47,12 @@ def request_approval(
     ph = payload_hash(payload)
     now = datetime.now(timezone.utc)
     with session_scope() as session:
+        # Expire stale pendings first so dedup never collapses onto a dead request.
+        for a in session.execute(
+            select(Approval).where(Approval.status == "pending")
+        ).scalars():
+            if _aware(a.expires_at) < now:
+                a.status = "expired"
         # Collapse identical pending requests
         existing = session.execute(
             select(Approval).where(
