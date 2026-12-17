@@ -272,6 +272,68 @@ class TestPrivacyBoundaryAfterFix:
         deadlines_fixture = _get_synthetic_for_tool("gmail_extract_deadlines")
         assert "SYNTHETIC" in deadlines_fixture.get("note", "")
 
+    def test_failed_private_tool_error_detail_withheld(self):
+        """FAIL-CLOSED on errors: a failing PRIVATE tool must not leak its error detail.
+
+        Gmail API errors embed the request URL and message IDs. Verified live
+        in Phase 3: gmail_get_message with a bogus ID leaked
+        '<HttpError 400 ... messages/<id>?format=full>' before this fix.
+        """
+        from backend.core.privacy import filter_tool_result
+
+        failing = {
+            "ok": False,
+            "error": "HttpError",
+            "detail": ("<HttpError 400 when requesting "
+                       "https://gmail.googleapis.com/gmail/v1/users/me/messages/msg_private_123?format=full>"),
+        }
+
+        filtered = filter_tool_result("gmail_get_message", failing)
+
+        assert filtered["ok"] is False
+        assert "msg_private_123" not in str(filtered)
+        assert "gmail.googleapis.com" not in str(filtered)
+        assert "privacy-filtered" in filtered["detail"]
+
+    def test_failed_public_tool_error_passes_through(self):
+        """PUBLIC tools keep their error detail (no private content expected)."""
+        from backend.core.privacy import filter_tool_result
+
+        failing = {"ok": False, "error": "gmail_not_authorized", "detail": "Connect Gmail first"}
+        filtered = filter_tool_result("gmail_connection_status", failing)
+        assert filtered == failing
+
+    def test_failed_private_tool_error_detail_withheld(self):
+        """FAIL-CLOSED on errors: a failing PRIVATE tool must not leak its error detail.
+
+        Gmail API errors embed the request URL and can embed message IDs/subjects.
+        Verified live in Phase 3: gmail_get_message with a bogus ID leaked
+        '<HttpError 400 ... messages/real_msg_id?format=full>' before this fix.
+        """
+        from backend.core.privacy import filter_tool_result
+        
+        failing = {
+            "ok": False,
+            "error": "HttpError",
+            "detail": "<HttpError 400 when requesting https://gmail.googleapis.com/gmail/v1/users/me/messages/msg_private_123?format=full> Subject: Confidential Offer",
+        }
+        
+        filtered = filter_tool_result("gmail_get_message", failing)
+        
+        assert filtered["ok"] is False
+        assert "msg_private_123" not in str(filtered)
+        assert "Confidential Offer" not in str(filtered)
+        assert "gmail.googleapis.com" not in str(filtered)
+        assert "privacy-filtered" in filtered["detail"]
+
+    def test_failed_public_tool_error_passes_through(self):
+        """PUBLIC tools keep their error detail (no private content expected)."""
+        from backend.core.privacy import filter_tool_result
+        
+        failing = {"ok": False, "error": "gmail_not_authorized", "detail": "Connect Gmail first"}
+        filtered = filter_tool_result("gmail_connection_status", failing)
+        assert filtered == failing
+
 
 class TestToolSensitivityClassification:
     """Verify tool sensitivity classification matches expectations."""

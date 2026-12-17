@@ -171,11 +171,23 @@ def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]
     if settings.allow_cloud_processing:
         return result
     
-    # If tool already failed, don't try to filter
-    if not result.get("ok", True):
-        return result
-    
     sensitivity = TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PUBLIC)
+    
+    if sensitivity == DataSensitivity.PUBLIC:
+        return result  # Public data passes through (success or failure)
+    
+    # Fail-closed: PRIVATE/RESTRICTED tool results are replaced even on failure.
+    # Error details from Gmail API calls can embed private content (bodies,
+    # subjects, message IDs) — they must not reach the model unfiltered.
+    if not result.get("ok", True):
+        return {
+            "ok": False,
+            "error": result.get("error", "tool_error"),
+            "detail": f"[privacy-filtered] Tool '{tool_name}' failed; detail withheld "
+                      "because error output may contain private content and cloud "
+                      "processing is disabled.",
+        }
+    
     tool_result = result.get("result")
     
     if sensitivity == DataSensitivity.PUBLIC:
