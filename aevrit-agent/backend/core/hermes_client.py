@@ -150,8 +150,16 @@ def run_prompt(
         return HermesResult(ok=False, error="Hermes executable not found")
     duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
     if proc.returncode != 0:
-        return HermesResult(ok=False, error=proc.stderr.strip() or f"exit {proc.returncode}",
-                            output=proc.stdout.strip(), duration_ms=duration_ms)
+        err_detail = proc.stderr.strip()
+        if not err_detail and proc.stdout.strip():
+            tail = [ln.strip() for ln in proc.stdout.strip().splitlines() if ln.strip()][-4:]
+            err_detail = " | ".join(tail)
+        return HermesResult(
+            ok=False,
+            error=err_detail or f"exit {proc.returncode}",
+            output=proc.stdout.strip(),
+            duration_ms=duration_ms,
+        )
     
     # Extract session_id from output (format: "Session: <id>" or "Resume this session with:\n  hermes --resume <id>")
     session_id = hermes_session_id

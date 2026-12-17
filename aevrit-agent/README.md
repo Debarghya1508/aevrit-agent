@@ -2,76 +2,85 @@
 
 **Intelligence That Evolves.** — *Remember. Reason. Act. Evolve.*
 
-AEVRIT is a production-oriented, personalized, locally running, self-improving autonomous AI assistant powered by the official [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent).
+AEVRIT is a local-first personal AI assistant prototype powered by the official [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent) (`v1.0.5`), FastAPI, SQLite, and React (`AEVRIT Studio`).
 
-## Quick start
+## Prerequisites (Windows 11)
+
+- **Python 3.12** (if `py` is not on `PATH`, use `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`)
+- **Node.js & npm** (e.g. `C:\Program Files\nodejs`)
+- **Hermes Agent CLI** installed at `%LOCALAPPDATA%\hermes\bin\hermes.exe`
+- Optional for Google integrations: Google Cloud OAuth Desktop client JSON (`secrets/client_secret.json`)
+
+## Quick Start (Windows)
 
 ```powershell
-# 1. Python environment (Python 3.12)
-py -3.12 -m venv .venv
-.\.venv\Scripts\pip install -e .
+# 1. Create Python 3.12 virtual environment and install backend
+& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv
+.\.venv\Scripts\pip.exe install -e .
 
 # 2. Configure environment
 Copy-Item .env.example .env
-# Edit .env — point GMAIL_CLIENT_SECRET_FILE at your OAuth client JSON
+# Edit .env with your local/cloud model settings and OAuth client path if applicable
 
-# 3. Authorize Gmail (one-time, Google Testing mode re-auth anytime)
-.\.venv\Scripts\python.exe scripts\gmail_authorize.py
+# 3. Install frontend dependencies & verify build
+$env:Path = "C:\Program Files\nodejs;" + $env:Path
+cd frontend; npm install; npm run build; cd ..
 
-# 4. Run backend (loopback only)
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+# 4. Register AEVRIT MCP servers in Hermes (optional for Hermes CLI tool calls)
+.\.venv\Scripts\python.exe scripts\register_mcp_servers.py
 
-# 5. Run Studio (separate terminal)
-cd frontend; npm install; npm run dev   # http://localhost:5173
+# 5. Launch AEVRIT (checks prerequisites, starts loopback :8000 and Studio :5173)
+powershell -ExecutionPolicy Bypass -File .\scripts\start_aevrit.ps1
 ```
 
-End-to-end agent demo through Hermes:
+To check prerequisites without starting servers:
 
 ```powershell
-& "$env:LOCALAPPDATA\hermes\bin\hermes.exe" --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize inbox, draft a test email, request approval"
+powershell -ExecutionPolicy Bypass -File .\scripts\start_aevrit.ps1 -CheckOnly
 ```
+
+## OAuth & Model Configuration
+
+- **Gmail OAuth:** Run `.\.venv\Scripts\python.exe scripts\gmail_authorize.py` or connect via Studio (`Smart Inbox` / `Aevrit Mail`). Note that apps in Google *Testing* mode expire refresh tokens after 7 days.
+- **Google Calendar OAuth:** Uses minimum scope `https://www.googleapis.com/auth/calendar.readonly`. Connect via Studio **Calendar** (`Connect Google Calendar`) after placing your OAuth client secret in `secrets/`. Live Calendar writes remain disabled (`CALENDAR_WRITES_ENABLED=False`).
+- **Model & Privacy Policy:** Set `AEVRIT_ALLOW_CLOUD_PROCESSING=false` (recommended for private data) to block private email, profile, memory, calendar, and document payloads from reaching cloud models. Do not submit private data to unpaid Gemini tiers.
 
 ## Modules
 
 | Module | Responsibility |
 |---|---|
-| Aevrit Core | Central Hermes-powered agent runtime |
-| Aevrit Studio | Personal AI dashboard (React 19 + TS + Vite + Tailwind 4) |
-| Aevrit Memory | Persistent personal knowledge (SQLite) |
-| Aevrit Cortex | Learning and reusable skills |
-| Aevrit Career | Career intelligence and opportunity discovery |
-| Aevrit Mail | Intelligent email management (Gmail, highest priority) |
-| Aevrit Flow | Automation and scheduling (7 workflows, durable history) |
-| Aevrit Connect | Social and communication companion workflows |
-| Aevrit Vault | Credentials and privacy controls |
-| Aevrit Insight | Analytics and productivity intelligence |
+| Aevrit Core | Hermes v1.0.5 multi-turn CLI adapter + MCP servers |
+| Aevrit Studio | React 19 + TypeScript + Vite + Tailwind 4 dashboard |
+| Aevrit Memory | Categorized personal memory (`profile_fact`, `approved_preference`, `inferred_preference`, `task_outcome`, `procedure`) |
+| Aevrit Cortex | Versioned `SKILL.md` library + governed learning candidates |
+| Aevrit Career | Permitted discovery, explainable ranking, eligibility checks, verified-fact `.docx` tailoring |
+| Aevrit Mail | Gmail OAuth, categorization, deadline extraction, local SQLite drafts & explicit Gmail drafts |
+| Aevrit Flow | APScheduler single scheduling authority, 7 deterministic workflows, crash recovery, missed-job policies |
+| Aevrit Calendar | `calendar.readonly` events, Career+Calendar reminders, editable event drafts & `.ics` export |
+| Aevrit Connect | Truthful companion-mode drafting for WhatsApp, LinkedIn, and Instagram |
 
 ## Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests -q   # 56 passed, 5 skipped
-cd frontend; npm run build                      # clean production build
+.\.venv\Scripts\python.exe -m pytest tests/ -v -rs
+cd frontend; npm.cmd run build
 ```
+
+## Troubleshooting
+
+- **`py` not recognized / `python` opens Microsoft Store:** Use `& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv`.
+- **`hermes` exits with `live-system guard` during `pytest`:** Hermes v1.0.5 blocks opening production `state.db` when `PYTEST_CURRENT_TEST` is inherited. `TestRunPrompt` in `tests/unit/test_hermes_client.py` sets `HERMES_STATE_DB_GUARD_BYPASS=1` only for live CLI verification.
+- **Background jobs did not run overnight:** Local APScheduler jobs cannot run while your Windows laptop is powered off, asleep, or stopped. Missed runs are handled per each job's `missed_policy` (`skip`, `run_once`, `catch_up`) on backend startup.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
+- [Security & Privacy](SECURITY.md)
 - [Integration Status](docs/INTEGRATION_STATUS.md)
-- [Acceptance Criteria](ACCEPTANCE_CRITERIA.md)
+- [Acceptance Matrix](ACCEPTANCE_CRITERIA.md)
+- [5-Minute Demo Script](docs/DEMO_SCRIPT.md)
+- [Progress Tracker](PROGRESS.md) & [Roadmap](ROADMAP.md)
+- [Architecture](docs/ARCHITECTURE.md)
 
-## Security notes
+## Upstream Attribution & License
 
-- Backend binds loopback (`127.0.0.1`) only; CORS pinned to the Studio origin.
-- All external sends/posts are approval-gated: the agent can only **request approval and create Gmail drafts**; **real sends are disabled by default** (`SENDS_ENABLED=False`). Human sends from Gmail UI.
-- **Privacy enforced at tool boundary**: `backend/core/privacy.py` middleware classifies MCP tools by sensitivity; when `AEVRIT_ALLOW_CLOUD_PROCESSING=False`, private Gmail content (bodies, attachments) is blocked from reaching cloud providers and replaced with synthetic fixtures.
-- Documents are generated from verified profile facts only (A14 no-fabrication guard).
-- Secrets live in `.env` / `secrets/` (gitignored); OAuth token file is ACL-hardened.
-- **Human approval boundary**: cookie-based session is spoofable by local scripts; `SENDS_ENABLED=False` provides defense-in-depth. No automated sending path exists.
-
-## License
-
-MIT License — see LICENSE file for details.
-
-## Upstream attribution
-
-Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research. AEVRIT does not fork or modify Hermes core; it extends the agent via MCP servers, skills and configuration.
+MIT License — see [LICENSE](LICENSE). Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research without modifying Hermes core.

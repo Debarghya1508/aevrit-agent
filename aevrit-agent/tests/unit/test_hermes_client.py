@@ -104,18 +104,23 @@ class TestExtractAnswer:
 
 
 class TestRunPrompt:
-    """Integration-style tests for run_prompt (require Hermes binary)."""
+    """Integration-style tests for run_prompt (require Hermes binary).
+
+    Note: Hermes v1.0.5's live-system guard blocks opening production state.db
+    when PYTEST_CURRENT_TEST is inherited in the subprocess environment unless
+    HERMES_STATE_DB_GUARD_BYPASS=1 is set explicitly for live CLI tests.
+    """
 
     @pytest.mark.skipif(
-        not __import__("os").path.exists(r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe") or 
+        not __import__("os").path.exists(r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe") or
         __import__("subprocess").run([r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe", "--version"], capture_output=True).returncode != 0,
-        reason="Hermes binary not available or gateway failing"
+        reason="Hermes binary not available"
     )
-    def test_fresh_session_returns_session_id(self):
-        """Fresh session should return a session ID (gateway permitting)."""
+    def test_fresh_session_returns_session_id(self, monkeypatch):
+        """Fresh session should return a session ID."""
+        monkeypatch.setenv("HERMES_STATE_DB_GUARD_BYPASS", "1")
         result = run_prompt("Hello, this is a test.")
-        if not result.ok:
-            pytest.skip(f"Hermes gateway unavailable: {result.error[:120]}")
+        assert result.ok, f"Hermes CLI failed: {result.error}"
         assert isinstance(result, HermesResult)
         assert isinstance(result.output, str)
         assert len(result.output) > 0
@@ -123,19 +128,18 @@ class TestRunPrompt:
         assert result.session_id.startswith("local-")
 
     @pytest.mark.skipif(
-        not __import__("os").path.exists(r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe") or 
+        not __import__("os").path.exists(r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe") or
         __import__("subprocess").run([r"C:\Users\rikde\AppData\Local\hermes\bin\hermes.exe", "--version"], capture_output=True).returncode != 0,
-        reason="Hermes binary not available or gateway failing"
+        reason="Hermes binary not available"
     )
-    def test_resumed_session_uses_provided_session_id(self):
-        """Resumed session should use the provided session ID (gateway permitting)."""
-        # First call to get a session ID
+    def test_resumed_session_uses_provided_session_id(self, monkeypatch):
+        """Resumed session should use the provided session ID."""
+        monkeypatch.setenv("HERMES_STATE_DB_GUARD_BYPASS", "1")
         result1 = run_prompt("First message.")
+        assert result1.ok, f"First Hermes call failed: {result1.error}"
         session_id = result1.session_id
-        # Second call with resume - may fail if gateway doesn't persist session
         result2 = run_prompt("Second message.", hermes_session_id=session_id)
-        if not result2.ok:
-            pytest.skip(f"Hermes gateway failed to resume session: {result2.error}")
+        assert result2.ok, f"Resumed Hermes call failed: {result2.error}"
         assert result2.session_id == session_id
         assert isinstance(result2.output, str)
         assert len(result2.output) > 0

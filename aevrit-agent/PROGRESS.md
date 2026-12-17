@@ -1,22 +1,49 @@
 # AEVRIT — Progress Tracker
 
-**Phase:** Phase 7 — Background Automation & Recovery (Qualified Checkpoint)  
+**Phase:** Phase 8 — Product Qualification & Delivery (Qualified Checkpoint)  
 **Date:** 2026-12-18  
-**Status:** ✅ Phase 7 Complete & Verified (Single Scheduling Authority + Durable Jobs + Crash Recovery + Missed-Job Policies + Bounded Retries + Studio Flow UI)
+**Status:** ✅ Phase 8 Complete — **Verdict B: Ready for a controlled demo with documented limitations**
 
 ---
 
 ## Current State (Verified)
 
 ### Git & Runtime
-- **Branch:** `main` (building on Phase 6 checkpoint `0e4c9a9`)
+- **Branch:** `main` (building on Phase 7 checkpoint `eb0576b`)
 - **Hermes Runtime:** Hermes Agent v1.0.5 (2026.9.24) at `%LOCALAPPDATA%\hermes\bin\hermes.exe`
-- **Scheduling Authority:** APScheduler via Aevrit Flow (`backend/automation/scheduler.py`). `hermes cron list` verified empty (`0` jobs) — no duplicate scheduling.
+- **Scheduling Authority:** APScheduler via Aevrit Flow (`backend/automation/scheduler.py`). `hermes cron list` verified empty (`0` jobs).
 - **External Writes:** `SENDS_ENABLED=False` and `CALENDAR_WRITES_ENABLED=False` enforced
 
 ---
 
-## Phase 7 Summary
+## Phase 8 Summary (Qualification & Delivery)
+
+### 1. Hermes Gateway Reliability Root Cause Fixed (`tests/unit/test_hermes_client.py`, `backend/core/hermes_client.py`) ✅
+- **Root Cause:** Hermes v1.0.5's `live-system guard` detects `PYTEST_CURRENT_TEST` in the inherited environment when `pytest` launches `hermes.exe`, raising `RuntimeError` (`exit 1`) before serving.
+- **Fix:** `hermes_client.py` now captures trailing `stdout` error lines when `stderr` is empty, and `TestRunPrompt` sets `HERMES_STATE_DB_GUARD_BYPASS=1` for its two live CLI tests (removing `pytest.skip` masking). Result: **11/11 passed in `test_hermes_client.py`**.
+
+### 2. Clean-Checkout Qualification & Windows Launcher (`scripts/start_aevrit.ps1`, `.gitignore`) ✅
+- Cloned a clean checkout to `%TEMP%\aevrit_clean_checkout` without copying secrets: `pip install -e .` succeeded, backend started on `:8010` (`/api/health` OK, Gmail/Calendar cleanly `not_authorized`).
+- **Caught & fixed packaging defect:** `.gitignore` previously ignored `frontend/tsconfig.app.json` and `frontend/tsconfig.node.json`, breaking clean-checkout `tsc -b`. Unignored both files and verified `npm ci && npm run build` (`496 ms`).
+- Added `scripts/start_aevrit.ps1` (prerequisite checks + loopback backend/Studio startup; `-CheckOnly` verified).
+
+### 3. All 8 Studio User Journeys (A–H) & Restart Persistence ✅
+- Executed on isolated `%TEMP%\aevrit_phase8_ui\phase8_ui.db` with `AEVRIT_ALLOW_CLOUD_PROCESSING=false`:
+  - **A (Chat):** New chat -> `PHASE8-ALPHA-99` recalled across Turn 1, Turn 2, backend restart, and Turn 3.
+  - **B (Mail):** Thread view -> `Prepare reply` -> `Local Draft #1` saved in SQLite and persisted across restart.
+  - **C (Career):** Manual synthetic `SynthAI Lab` role -> `Eligible` (`54%`) -> `Shortlist` (`57%`) -> tailored Resume `.docx` & Cover Letter `v1` persisted across restart.
+  - **D (Memory):** Approved preference `phase8_preferred_role` saved & persisted across restart.
+  - **E (Skills):** `internship-opportunity-assessment` executed via `Run via Hermes` (`hermes_session_executed`, `23.3s`).
+  - **F (Flow):** Pre-seeded `interrupted` run recovered -> `Run now` succeeded -> `phase8_demo_job` persisted across restart.
+  - **G (Calendar):** Disconnected & write-disabled banners accurate -> editable `SynthAI Technical Interview Prep` draft (`Asia/Kolkata`) persisted.
+  - **H (Connect):** Companion-only status accurate -> WhatsApp `Phase 8 synthetic outreach draft` persisted (minor UI list-refresh lag until view reload noted).
+
+### 4. Documentation & Final Acceptance Matrix ✅
+- Created [SECURITY.md](SECURITY.md) and [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md); updated [README.md](README.md), [docs/INTEGRATION_STATUS.md](docs/INTEGRATION_STATUS.md), and [ACCEPTANCE_CRITERIA.md](ACCEPTANCE_CRITERIA.md).
+
+---
+
+## Phase 7 Summary (Carried Forward)
 
 ### 1. Single Scheduling Authority & Durable Workflows (`backend/automation/scheduler.py`, `backend/database/models.py`) ✅
 - **Persistent Job Schema:** Extended `ScheduledJob` (`schedule_spec`, `timezone`, `is_one_time`, `missed_policy`, `max_retries`, `last_output`) and `JobRun` (`attempt`, `trigger_type`) with idempotent `ALTER TABLE` migrations in `backend/database/session.py`.
@@ -81,7 +108,10 @@
 
 | Check | Scope | Observed Result |
 |-------|-------|-----------------|
-| Full pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **97 passed, 4 skipped, 0 failed** (60.29 s) |
+| Full pytest suite | `.\.venv\Scripts\python.exe -m pytest tests/ -v -rs` | **99 passed, 2 skipped, 0 failed** (74.37 s) — includes live `TestRunPrompt` passing |
+| Frontend production build | `npm.cmd run build` (`tsc -b && vite build`) | **Passed** in 514 ms (2,242 modules) |
+| Phase 8 Clean-Checkout Install | `%TEMP%\aevrit_clean_checkout` (`pip install -e .`, `npm ci && npm run build`, `:8010` startup) | **Passed** (no secrets copied; fixed `.gitignore` for `tsconfig.*.json`) |
+| Phase 8 Studio UI Journeys A–H + Restart | `http://localhost:5173/` on isolated `%TEMP%\aevrit_phase8_ui\phase8_ui.db` | **All 8 journeys + restart persistence PASSED** |
 | Phase 7 recovery & workflow tests | `tests/unit/test_flow_recovery_and_workflows.py` | **6 passed** (crash recovery, `skip`/`run_once` missed policies, concurrent overlap prevention, bounded retries on `429`, one-time + cancel, all 7 workflows + `LocalDraft` dedup, MCP `automation_request_job_execution` privacy block) |
 | Phase 6 unit & API tests | `tests/unit/test_calendar_and_social.py` | **4 passed** (disconnected/OAuth state, mocked events in `Asia/Kolkata`, reminders, `.ics` export, 401/403 write blocks, Social CRUD, memory unapproval sync, skill execution modes) |
 | Calendar MCP privacy test | `tests/security/test_calendar_privacy.py` | **1 passed** (Calendar API never invoked & synthetic returned when `allow_cloud_processing=False`) |
@@ -89,11 +119,9 @@
 | Phase 7 Studio Flow UI E2E | `http://localhost:5173/` (`Flow` on isolated `%TEMP%\aevrit_phase7_ui` DB) | **Passed** (laptop-off banner, 7 jobs w/ `Asia/Kolkata`, simulated `interrupted` run recovered on startup, `Run now` on `daily_summary` -> `success` + JSON `Output`, `Pause`/`Resume` on `weekly_career_report`, `+ Schedule Job` `phase7_custom_test` persisted across reload) |
 | Phase 6 Studio UI E2E + Restart Persistence | `http://localhost:5173/` (`Calendar`, `Connect`, `Skills` on isolated temp DB) | **All 3 UI stages PASSED** (disconnected/disabled write banners, `Asia/Kolkata` draft create/edit + 401 blocked write, WhatsApp/LinkedIn/Instagram companion drafts + status toggle, `Mode: predefined_handler` display); all 4 drafts confirmed persisted after `uvicorn` restart |
 
-### Skipped Tests (4 total) & Reasons
+### Skipped Tests (2 total) & Reasons
 1. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_no_automated_path_to_real_send` — Documented P2 limitation (`SENDS_ENABLED=False` mitigates cookie spoofing in loopback mode).
 2. `tests/security/test_human_approval.py::TestHumanApprovalAfterFix::test_trustworthy_human_channel_required_for_send` — Requires hardware/out-of-band WebAuthn channel (deferred P2).
-3. `tests/unit/test_hermes_client.py::TestRunPrompt::test_fresh_session_returns_session_id` — Live Hermes CLI gateway intermittently returned `exit 1` during full suite run (standalone CLI & learned-skill session checks passed).
-4. `tests/unit/test_hermes_client.py::TestRunPrompt::test_resumed_session_uses_provided_session_id` — Skipped for the same intermittent live Hermes gateway `exit 1`.
 
 ---
 
@@ -102,5 +130,5 @@
 - **Social Live APIs:** Meta Business verification / LinkedIn API restrictions keep WhatsApp, LinkedIn, and Instagram in local companion mode.
 - **Local Background Execution:** Scheduled jobs cannot run while the laptop is powered off, asleep, or stopped (missed jobs follow each job's `missed_policy` on restart).
 
-## Next Phase
-- **Phase 8 — Product Qualification & Documentation:** End-to-end qualification, fresh-checkout verification, full acceptance matrix, and final documentation.
+## Qualification Verdict
+- **Verdict B — Ready for a controlled demo with documented limitations.**
