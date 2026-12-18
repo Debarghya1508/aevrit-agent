@@ -40,6 +40,7 @@ from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
 from backend.routing import capabilities as model_capabilities, router as model_router
+from backend.research import engine as deep_research
 from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
@@ -1895,6 +1896,47 @@ def routing_capabilities() -> dict[str, Any]:
 @app.post("/api/routing/benchmark")
 def routing_benchmark(req: LocalBenchmarkIn) -> dict[str, Any]:
     return model_capabilities.benchmark_local_model(req.model_name)
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT DEEP RESEARCH (Phase 26)
+# ---------------------------------------------------------------------------
+
+class DeepResearchIn(BaseModel):
+    objective: str
+    mode: str = "quick"  # quick | technical | academic | comparative | career | extended
+    urls: list[str] | None = None
+    authorized: bool = False
+
+
+@app.get("/api/research/reports")
+def research_list_reports(limit: int = 20) -> dict[str, Any]:
+    return {"reports": deep_research.list_reports(limit=limit)}
+
+
+@app.post("/api/research/run")
+def research_run(req: DeepResearchIn) -> dict[str, Any]:
+    try:
+        return deep_research.run_deep_research(
+            req.objective,
+            mode=req.mode,
+            urls=req.urls,
+            authorized=req.authorized,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/research/reports/{report_id}/export")
+def research_export(report_id: str, fmt: str = "md") -> Any:
+    from fastapi.responses import FileResponse
+    try:
+        media_type, payload = deep_research.export_report(report_id, fmt=fmt)
+        if fmt == "docx":
+            return FileResponse(payload, media_type=media_type, filename=f"research_{report_id[:10]}.docx")
+        return PlainTextResponse(payload, media_type=media_type)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @app.get("/api/routing/providers")

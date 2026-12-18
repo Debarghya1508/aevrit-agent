@@ -634,4 +634,18 @@ class ModelRouteLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ResearchReport(Base):
+    """Persisted Deep Research report with verified citations & export support (Phase 26)."""
+    __tablename__ = "research_reports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    objective: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(24), default="quick", index=True)  # quick|technical|academic|comparative|career|extended
+    status: Mapped[str] = mapped_column(String(24), default="completed")
+    questions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    sources_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    report_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_markdown: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)
