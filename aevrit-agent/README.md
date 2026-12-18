@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_aevrit.ps1 -CheckOnly
 | Aevrit Mail | Gmail OAuth, categorization, deadline extraction, local SQLite drafts & explicit Gmail drafts |
 | Aevrit Flow | APScheduler single scheduling authority, 7 deterministic workflows, crash recovery, missed-job policies |
 | Aevrit Calendar | `calendar.readonly` events, Career+Calendar reminders, editable event drafts & `.ics` export |
-| Aevrit Connect | Truthful companion-mode drafting for WhatsApp, LinkedIn, and Instagram |
+| Aevrit Connect | Live Gmail, Google Calendar, LinkedIn (`write_permission_available`), and WhatsApp Business Cloud API (sandbox) |
 
 ## Verification
 

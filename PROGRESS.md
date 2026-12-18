@@ -272,3 +272,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **WhatsApp Cloud API Enhancement**: Multi-type webhook parsing (`text`/`image`/`audio`/`document`/`statuses`), deduplicated conversation grouping, and `/api/connect/whatsapp/conversations*` endpoints.
 - **Instagram & LinkedIn Hardening**: Added `GET /api/connect/instagram/media` (official `graph.instagram.com/v23.0/me/media`) and LinkedIn `member_urn`/`scopes`/`has_publish_scope` reporting without exposing tokens.
 - **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`180 passed, 0 failed, 0 skipped, 2 deselected in 13.19s`**. Report: `AEVRIT_V3_4_LIVE_INTEGRATION_REPORT.md`.
+
+---
+
+## AEVRIT 3.4.1 — Revised 4-Platform Integration Scope (Instagram Removed, `main`, Dec 19)
+- **Removed**: Instagram UI tab/card/calendar (`Connect.tsx`), active registry entry (`registry.py`), unused API routes & Pydantic schemas (`backend/main.py`), `instagram_*` helpers (`social.py`), `instagram_client_id`/`secret` (`configuration.py`), and `"instagram"` tool keyword (`ollama_client.py`). **Zero destructive DB cleanup** (`ConnectCalendar` table preserved).
+- **Live Verified (`4/4` Connected)**: Gmail (`connected / read_only`), Google Calendar (`connected / read_only`), LinkedIn (`connected / write_permission_available`), WhatsApp Business Cloud API (`sandbox`, `+1 555-654-0441`, `VERIFIED`).
+- **Docs Updated**: `README.md`, `ROADMAP.md`, `PROGRESS.md`.
+- **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` passing (`0 failures, 0 skipped`).

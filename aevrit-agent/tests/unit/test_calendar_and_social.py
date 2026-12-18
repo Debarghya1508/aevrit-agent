@@ -139,10 +139,13 @@ def test_calendar_mocked_events_timezone_reminders_drafts_and_blocked_write(monk
     assert client.delete(f"/api/calendar/drafts/{did}").json()["deleted"] is True
 
 
-def test_social_companions_and_truthful_integration_states():
+def test_social_companions_and_truthful_integration_states(monkeypatch):
+    from backend.integrations.connect import social as social_connect
+    monkeypatch.setattr(social_connect, "whatsapp_config", lambda: {"phone_number_id": "", "access_token": "", "graph_version": "v23.0"})
+    monkeypatch.setattr(social_connect, "_load", lambda provider: None)
     client = TestClient(app)
     integ = client.get("/api/integrations").json()
-    for plat in ("whatsapp", "linkedin", "instagram"):
+    for plat in ("whatsapp", "linkedin"):
         assert integ[plat]["connected"] is False
         assert integ[plat]["status"] == "companion_only"
 
@@ -168,13 +171,6 @@ def test_social_companions_and_truthful_integration_states():
         "jobTitle": "ML Intern", "company": "SynthCo", "draft": an["outreach_draft"], "created": "2026-12-18"
     }).json()
     assert client.delete(f"/api/connect/linkedin/history/{li['id']}").json()["deleted"] is True
-
-    # Instagram calendar CRUD
-    ig = client.post("/api/connect/instagram/calendar", json={
-        "date": "2026-12-25", "caption": "Synthetic post", "hashtags": ["#ai"], "status": "scheduled"
-    }).json()
-    assert client.patch(f"/api/connect/instagram/calendar/{ig['id']}", json={"status": "posted_manually"}).json()["updated"] is True
-    assert client.delete(f"/api/connect/instagram/calendar/{ig['id']}").json()["deleted"] is True
 
 
 def test_memory_unapproval_sync_and_skill_execution_modes(monkeypatch):

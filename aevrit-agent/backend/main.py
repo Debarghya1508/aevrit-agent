@@ -178,7 +178,6 @@ def integrations() -> dict[str, Any]:
         "calendar": calendar_service.connection_status(),
         "whatsapp": social_connect.whatsapp_connection_status(),
         "linkedin": social_connect.linkedin_connection_status(),
-        "instagram": social_connect.instagram_connection_status(),
     }
 
 
@@ -646,7 +645,7 @@ def _require_human_session(human_session: str | None = Cookie(default=None)) -> 
 # ---------------------------------------------------------------------------
 
 SENDS_ENABLED = False  # Fail-safe default: real sends disabled
-PUBLISHES_ENABLED = False  # Fail-safe default: social publishing (Instagram/LinkedIn) disabled
+PUBLISHES_ENABLED = False  # Fail-safe default: social publishing (LinkedIn) disabled
 
 @app.post("/api/approvals")
 def create_approval(req: ApprovalIn) -> dict[str, Any]:
@@ -2432,60 +2431,6 @@ def connect_linkedin_history_delete(item_id: int) -> dict[str, Any]:
         return {"deleted": True}
 
 
-class InstagramCalendarIn(BaseModel):
-    date: str
-    caption: str
-    hashtags: list[str]
-    status: str = "scheduled"
-
-
-@app.get("/api/connect/instagram/calendar")
-def connect_instagram_calendar() -> dict[str, Any]:
-    with session_scope() as session:
-        cal = session.execute(
-            select(ConnectCalendar).where(ConnectCalendar.platform == 'instagram')
-            .order_by(ConnectCalendar.date)
-        ).scalars().all()
-        return {"calendar": [{"id": c.id, "date": c.date, "caption": c.caption, "hashtags": c.hashtags, "status": c.status} for c in cal]}
-
-
-@app.post("/api/connect/instagram/calendar")
-def connect_instagram_calendar_create(req: InstagramCalendarIn) -> dict[str, Any]:
-    with session_scope() as session:
-        entry = ConnectCalendar(
-            platform='instagram',
-            date=req.date,
-            caption=req.caption,
-            hashtags=req.hashtags,
-            status=req.status,
-        )
-        session.add(entry)
-        session.flush()
-        return {"saved": True, "id": entry.id}
-
-
-@app.patch("/api/connect/instagram/calendar/{item_id}")
-def connect_instagram_calendar_update(item_id: int, req: dict[str, Any]) -> dict[str, Any]:
-    with session_scope() as session:
-        entry = session.get(ConnectCalendar, item_id)
-        if entry is None:
-            raise HTTPException(status_code=404, detail="Calendar item not found")
-        for key in ("date", "caption", "hashtags", "status"):
-            if key in req:
-                setattr(entry, key, req[key])
-        return {"updated": True, "id": entry.id}
-
-
-@app.delete("/api/connect/instagram/calendar/{item_id}")
-def connect_instagram_calendar_delete(item_id: int) -> dict[str, Any]:
-    with session_scope() as session:
-        entry = session.get(ConnectCalendar, item_id)
-        if entry is None:
-            raise HTTPException(status_code=404, detail="Calendar item not found")
-        session.delete(entry)
-        return {"deleted": True}
-
-
 # ---------------------------------------------------------------------------
 # Agent Chat — Hermes-backed conversational assistant
 # ---------------------------------------------------------------------------
@@ -2645,7 +2590,7 @@ async def agent_stream_run(run_id: str, after_seq: int = 0):
 
 
 # ---------------------------------------------------------------------------
-# Social platform authorized connections (WhatsApp / Instagram / LinkedIn)
+# Social platform authorized connections (WhatsApp / LinkedIn)
 # ---------------------------------------------------------------------------
 
 class SocialCallbackIn(BaseModel):
@@ -2656,13 +2601,6 @@ class SocialCallbackIn(BaseModel):
 class WhatsAppSendIn(BaseModel):
     to: str
     body: str
-    approval_id: str | None = None
-
-
-class InstagramPublishIn(BaseModel):
-    user_id: str
-    image_url: str
-    caption: str
     approval_id: str | None = None
 
 
@@ -2735,12 +2673,6 @@ def whatsapp_conversation_messages(wa_from: str, limit: int = 50) -> dict[str, A
     return {"wa_from": wa_from, "messages": social_connect.inbound_store.get_messages(wa_from, limit)}
 
 
-@app.get("/api/connect/instagram/media")
-def instagram_media(limit: int = 20) -> dict[str, Any]:
-    """Retrieve published media from Instagram Login API when authorized."""
-    return social_connect.instagram_list_media(limit)
-
-
 @app.get("/api/connect/capabilities")
 def connect_capabilities() -> dict[str, Any]:
     """Unified Communication & Social Platform Capability Registry (AEVRIT 3.4)."""
@@ -2762,14 +2694,12 @@ def connect_hub_summary() -> dict[str, Any]:
     wa_convos = social_connect.inbound_store.list_conversations(limit=50)
     with session_scope() as session:
         wa_drafts = session.execute(select(ConnectDraft).where(ConnectDraft.platform == "whatsapp")).scalars().all()
-        ig_items = session.execute(select(ConnectCalendar)).scalars().all()
         li_hist = session.execute(select(ConnectHistory).where(ConnectHistory.platform == "linkedin")).scalars().all()
     return {
         "capabilities": caps,
         "counts": {
             "whatsapp_conversations": len(wa_convos),
             "whatsapp_drafts": len(wa_drafts),
-            "instagram_calendar_items": len(ig_items),
             "linkedin_history_items": len(li_hist),
         },
     }
@@ -2793,36 +2723,6 @@ def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {e}")
 
 
-@app.get("/api/connect/instagram/auth/start")
-def instagram_auth_start() -> dict[str, Any]:
-    try:
-        url, state = social_connect.instagram_build_authorization_url()
-        return {"authorization_url": url, "state": state}
-    except social_connect.SocialAuthError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.post("/api/connect/instagram/auth/callback")
-def instagram_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
-    try:
-        return social_connect.instagram_exchange_code(req.code, req.state)
-    except social_connect.SocialAuthError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Instagram OAuth exchange failed: {e}")
-
-
-@app.get("/api/connect/instagram/auth/status")
-def instagram_auth_status() -> dict[str, Any]:
-    return social_connect.instagram_connection_status()
-
-
-@app.delete("/api/connect/instagram/auth")
-def instagram_disconnect() -> dict[str, Any]:
-    social_connect._forget("instagram")
-    return {"disconnected": True}
-
-
 @app.get("/api/connect/linkedin/auth/status")
 def linkedin_auth_status() -> dict[str, Any]:
     return social_connect.linkedin_connection_status()
@@ -2832,20 +2732,6 @@ def linkedin_auth_status() -> dict[str, Any]:
 def linkedin_disconnect() -> dict[str, Any]:
     social_connect._forget("linkedin")
     return {"disconnected": True}
-
-
-@app.post("/api/connect/instagram/publish")
-def instagram_publish(req: InstagramPublishIn, request: Request) -> dict[str, Any]:
-    """Publish Instagram media — requires human session + PUBLISHES_ENABLED (disabled by default)."""
-    if not PUBLISHES_ENABLED:
-        raise HTTPException(status_code=403, detail="Instagram publishing disabled (PUBLISHES_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.instagram_publish(req.user_id, req.image_url, req.caption)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Instagram publish failed: {e}")
 
 
 @app.get("/api/connect/linkedin/auth/start")

@@ -41,8 +41,6 @@ class Settings(BaseSettings):
     whatsapp_access_token: str = ""          # WhatsApp System User access token
     whatsapp_verify_token: str = ""          # Webhook hub.verify_token
     whatsapp_app_secret: str = ""            # X-Hub-Signature-256 HMAC verification
-    instagram_client_id: str = ""            # Instagram Login app ID (Business/Creator)
-    instagram_client_secret: str = ""
     linkedin_client_id: str = ""             # LinkedIn 'Share on LinkedIn' app client ID
     linkedin_client_secret: str = ""
 

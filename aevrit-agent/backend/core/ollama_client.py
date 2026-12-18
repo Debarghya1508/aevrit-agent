@@ -21,7 +21,7 @@ _PREFERRED_MODELS = (
 _TOOL_KEYWORDS = (
     "gmail", "email", "mail", "inbox", "calendar", "event", "schedule",
     "internship", "internships", "opportunity", "opportunities", "job", "jobs",
-    "resume", "cover letter", "linkedin", "whatsapp", "instagram", "approval",
+    "resume", "cover letter", "linkedin", "whatsapp", "approval",
     "approve", "draft", "flow", "workflow", "automate", "automation",
     "browse", "knowledge base", "local kb", "rag", "discover", "deadline",
     "reminder", "send ", "post ", "publish", "unread", "recruiter", "my skills",

@@ -38,7 +38,7 @@ def test_whatsapp_multitype_and_status_parsing():
     assert sts[0]["status"] == "read"
 
 
-def test_whatsapp_conversations_and_instagram_unauth_guard():
+def test_whatsapp_conversations_and_grouping():
     init_db()
     social.inbound_store.save_dedup({
         "message_id": "v34_conv_1",
@@ -51,10 +51,6 @@ def test_whatsapp_conversations_and_instagram_unauth_guard():
     assert any(c["wa_from"] == "919999999999" for c in convos)
     msgs = social.inbound_store.get_messages("919999999999")
     assert any(m["message_id"] == "v34_conv_1" for m in msgs)
-
-    ig_media = social.instagram_list_media()
-    assert ig_media["authorized"] is False
-    assert ig_media["media"] == []
 
 
 def test_unified_capability_registry_and_hub_endpoints():
@@ -74,4 +70,4 @@ def test_unified_capability_registry_and_hub_endpoints():
         assert r_hub.status_code == 200
         assert "counts" in r_hub.json()
         assert client.get("/api/connect/whatsapp/conversations").status_code == 200
-        assert client.get("/api/connect/instagram/media").status_code == 200
+        assert client.get("/api/connect/instagram/media").status_code == 404

@@ -102,7 +102,7 @@
 
 ### Scope
 - Minimum-scope Google Calendar OAuth (`calendar.readonly`), upcoming events (`Asia/Kolkata` default, configurable), combined interview/deadline reminders, editable event drafts, `.ics` export, and write gating (`CALENDAR_WRITES_ENABLED=False`)
-- LinkedIn (pasted JD skill analysis + outreach drafts), WhatsApp (pasted message reply drafting), Instagram (caption drafts + content calendar) in truthful `companion_only` mode
+- LinkedIn (OAuth profile + `w_member_social` + JD skill analysis + outreach drafts) and WhatsApp Business Cloud API (sandbox verified + multi-type webhook parsing + reply drafting). *(Instagram intentionally removed in v3.4.1.)*
 - Phase 5 carry-forward: skill execution mode distinction (`predefined_handler`, `procedure_loaded`, `hermes_session_executed`) + `MemoryEntry` ↔ `UserPreference` unapproval sync
 
 ### Acceptance Criteria (Verified)
