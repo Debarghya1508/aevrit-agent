@@ -231,3 +231,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **Security & Database Hardening**: Added payload/destination/actor/expiry/nonce-bound HMAC execution tokens (`backend/security/approval_token.py`) blocking self-approval/tampering/replay, and SQLite online backup/verify/restore/orphan-scan (`backend/database/backup.py`). External writes remain disabled (`SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False`).
 - **Observability & CI**: Added `/api/diagnostics/summary`, `/api/diagnostics/backup`, Settings **System Diagnostics & Backup** panel, and `.github/workflows/ci.yml`.
 - **Verification**: `pytest tests/ -q` → **`166 passed, 2 skipped, 2 deselected, 22 warnings in 18.86s`** (including 4 new tests in `tests/unit/test_hardening_v322.py`); live `data/aevrit.db` and OAuth connections preserved. Report: `AEVRIT_V3_2_2_HARDENING_REPORT.md`.
+
+---
+
+## AEVRIT 3.3 — Final System Maturity (`fix/v3.3-system-maturity` → `main`, tag `v3.3.0`, Dec 18)
+- **Phase 1 (Environment)**: Created `scripts/preflight.ps1` (`0 FAIL, 3 WARN`), resolved Node/npm PATH diagnostics (`v26.15.0` / `npm 11.21.3`), aligned versions to `3.3.0` (`pyproject.toml`, `frontend/package.json`, `backend/main.py`).
+- **Phase 2 (Security)**: Added `artifact_hashes` binding to `backend/security/approval_token.py`; replaced the 2 skipped tests in `tests/security/test_human_approval.py` with live fail-closed assertions (**`60 passed, 0 skipped, 0 failed`**).
+- **Live Bugs Caught & Fixed**: `DEF-07` (`JobRun.job_name` `HTTP 500` on live DB with failed runs), `DEF-08` (rapid backup filename collision), `DEF-09` (version alignment), `DEF-10` (restarted stale port-8000 backend to fresh `v3.3.0`).
+- **Verification**: Live `GET /api/diagnostics/summary` → **`HTTP 200` (`version: "3.3.0"`)**; `5/5` rapid verified backups + restore (`97.9 ms`); `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); full `pytest tests/ -q` → **`168 passed, 0 failed, 0 skipped, 2 deselected in 11.76s`**. Report: `AEVRIT_V3_3_FINAL_QUALIFICATION.md`.

@@ -82,8 +82,17 @@ def test_approval_token_binding_replay_and_self_approval():
 
 
 def test_hermes_fast_status_and_redacted_diagnostics():
-    """Fast runtime_status avoids live prompt overhead and diagnostics redacts secrets."""
+    """Fast runtime_status avoids live prompt overhead and diagnostics redacts secrets (including failed JobRuns)."""
+    from backend.database.models import JobRun, ScheduledJob
+    from backend.database.session import session_scope
+
     init_db()
+    with session_scope() as session:
+        job = ScheduledJob(name="diag_test_job", schedule="hourly", workflow="noop", enabled=False)
+        session.add(job)
+        session.flush()
+        session.add(JobRun(job_id=job.id, status="failed", error="synthetic failure for regression"))
+
     st = hermes_client.runtime_status(live_probe=False)
     assert "configured_model" in st
     assert st.get("latency_ms", 0) == 0
@@ -95,6 +104,7 @@ def test_hermes_fast_status_and_redacted_diagnostics():
         assert data["backend_health"]["ok"] is True
         assert data["database"]["ok"] is True
         assert data["integrations"]["sends_enabled"] is False
+        assert any(r["job_name"] == "diag_test_job" for r in data["scheduler"]["recent_failed_runs"])
         assert "access_token" not in str(data)
         assert "refresh_token" not in str(data)
 

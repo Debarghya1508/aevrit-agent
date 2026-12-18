@@ -38,8 +38,12 @@ def create_verified_backup(backup_dir: Path | None = None, db_path: Path | None 
     src = db_path or _resolve_sqlite_path()
     out_dir = backup_dir or (src.parent / "backups")
     out_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     dst = out_dir / f"{src.stem}_{ts}.db"
+    counter = 1
+    while dst.exists():
+        dst = out_dir / f"{src.stem}_{ts}_{counter}.db"
+        counter += 1
 
     src_conn = sqlite3.connect(str(src))
     dst_conn = sqlite3.connect(str(dst))

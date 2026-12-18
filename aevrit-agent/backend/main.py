@@ -2025,10 +2025,14 @@ def diagnostics_summary() -> dict[str, Any]:
 
     with session_scope() as session:
         jobs = session.execute(select(ScheduledJob)).scalars().all()
+        job_names = {j.id: j.name for j in jobs}
         failed_runs = session.execute(
             select(JobRun).where(JobRun.status == "failed").order_by(JobRun.id.desc()).limit(5)
         ).scalars().all()
-        failed_list = [{"id": r.id, "job_name": r.job_name, "error": (r.error or "")[:160]} for r in failed_runs]
+        failed_list = [
+            {"id": r.id, "job_id": r.job_id, "job_name": job_names.get(r.job_id, f"job_{r.job_id}"), "error": (r.error or "")[:160]}
+            for r in failed_runs
+        ]
 
     return {
         "correlation_id": cid,
