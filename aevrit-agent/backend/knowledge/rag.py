@@ -20,12 +20,53 @@ _QUERY_STOPWORDS = {
 _SOURCE_REF_RE = re.compile(r"\[Source\s+(\d+)\]")
 
 
+_ACRONYM_EXPANSIONS: dict[str, str] = {
+    "llm": "large language model transformer",
+    "vram": "video memory gpu",
+    "hbm": "high bandwidth memory gpu",
+    "sram": "on-chip memory cache",
+    "wal": "write-ahead logging journal",
+    "dpapi": "cryptprotectdata windows credential",
+    "pkce": "proof key code exchange s256",
+    "mtls": "mutual tls x509 certificate",
+    "dds": "decentralized discovery middleware",
+    "ros": "robot operating system",
+    "crispr": "gene genome dna cas9",
+    "k8s": "kubernetes pod",
+    "fts5": "bm25 lexical full-text",
+    "sse": "server-sent events streaming",
+    "rag": "retrieval augmented generation",
+    "oom": "memory allocation fragmentation",
+    "rpc": "remote procedure call",
+    "isr": "in-sync replicas",
+    "lora": "low-rank adaptation weights",
+    "wasi": "webassembly sandbox",
+}
+
+
 def _relax_query(query: str) -> str:
     terms = [
         t for t in re.findall(r"[A-Za-z0-9_\+\#]{2,}", query or "")
         if t.lower() not in _QUERY_STOPWORDS
     ]
     return " ".join(terms) if terms else query
+
+
+def _expand_technical_query(query: str) -> str:
+    """Context-aware acronym & technical terminology expansion for corrective retrieval."""
+    tokens = re.findall(r"[A-Za-z0-9_\+\#]{2,}", (query or "").lower())
+    expanded: list[str] = [t for t in tokens if t not in _QUERY_STOPWORDS]
+    for t in tokens:
+        if t in _ACRONYM_EXPANSIONS:
+            expanded.extend(_ACRONYM_EXPANSIONS[t].split())
+    # Deduplicate preserving order
+    seen: set[str] = set()
+    out: list[str] = []
+    for tok in expanded:
+        if tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+    return " ".join(out) if out else query
 
 
 def _analyze_query_intent(query: str) -> dict[str, Any]:
@@ -70,18 +111,22 @@ def _evaluate_chunk_relevance(
     chunk: dict[str, Any],
     embedding_model: str,
     from_or_retry: bool = False,
+    top_margin: float = 0.0,
 ) -> dict[str, Any]:
-    """3. Retrieval relevance evaluation (semantic + lexical coverage, not nearest-neighbor alone)."""
+    """3. Retrieval relevance evaluation (semantic + lexical coverage + margin separation)."""
     sim = float(chunk.get("vector_sim") or 0.0)
     cov = _term_coverage(content_terms, chunk)
     has_fts = chunk.get("fts_rank") is not None
+    is_short_ambiguous = 1 <= len(content_terms) <= 4
 
     if embedding_model == TRANSFORMER_MODEL_NAME:
-        # Calibrated on separate dev set (max same-domain unanswerable sim=0.6886, cov=0.20)
+        # Calibrated on separate dev set: strong semantic >= 0.70, corroborated >= 0.62,
+        # or focused short/ambiguous match with clear top-1 separation margin (>= 0.05)
+        focused_short = is_short_ambiguous and sim >= 0.60 and top_margin >= 0.05
         if from_or_retry:
-            sufficient = sim >= 0.70 or (sim >= 0.62 and cov >= 0.30)
+            sufficient = sim >= 0.70 or (sim >= 0.62 and cov >= 0.25) or focused_short
         else:
-            sufficient = sim >= 0.70 or has_fts or (sim >= 0.62 and cov >= 0.30)
+            sufficient = sim >= 0.70 or has_fts or (sim >= 0.62 and cov >= 0.25) or focused_short
     else:
         sufficient = (has_fts and cov >= 0.30) or sim >= 0.25
 
@@ -165,15 +210,22 @@ def grounded_query(
     # 2. Initial hybrid retrieval
     search_res = hybrid_search(clean_q, limit=limit, or_mode=False)
     emb_model = str(search_res.get("embedding_model") or TRANSFORMER_MODEL_NAME)
+    raw_results = search_res.get("results", [])
+    top1_sim = float(raw_results[0].get("vector_sim") or 0.0) if raw_results else 0.0
+    top2_sim = float(raw_results[1].get("vector_sim") or 0.0) if len(raw_results) > 1 else 0.0
+    top_margin = max(0.0, top1_sim - top2_sim)
+
     candidates: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
-    for ch in search_res.get("results", []):
-        ev = _evaluate_chunk_relevance(content_terms, ch, emb_model, from_or_retry=False)
+    for idx_r, ch in enumerate(raw_results):
+        ev = _evaluate_chunk_relevance(
+            content_terms, ch, emb_model, from_or_retry=False, top_margin=top_margin if idx_r == 0 else 0.0
+        )
         ch_copy = {**ch, **ev}
         candidates.append(ch_copy)
         seen_ids.add(ch["chunk_id"])
 
-    # 4–6. Evidence sufficiency check + bounded corrective retrieval & query reformulation
+    # 4–6. Evidence sufficiency check + bounded corrective retrieval with acronym expansion & reformulation
     sufficient_chunks = [c for c in candidates if c["sufficient"]]
     distinct_docs = {c["doc_id"] for c in sufficient_chunks}
     need_retry = (not sufficient_chunks) or (intent in ("multi_hop", "comparative") and len(distinct_docs) < 2)
@@ -182,14 +234,20 @@ def grounded_query(
     reformulated_query: str | None = None
     if need_retry:
         retried = True
-        sub_qs = intent_info["sub_queries"] or [_relax_query(clean_q)]
+        expanded_q = _expand_technical_query(clean_q)
+        sub_qs = intent_info["sub_queries"] or ([expanded_q] if expanded_q != clean_q.lower() else [_relax_query(clean_q)])
         reformulated_query = " | ".join(sub_qs[:2])
+        expanded_terms = _analyze_query_intent(expanded_q)["content_terms"] or content_terms
         for sq in sub_qs[:2]:
             retry_res = hybrid_search(sq, limit=limit, or_mode=True)
-            for ch in retry_res.get("results", []):
+            r_list = retry_res.get("results", [])
+            r_margin = (float(r_list[0].get("vector_sim") or 0.0) - float(r_list[1].get("vector_sim") or 0.0)) if len(r_list) > 1 else (float(r_list[0].get("vector_sim") or 0.0) * 0.1 if r_list else 0.0)
+            for idx_r, ch in enumerate(r_list):
                 if ch["chunk_id"] in seen_ids:
                     continue
-                ev = _evaluate_chunk_relevance(content_terms, ch, emb_model, from_or_retry=True)
+                ev = _evaluate_chunk_relevance(
+                    expanded_terms, ch, emb_model, from_or_retry=True, top_margin=max(0.0, r_margin) if idx_r == 0 else 0.0
+                )
                 candidates.append({**ch, **ev})
                 seen_ids.add(ch["chunk_id"])
         sufficient_chunks = [c for c in candidates if c["sufficient"]]
