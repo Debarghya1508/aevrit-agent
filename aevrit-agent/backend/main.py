@@ -2032,7 +2032,7 @@ def diagnostics_summary() -> dict[str, Any]:
 
     return {
         "correlation_id": cid,
-        "backend_health": {"ok": True, "version": "3.2.2"},
+        "backend_health": {"ok": True, "version": "3.3.0"},
         "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
         "integrations": {
             "gmail_connected": gmail_auth.get_credentials() is not None,
