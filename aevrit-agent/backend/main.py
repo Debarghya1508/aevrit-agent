@@ -2581,6 +2581,36 @@ def agent_runtime_status() -> dict[str, Any]:
     return agent_svc.runtime_status()
 
 
+# ---------------------------------------------------------------------------
+# Desktop / Production Static Frontend Serving (Phase 18)
+# ---------------------------------------------------------------------------
+
+def _mount_frontend_spa() -> None:
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    from fastapi.staticfiles import StaticFiles
+
+    dist_dir = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    index_html = dist_dir / "index.html"
+    assets_dir = dist_dir / "assets"
+    if not index_html.exists():
+        return
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> Any:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        candidate = (dist_dir / full_path).resolve()
+        if full_path and candidate.is_file() and str(candidate).startswith(str(dist_dir.resolve())):
+            return FileResponse(str(candidate))
+        return FileResponse(str(index_html))
+
+
+_mount_frontend_spa()
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=SETTINGS.host, port=SETTINGS.port)

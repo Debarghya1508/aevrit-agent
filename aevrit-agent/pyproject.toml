@@ -78,6 +78,11 @@ docs = [
     "mkdocs>=1.6.0",
     "mkdocs-material>=9.5.0",
 ]
+desktop = [
+    "pywebview>=5.0",
+    "pystray>=0.19.5",
+    "pillow>=10.0.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]

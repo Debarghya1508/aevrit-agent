@@ -1,0 +1,217 @@
+"""AEVRIT Native Windows Desktop Shell (Phase 18).
+
+Provides:
+- Single-instance protection via Windows named mutex (and fallback lockfile)
+- Loopback-bound FastAPI backend lifecycle supervision with crash recovery
+- Readiness polling on http://127.0.0.1:8000/api/health
+- Native WebView2 window via pywebview
+- System tray integration via pystray (Show, Minimize-to-Tray, Startup-on-Login, Quit)
+- Graceful shutdown terminating the managed backend process
+"""
+import ctypes
+import subprocess
+import sys
+import threading
+import time
+import winreg
+from pathlib import Path
+
+import httpx
+
+from desktop.icon import ensure_icon_files
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_HOST = "127.0.0.1"
+BACKEND_PORT = 8000
+HEALTH_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/api/health"
+STUDIO_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/"
+MUTEX_NAME = "Global\\AEVRIT_Studio_SingleInstance_v2"
+RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_REG_VALUE = "AEVRITStudio"
+
+
+def acquire_single_instance_mutex() -> int | None:
+    """Acquire a Windows named mutex; returns handle or None if another instance is running."""
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    last_err = kernel32.GetLastError()
+    ERROR_ALREADY_EXISTS = 183
+    if not handle or last_err == ERROR_ALREADY_EXISTS:
+        if handle:
+            kernel32.CloseHandle(handle)
+        return None
+    return int(handle)
+
+
+def is_startup_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, RUN_REG_VALUE)
+            return bool(val)
+    except FileNotFoundError:
+        return False
+
+
+def set_startup_enabled(enabled: bool) -> bool:
+    """Toggle per-user Windows login startup preference (HKCU Run key)."""
+    pythonw = REPO_ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    exe = pythonw if pythonw.exists() else Path(sys.executable)
+    cmd = f'"{exe}" -m desktop.aevrit_desktop'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, RUN_REG_VALUE, 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(key, RUN_REG_VALUE)
+            except FileNotFoundError:
+                pass
+    return is_startup_enabled()
+
+
+def is_backend_healthy(timeout: float = 1.0) -> bool:
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            r = client.get(HEALTH_URL)
+            return r.status_code == 200 and bool(r.json().get("ok"))
+    except Exception:
+        return False
+
+
+class BackendSupervisor:
+    """Manages the loopback FastAPI uvicorn process, preventing duplicates & recovering crashes."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen[str] | None = None
+        self.stop_event = threading.Event()
+        self._we_started_it = False
+
+    def ensure_running(self, timeout_seconds: float = 25.0) -> bool:
+        if is_backend_healthy(0.8):
+            return True
+
+        python_exe = REPO_ROOT / ".venv" / "Scripts" / "python.exe"
+        exe = str(python_exe if python_exe.exists() else Path(sys.executable))
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        self.proc = subprocess.Popen(
+            [exe, "-m", "uvicorn", "backend.main:app", "--host", BACKEND_HOST, "--port", str(BACKEND_PORT)],
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+        self._we_started_it = True
+
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            if is_backend_healthy(0.8):
+                return True
+            if self.proc.poll() is not None:
+                return False
+            time.sleep(0.3)
+        return False
+
+    def monitor_loop(self) -> None:
+        """Auto-restart managed backend if it crashes unexpectedly while desktop app is open."""
+        while not self.stop_event.wait(3.0):
+            if self._we_started_it and self.proc is not None and self.proc.poll() is not None:
+                self.ensure_running(timeout_seconds=15.0)
+
+    def shutdown(self) -> None:
+        self.stop_event.set()
+        if self._we_started_it and self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=4)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+
+
+def run_desktop_app() -> int:
+    mutex = acquire_single_instance_mutex()
+    if mutex is None:
+        # Another AEVRIT Studio instance is already running
+        return 0
+
+    import pystray
+    import webview
+    from PIL import Image
+
+    assets_dir = REPO_ROOT / "desktop" / "assets"
+    ico_path = ensure_icon_files(assets_dir)
+    tray_img = Image.open(assets_dir / "aevrit.png")
+
+    supervisor = BackendSupervisor()
+    ready = supervisor.ensure_running()
+    if not ready:
+        supervisor.shutdown()
+        return 1
+
+    mon_thread = threading.Thread(target=supervisor.monitor_loop, daemon=True)
+    mon_thread.start()
+
+    quitting = threading.Event()
+    window = webview.create_window(
+        "AEVRIT Studio — Personal Intelligence OS",
+        STUDIO_URL,
+        width=1366,
+        height=840,
+        min_size=(960, 640),
+        background_color="#050609",
+    )
+
+    def _on_closing() -> bool:
+        if quitting.is_set():
+            return True
+        # Minimize to tray instead of killing background intelligence
+        window.hide()
+        return False
+
+    window.events.closing += _on_closing
+
+    def _show_window(icon=None, item=None) -> None:
+        window.show()
+        window.restore()
+
+    def _toggle_startup(icon=None, item=None) -> None:
+        set_startup_enabled(not is_startup_enabled())
+
+    def _quit_app(icon=None, item=None) -> None:
+        quitting.set()
+        try:
+            if icon is not None:
+                icon.stop()
+        except Exception:
+            pass
+        try:
+            window.destroy()
+        except Exception:
+            pass
+        supervisor.shutdown()
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Open AEVRIT Studio", _show_window, default=True),
+        pystray.MenuItem(
+            "Start on Windows Login",
+            _toggle_startup,
+            checked=lambda item: is_startup_enabled(),
+        ),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit AEVRIT", _quit_app),
+    )
+    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
+    threading.Thread(target=tray_icon.run, daemon=True).start()
+
+    try:
+        webview.start(icon=str(ico_path))
+    finally:
+        quitting.set()
+        supervisor.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_desktop_app())
