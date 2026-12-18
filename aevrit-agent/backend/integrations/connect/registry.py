@@ -18,7 +18,6 @@ def build_capability_registry(sends_enabled: bool = False, publishes_enabled: bo
     cal_writes = bool(getattr(calendar_auth, "CALENDAR_WRITES_ENABLED", False))
 
     wa = social_connect.whatsapp_connection_status()
-    ig = social_connect.instagram_connection_status()
     li = social_connect.linkedin_connection_status()
 
     platforms: list[dict[str, Any]] = [
@@ -74,20 +73,6 @@ def build_capability_registry(sends_enabled: bool = False, publishes_enabled: bo
             "scopes": ["whatsapp_business_messaging"] if wa.get("connected") else [],
             "account": wa.get("account"),
             "blocker": wa.get("blocker"),
-        },
-        {
-            "id": "instagram",
-            "name": "Instagram Graph API",
-            "connection_state": ig.get("status", "companion_only"),
-            "access_level": "read_only" if ig.get("connected") and not publishes_enabled else "companion_only",
-            "writes_disabled_by_aevrit": not publishes_enabled,
-            "supported_actions": ["content_calendar", "caption_draft"]
-            + (["get_profile", "list_media", "publish_gated"] if ig.get("connected") else []),
-            "restricted_actions": ["personal_account_api", "unrestricted_dm_scraping"]
-            + ([] if publishes_enabled else ["publish_media (PUBLISHES_ENABLED=False)"]),
-            "scopes": ["instagram_business_basic", "instagram_business_content_publish"] if ig.get("connected") else [],
-            "account": ig.get("account"),
-            "blocker": ig.get("blocker"),
         },
     ]
 

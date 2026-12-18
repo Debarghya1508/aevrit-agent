@@ -13,7 +13,6 @@ import {
 import {
   Calendar as CalIcon,
   Copy,
-  Image,
   Mail,
   MessageCircle,
   RefreshCw,
@@ -52,14 +51,6 @@ interface LinkedInItem {
   created: string
 }
 
-interface InstagramEntry {
-  id?: number
-  date: string
-  caption: string
-  hashtags: string[]
-  status: string
-}
-
 function statusBadgeTone(connected: boolean, status?: string): 'ok' | 'warn' | 'accent' | 'neutral' {
   if (connected) return 'ok'
   if (status === 'authorization_required') return 'warn'
@@ -68,7 +59,7 @@ function statusBadgeTone(connected: boolean, status?: string): 'ok' | 'warn' | '
 }
 
 export default function Connect() {
-  const [activeTab, setActiveTab] = useState<'whatsapp' | 'linkedin' | 'instagram'>('whatsapp')
+  const [activeTab, setActiveTab] = useState<'whatsapp' | 'linkedin'>('whatsapp')
   const [statuses, setStatuses] = useState<Record<string, PlatformStatus>>({})
   const [gmail, setGmail] = useState<GmailStatus | null>(null)
   const [calendar, setCalendar] = useState<CalendarStatus | null>(null)
@@ -97,28 +88,20 @@ export default function Connect() {
   const [liOutreachDraft, setLiOutreachDraft] = useState('')
   const [liHistory, setLiHistory] = useState<LinkedInItem[]>([])
 
-  // Instagram companion state
-  const [igIdeas, setIgIdeas] = useState<string[]>([])
-  const [igCaption, setIgCaption] = useState('')
-  const [igHashtagsText, setIgHashtagsText] = useState('#ai #ml #buildinpublic')
-  const [igDate, setIgDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [igCalendar, setIgCalendar] = useState<InstagramEntry[]>([])
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState('')
 
   const loadAll = useCallback(async () => {
     try {
-      const [integ, wa, li, ig, gm, cal] = await Promise.all([
+      const [integ, wa, li, gm, cal] = await Promise.all([
         api.get<Record<string, PlatformStatus>>('/integrations'),
         api.get<{ drafts: WhatsAppDraft[] }>('/connect/whatsapp/drafts'),
         api.get<{ history: LinkedInItem[] }>('/connect/linkedin/history'),
-        api.get<{ calendar: InstagramEntry[] }>('/connect/instagram/calendar'),
         api.get<GmailStatus>('/gmail/auth/status').catch(() => ({ connected: false })),
         api.get<CalendarStatus>('/calendar/auth/status').catch(() => ({ connected: false })),
       ])
       setStatuses(integ)
       setWaDrafts(wa.drafts || [])
       setLiHistory(li.history || [])
-      setIgCalendar(ig.calendar || [])
       setGmail(gm?.connected ? gm : ((integ.gmail as unknown as GmailStatus) || gm))
       setCalendar(cal?.connected ? cal : ((integ.calendar as unknown as CalendarStatus) || cal))
     } catch (e) {
@@ -233,68 +216,6 @@ export default function Connect() {
     }
   }
 
-  // --- Instagram Handlers ---
-  const handleIgIdeas = async () => {
-    setErr(null)
-    try {
-      const res = await api.get<{ profile: Record<string, Record<string, string>> }>(
-        '/profile/verified'
-      )
-      const skills = Object.values(res.profile?.skill || {}).slice(0, 3)
-      const projects = Object.values(res.profile?.project || {}).slice(0, 2)
-      setIgIdeas([
-        `Building with ${skills[0] || 'AI/ML'}: lessons from ${projects[0] || 'my latest research prototype'}`,
-        `3 practical workflows I automated using ${skills[1] || 'LLMs'} & ${skills[2] || 'Python'}`,
-        `Behind the scenes: evaluating agentic AI systems safely in local environments`,
-      ])
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  const handleIgSaveCalendar = async () => {
-    if (!igCaption.trim() || !igDate) return
-    setErr(null)
-    setNotice(null)
-    const tags = igHashtagsText
-      .split(/\s+/)
-      .map((t) => t.trim())
-      .filter(Boolean)
-    try {
-      await api.post('/connect/instagram/calendar', {
-        date: igDate,
-        caption: igCaption.trim(),
-        hashtags: tags,
-        status: 'scheduled',
-      })
-      setNotice(`Scheduled local Instagram draft for ${igDate} (manual posting required).`)
-      await loadAll()
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  const handleIgToggleStatus = async (item: InstagramEntry) => {
-    if (!item.id) return
-    const next = item.status === 'scheduled' ? 'posted_manually' : 'scheduled'
-    try {
-      await api.patch(`/connect/instagram/calendar/${item.id}`, { status: next })
-      await loadAll()
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  const handleIgDelete = async (id?: number) => {
-    if (!id) return
-    try {
-      await api.del(`/connect/instagram/calendar/${id}`)
-      await loadAll()
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    }
-  }
-
   const currentStatus = statuses[activeTab]
 
   return (
@@ -339,7 +260,7 @@ export default function Connect() {
           </div>
         </div>
 
-        {(['whatsapp', 'linkedin', 'instagram'] as const).map((plat) => {
+        {(['whatsapp', 'linkedin'] as const).map((plat) => {
           const st = statuses[plat]
           return (
             <button
@@ -372,7 +293,6 @@ export default function Connect() {
           [
             { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
             { id: 'linkedin', label: 'LinkedIn', icon: UserPlus },
-            { id: 'instagram', label: 'Instagram', icon: Image },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -410,11 +330,6 @@ export default function Connect() {
             </strong>
             {currentStatus?.blocker && <span> — {currentStatus.blocker}</span>}
           </div>
-          {currentStatus?.connected && activeTab === 'instagram' && currentStatus.account && (
-            <div className="text-emerald-300">
-              Connected as @{currentStatus.account.username} ({currentStatus.account.account_type})
-            </div>
-          )}
           {currentStatus?.connected && activeTab === 'linkedin' && currentStatus.account && (
             <div className="text-emerald-300">Connected as {currentStatus.account.name}</div>
           )}
@@ -424,13 +339,6 @@ export default function Connect() {
               Phone Number ID → System User token + public HTTPS webhook. Set{' '}
               <code className="font-mono-tech">AEVRIT_WHATSAPP_*</code> in{' '}
               <code className="font-mono-tech">.env</code> to connect.
-            </div>
-          )}
-          {activeTab === 'instagram' && !currentStatus?.connected && (
-            <div>
-              Official API requires Instagram Professional account + Meta app with{' '}
-              <code className="font-mono-tech">instagram_business_basic</code> &amp;{' '}
-              <code className="font-mono-tech">instagram_business_content_publish</code>.
             </div>
           )}
           {activeTab === 'linkedin' && !currentStatus?.connected && (
@@ -443,7 +351,7 @@ export default function Connect() {
         </div>
       </Banner>
 
-      {/* OAuth Connect Controls (Instagram / LinkedIn) */}
+      {/* OAuth Connect Controls (LinkedIn) */}
       {activeTab !== 'whatsapp' && (
         <Panel className="p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -459,14 +367,14 @@ export default function Connect() {
                   )
                   window.open(r.authorization_url, '_blank')
                   setNotice(
-                    `Opened ${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} OAuth consent in a new tab. Complete consent, then paste the redirected localhost URL.`
+                    `Opened LinkedIn OAuth consent in a new tab. Complete consent, then paste the redirected localhost URL.`
                   )
                 } catch (e) {
                   setErr(e instanceof Error ? e.message : String(e))
                 }
               }}
             >
-              Connect {activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'}
+              Connect LinkedIn
             </Button>
             <input
               value={oauthCallbackUrl}
@@ -492,7 +400,7 @@ export default function Connect() {
                   await api.post(`/connect/${activeTab}/auth/callback`, { code, state })
                   setOauthCallbackUrl('')
                   setNotice(
-                    `${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} connected. Token stored locally (ACL-hardened).`
+                    `LinkedIn connected. Token stored locally (ACL-hardened).`
                   )
                   await loadAll()
                 } catch (e) {
@@ -749,114 +657,6 @@ export default function Connect() {
               ))}
               {liHistory.length === 0 && (
                 <p className="text-xs text-slate-400">No saved LinkedIn drafts yet.</p>
-              )}
-            </div>
-          </Panel>
-        </div>
-      )}
-
-      {/* INSTAGRAM */}
-      {activeTab === 'instagram' && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <Panel>
-            <PanelHeader
-              title="Caption Draft & Content Ideas"
-              actions={
-                <Button variant="secondary" size="sm" onClick={() => void handleIgIdeas()}>
-                  Suggest Ideas from Profile
-                </Button>
-              }
-            />
-            <div className="space-y-3 p-5">
-              {igIdeas.length > 0 && (
-                <div className="space-y-1.5">
-                  {igIdeas.map((idea, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() =>
-                        setIgCaption(`${idea}\n\nSharing key takeaways from building in public.`)
-                      }
-                      className="block w-full rounded-lg border border-slate-400/15 bg-[#0b1019] p-2.5 text-left text-xs text-slate-300 hover:border-sky-400/40 cursor-pointer"
-                    >
-                      {idea}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <textarea
-                rows={4}
-                value={igCaption}
-                onChange={(e) => setIgCaption(e.target.value)}
-                placeholder="Write or edit Instagram caption draft…"
-                aria-label="Instagram caption draft"
-                className={inputClass}
-              />
-              <div className="grid gap-2 sm:grid-cols-2">
-                <input
-                  value={igHashtagsText}
-                  onChange={(e) => setIgHashtagsText(e.target.value)}
-                  placeholder="Hashtags (space separated)"
-                  aria-label="Instagram hashtags"
-                  className={inputClass}
-                />
-                <input
-                  type="date"
-                  value={igDate}
-                  onChange={(e) => setIgDate(e.target.value)}
-                  aria-label="Scheduled post date"
-                  className={inputClass}
-                />
-              </div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void handleIgSaveCalendar()}
-                disabled={!igCaption.trim()}
-              >
-                <CalIcon size={13} /> Schedule in Content Calendar
-              </Button>
-            </div>
-          </Panel>
-
-          <Panel>
-            <PanelHeader title={`Content Calendar (${igCalendar.length})`} />
-            <div className="max-h-96 space-y-2 overflow-y-auto p-5">
-              {igCalendar.map((c, idx) => (
-                <div
-                  key={c.id ?? idx}
-                  className="space-y-1.5 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tech font-semibold text-slate-100">{c.date}</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleIgToggleStatus(c)}
-                        className="cursor-pointer"
-                      >
-                        <StatusBadge tone={c.status === 'posted_manually' ? 'ok' : 'warn'}>
-                          {c.status}
-                        </StatusBadge>
-                      </button>
-                      {c.id && (
-                        <button
-                          type="button"
-                          onClick={() => void handleIgDelete(c.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
-                          aria-label={`Delete scheduled post for ${c.date}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <p className="whitespace-pre-wrap text-slate-300">{c.caption}</p>
-                  <div className="text-sky-300">{(c.hashtags || []).join(' ')}</div>
-                </div>
-              ))}
-              {igCalendar.length === 0 && (
-                <p className="text-xs text-slate-400">No scheduled Instagram posts yet.</p>
               )}
             </div>
           </Panel>
