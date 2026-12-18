@@ -13,9 +13,19 @@ _USED_NONCES: set[str] = set()
 _NONCE_LOCK = threading.Lock()
 
 
-def _canonical_payload_hash(action_type: str, destination: str, payload: dict[str, Any]) -> str:
+def _canonical_payload_hash(
+    action_type: str,
+    destination: str,
+    payload: dict[str, Any],
+    artifact_hashes: list[str] | None = None,
+) -> str:
     canonical = json.dumps(
-        {"action_type": action_type, "destination": destination, "payload": payload},
+        {
+            "action_type": action_type,
+            "destination": destination,
+            "payload": payload,
+            "artifact_hashes": sorted(artifact_hashes or []),
+        },
         sort_keys=True,
         separators=(",", ":"),
         default=str,
@@ -30,8 +40,9 @@ def issue_execution_token(
     payload: dict[str, Any],
     actor: str,
     ttl_seconds: int = 300,
+    artifact_hashes: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Issue a single-use HMAC-bound token tied to exact action, destination, payload, actor, and expiry."""
+    """Issue a single-use HMAC-bound token tied to exact action, destination, payload, artifacts, actor, and expiry."""
     clean_actor = (actor or "").strip()
     low_actor = clean_actor.lower()
     if not clean_actor or low_actor.startswith("agent:") or "aevrit" in low_actor or low_actor == "system":
@@ -39,7 +50,7 @@ def issue_execution_token(
 
     nonce = secrets.token_urlsafe(16)
     exp = int(time.time()) + max(10, int(ttl_seconds))
-    p_hash = _canonical_payload_hash(action_type, destination, payload)
+    p_hash = _canonical_payload_hash(action_type, destination, payload, artifact_hashes=artifact_hashes)
     msg = f"{approval_id}|{p_hash}|{clean_actor}|{exp}|{nonce}".encode("utf-8")
     key = os.environ.get("AEVRIT_APPROVAL_HMAC_KEY", "").encode("utf-8") or _EPHEMERAL_SECRET
     sig = hmac.new(key, msg, hashlib.sha256).hexdigest()
@@ -54,8 +65,9 @@ def consume_execution_token(
     destination: str,
     payload: dict[str, Any],
     actor: str,
+    artifact_hashes: list[str] | None = None,
 ) -> bool:
-    """Verify signature, payload binding, actor binding, expiry, and single-use nonce atomically."""
+    """Verify signature, payload/artifact binding, actor binding, expiry, and single-use nonce atomically."""
     parts = (token or "").split(".")
     if len(parts) != 4:
         raise ValueError("Malformed approval execution token")
@@ -66,7 +78,7 @@ def consume_execution_token(
         raise ValueError("Approval execution token expired")
 
     clean_actor = (actor or "").strip()
-    p_hash = _canonical_payload_hash(action_type, destination, payload)
+    p_hash = _canonical_payload_hash(action_type, destination, payload, artifact_hashes=artifact_hashes)
     msg = f"{approval_id}|{p_hash}|{clean_actor}|{exp_str}|{nonce}".encode("utf-8")
     key = os.environ.get("AEVRIT_APPROVAL_HMAC_KEY", "").encode("utf-8") or _EPHEMERAL_SECRET
     expected_sig = hmac.new(key, msg, hashlib.sha256).hexdigest()

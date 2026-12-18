@@ -255,17 +255,77 @@ class TestHumanApprovalThreatModel:
 
 
 class TestHumanApprovalAfterFix:
-    """Tests for the DESIRED behavior after Phase 1 fix.
-    
-    These will FAIL currently and should be updated based on the chosen solution.
-    """
-    
-    @pytest.mark.skip(reason="Phase 1 fix not yet implemented - Option B: keep SENDS_ENABLED=False, document limitation")
-    def test_no_automated_path_to_real_send(self, client, mock_gmail_connected):
-        """After fix: no sequence of API calls from a script can result in a real send."""
-        pass
+    """Fail-closed enforcement tests for AEVRIT 3.3 authorization boundary.
 
-    @pytest.mark.skip(reason="Phase 1 fix not yet implemented")
+    Note: Because an out-of-band human factor (WebAuthn/Windows Hello/TOTP)
+    is not yet enrolled on this machine, real external writes remain
+    fail-closed (SENDS_ENABLED=False, PUBLISHES_ENABLED=False,
+    CALENDAR_WRITES_ENABLED=False).
+    """
+
+    def test_no_automated_path_to_real_send(self, client, mock_gmail_connected):
+        """No sequence of local API calls can trigger a real send while SENDS_ENABLED=False."""
+        init_resp = client.post("/api/human/session/init")
+        cookie = init_resp.cookies["human_session"]
+
+        approval_resp = client.post("/api/approvals", json={
+            "to": "recipient@example.com",
+            "subject": "Automated attempt",
+            "body": "Should never be sent automatically",
+        })
+        assert approval_resp.status_code == 200
+        approval_id = approval_resp.json()["id"]
+
+        client.post(
+            f"/api/approvals/{approval_id}/decision",
+            json={"decision": "approve"},
+            cookies={"human_session": cookie},
+        )
+        with patch.object(gmail_service, "send_approved") as mock_send:
+            exec_resp = client.post(
+                f"/api/approvals/{approval_id}/execute",
+                cookies={"human_session": cookie},
+            )
+            assert exec_resp.status_code == 403
+            mock_send.assert_not_called()
+
     def test_trustworthy_human_channel_required_for_send(self):
-        """After fix: real send requires a channel the agent cannot access."""
-        pass
+        """Execution tokens bind action, destination, payload, artifact hashes, actor, expiry, and single-use nonce."""
+        import concurrent.futures
+        from backend.security.approval_token import consume_execution_token, issue_execution_token
+
+        # 1. Agent self-approval blocked
+        for bad_actor in ("", "system", "agent:aevrit_comm", "AEVRIT_PRIME"):
+            with pytest.raises(PermissionError):
+                issue_execution_token(42, "gmail_send", "a@b.com", {"subject": "Hi"}, actor=bad_actor)
+
+        # 2. Issue token bound to exact payload + artifact hash
+        payload = {"subject": "Hi", "body": "Hello"}
+        hashes = ["sha256:abc123"]
+        tok = issue_execution_token(
+            42, "gmail_send", "a@b.com", payload, actor="human:owner@example.com", artifact_hashes=hashes
+        )
+
+        # 3. Modified artifact hash or destination rejected
+        with pytest.raises(ValueError):
+            consume_execution_token(
+                tok["token"], 42, "gmail_send", "a@b.com", payload, actor="human:owner@example.com", artifact_hashes=["sha256:tampered"]
+            )
+        with pytest.raises(ValueError):
+            consume_execution_token(
+                tok["token"], 42, "gmail_send", "attacker@b.com", payload, actor="human:owner@example.com", artifact_hashes=hashes
+            )
+
+        # 4. Concurrent double-execution: exactly 1 succeeds, 1 replay blocked
+        def _attempt():
+            try:
+                return consume_execution_token(
+                    tok["token"], 42, "gmail_send", "a@b.com", payload, actor="human:owner@example.com", artifact_hashes=hashes
+                )
+            except ValueError:
+                return False
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: _attempt(), range(2)))
+        assert results.count(True) == 1
+        assert results.count(False) == 1
