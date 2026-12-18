@@ -11,7 +11,7 @@ def test_agent_registry_and_tool_guards():
     """All 6 logical agents are registered with strict tool permission enforcement."""
     agents = registry.list_agents()
     ids = {a["id"] for a in agents}
-    assert ids == {"prime", "career", "comm", "research", "flow", "watch"}
+    assert ids == {"prime", "career", "comm", "research", "knowledge", "flow", "watch"}
 
     assert registry.is_tool_permitted("career", "career_rank_opportunities") is True
     assert registry.is_tool_permitted("watch", "documents_generate_resume") is False
@@ -45,7 +45,7 @@ def test_multi_agent_career_research_comm_mission():
     with TestClient(app) as client:
         reg_res = client.get("/api/agents")
         assert reg_res.status_code == 200
-        assert len(reg_res.json()["agents"]) == 6
+        assert len(reg_res.json()["agents"]) == 7
 
         m_res = client.post("/api/agents/missions", json={"objective": objective})
         assert m_res.status_code == 200

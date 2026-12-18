@@ -460,6 +460,7 @@ class KnowledgeChunk(Base):
     heading: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content: Mapped[str] = mapped_column(Text)
     char_count: Mapped[int] = mapped_column(Integer, default=0)
+    embedding_model: Mapped[str] = mapped_column(String(96), default="BAAI/bge-small-en-v1.5")
     vector_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -510,6 +511,12 @@ class TaskPlan(Base):
     steps_executed: Mapped[int] = mapped_column(Integer, default=0)
     tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
     checkpoint_seq: Mapped[int] = mapped_column(Integer, default=0)
+    replan_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_replans: Mapped[int] = mapped_column(Integer, default=2)
+    replan_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    artifacts_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    goal_contract_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    verification_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -626,6 +633,45 @@ class ModelRouteLog(Base):
     allowed: Mapped[bool] = mapped_column(Boolean, default=True)
     reason: Mapped[str] = mapped_column(Text)
     latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ResearchReport(Base):
+    """Persisted Deep Research report with verified citations & export support (Phase 26)."""
+    __tablename__ = "research_reports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    objective: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(24), default="quick", index=True)  # quick|technical|academic|comparative|career|extended
+    status: Mapped[str] = mapped_column(String(24), default="completed")
+    questions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    sources_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    report_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_markdown: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ForgeWorkflow(Base):
+    """Natural-language compiled & versioned workflow (Phase 27)."""
+    __tablename__ = "forge_workflows"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    natural_language_prompt: Mapped[str] = mapped_column(Text)
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    spec_json: Mapped[dict] = mapped_column(JSON)
+    scheduled_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft")  # draft|scheduled|disabled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ForgeWorkflowVersion(Base):
+    """Version snapshot for ForgeWorkflow rollback."""
+    __tablename__ = "forge_workflow_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workflow_id: Mapped[str] = mapped_column(ForeignKey("forge_workflows.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    spec_json: Mapped[dict] = mapped_column(JSON)
+    changelog: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

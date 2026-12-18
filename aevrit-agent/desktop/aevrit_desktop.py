@@ -68,6 +68,16 @@ def set_startup_enabled(enabled: bool) -> bool:
     return is_startup_enabled()
 
 
+def resolve_user_data_dir() -> Path:
+    """Keep user DB/tokens outside replaceable app directories when AEVRIT_DESKTOP_ISOLATED=1."""
+    import os
+    if os.environ.get("AEVRIT_DESKTOP_ISOLATED") == "1":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "AEVRIT"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    return REPO_ROOT / "data"
+
+
 def is_backend_healthy(timeout: float = 1.0) -> bool:
     try:
         with httpx.Client(timeout=timeout) as client:
@@ -111,11 +121,24 @@ class BackendSupervisor:
             time.sleep(0.3)
         return False
 
-    def monitor_loop(self) -> None:
-        """Auto-restart managed backend if it crashes unexpectedly while desktop app is open."""
+    def monitor_loop(self, tray_icon=None) -> None:
+        """Auto-restart managed backend on crash & surface critical/high unread notifications."""
+        notified_ids: set[int] = set()
         while not self.stop_event.wait(3.0):
             if self._we_started_it and self.proc is not None and self.proc.poll() is not None:
                 self.ensure_running(timeout_seconds=15.0)
+            if tray_icon is not None:
+                try:
+                    with httpx.Client(timeout=1.0) as client:
+                        r = client.get(f"http://{BACKEND_HOST}:{BACKEND_PORT}/api/notifications?limit=5")
+                        if r.status_code == 200:
+                            for n in r.json().get("notifications", []):
+                                nid = int(n.get("id", 0))
+                                if not n.get("is_read") and n.get("priority") in ("critical", "high") and nid not in notified_ids:
+                                    notified_ids.add(nid)
+                                    tray_icon.notify(str(n.get("body", ""))[:180], str(n.get("title", "AEVRIT Alert"))[:60])
+                except Exception:
+                    pass
 
     def shutdown(self) -> None:
         self.stop_event.set()
@@ -150,7 +173,8 @@ def run_desktop_app() -> int:
         supervisor.shutdown()
         return 1
 
-    mon_thread = threading.Thread(target=supervisor.monitor_loop, daemon=True)
+    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
+    mon_thread = threading.Thread(target=supervisor.monitor_loop, args=(tray_icon,), daemon=True)
     mon_thread.start()
 
     quitting = threading.Event()
@@ -202,7 +226,6 @@ def run_desktop_app() -> int:
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit AEVRIT", _quit_app),
     )
-    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
     threading.Thread(target=tray_icon.run, daemon=True).start()
 
     try:

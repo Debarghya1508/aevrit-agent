@@ -63,6 +63,8 @@ export default function Agents() {
   const [selectedMission, setSelectedMission] = useState<MultiAgentMission | null>(null)
   const [objective, setObjective] = useState('')
   const [running, setRunning] = useState(false)
+  const [benchmarking, setBenchmarking] = useState(false)
+  const [benchResult, setBenchResult] = useState<Record<string, unknown> | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
@@ -114,6 +116,27 @@ export default function Agents() {
     }
   }
 
+  const handleBenchmark = async () => {
+    setBenchmarking(true)
+    setErr(null)
+    try {
+      const targetObj = objective.trim() || SAMPLE_OBJECTIVE
+      const res = await fetch('/api/agents/benchmark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objective: targetObj, use_model: false }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Benchmark failed')
+      setBenchResult(data)
+      await loadAll()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBenchmarking(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -156,7 +179,17 @@ export default function Agents() {
             <Play className="w-3.5 h-3.5 mr-1.5" />
             {running ? 'Coordinating...' : 'Run Mission'}
           </Button>
+          <Button type="button" variant="ghost" disabled={benchmarking} onClick={() => void handleBenchmark()}>
+            {benchmarking ? 'Benchmarking...' : 'Benchmark Single vs Multi'}
+          </Button>
         </form>
+        {benchResult && (
+          <div className="px-4 pb-4">
+            <pre className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-base)] p-3 rounded border border-[var(--border-subtle)] overflow-x-auto">
+              {JSON.stringify(benchResult, null, 2)}
+            </pre>
+          </div>
+        )}
       </Panel>
 
       {/* Agent Registry */}

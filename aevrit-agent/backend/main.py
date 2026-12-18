@@ -39,7 +39,11 @@ from backend.agents import registry as agent_registry, coordinator as agent_coor
 from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
-from backend.routing import router as model_router
+from backend.routing import capabilities as model_capabilities, router as model_router
+from backend.research import engine as deep_research
+from backend.forge import builder as forge_builder
+from backend.vault import policy as vault_policy
+from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
 
@@ -1568,6 +1572,7 @@ def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
 class MultiAgentMissionIn(BaseModel):
     objective: str
     agents: list[str] | None = None
+    use_model: bool = False
 
 
 @app.get("/api/agents")
@@ -1583,7 +1588,17 @@ def agents_list_missions(limit: int = 20) -> dict[str, Any]:
 @app.post("/api/agents/missions")
 def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
     try:
-        return agent_coordinator.run_mission(req.objective, requested_agents=req.agents)
+        return agent_coordinator.run_mission(
+            req.objective, requested_agents=req.agents, use_model=req.use_model
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/agents/benchmark")
+def agents_benchmark(req: MultiAgentMissionIn) -> dict[str, Any]:
+    try:
+        return agent_coordinator.benchmark_single_vs_multi(req.objective, use_model=req.use_model)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1607,6 +1622,26 @@ class TaskPlanIn(BaseModel):
     max_runtime_seconds: int = 180
     max_tool_calls: int = 20
     background: bool = True
+    planning_mode: str = "deterministic"  # deterministic | dynamic
+
+
+@app.get("/api/cognition/tools")
+def cognition_tools() -> dict[str, Any]:
+    return {"catalog": cognition_validator.known_tool_catalog()}
+
+
+class CognitionPlanIn(BaseModel):
+    goal: str
+    mode: str = "dynamic"  # dynamic | deterministic
+    model: str | None = None
+
+
+@app.post("/api/cognition/plan")
+def cognition_generate_plan(req: CognitionPlanIn) -> dict[str, Any]:
+    try:
+        return cognition_planner.generate_cognitive_plan(req.goal, mode=req.mode, model=req.model)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/tasks/plans")
@@ -1617,22 +1652,48 @@ def tasks_list_plans(limit: int = 20) -> dict[str, Any]:
 @app.post("/api/tasks/plans")
 def tasks_create_plan(req: TaskPlanIn) -> dict[str, Any]:
     try:
+        step_defs = req.steps
+        max_steps = req.max_steps
+        max_rt = req.max_runtime_seconds
+        max_tools = req.max_tool_calls
+        cog_meta: dict[str, Any] | None = None
+
+        if step_defs is None and req.planning_mode == "dynamic":
+            cog_res = cognition_planner.generate_cognitive_plan(req.goal, mode="dynamic")
+            cog_plan = cog_res["plan"]
+            from backend.cognition.schemas import CognitivePlan
+            step_defs = cognition_validator.cognitive_plan_to_step_defs(CognitivePlan.model_validate(cog_plan))
+            budget = cog_plan.get("execution_budget", {})
+            max_steps = min(max_steps, int(budget.get("max_steps", max_steps)))
+            max_rt = min(max_rt, int(budget.get("max_runtime_seconds", max_rt)))
+            max_tools = min(max_tools, int(budget.get("max_tool_calls", max_tools)))
+            cog_meta = {
+                "planner_source": cog_res.get("planner_source"),
+                "intent_summary": cog_plan.get("intent_summary"),
+                "constraints": cog_plan.get("constraints"),
+                "fallback_reason": cog_res.get("fallback_reason"),
+            }
+
         if req.background:
-            return task_planner.start_plan_background(
+            out = task_planner.start_plan_background(
                 req.goal,
-                steps=req.steps,
-                max_steps=req.max_steps,
-                max_runtime_seconds=req.max_runtime_seconds,
-                max_tool_calls=req.max_tool_calls,
+                steps=step_defs,
+                max_steps=max_steps,
+                max_runtime_seconds=max_rt,
+                max_tool_calls=max_tools,
             )
-        created = task_planner.create_plan(
-            req.goal,
-            steps=req.steps,
-            max_steps=req.max_steps,
-            max_runtime_seconds=req.max_runtime_seconds,
-            max_tool_calls=req.max_tool_calls,
-        )
-        return task_planner.execute_plan(created["id"])
+        else:
+            created = task_planner.create_plan(
+                req.goal,
+                steps=step_defs,
+                max_steps=max_steps,
+                max_runtime_seconds=max_rt,
+                max_tool_calls=max_tools,
+            )
+            out = task_planner.execute_plan(created["id"])
+        if cog_meta:
+            out["cognition"] = cog_meta
+        return out
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1667,6 +1728,29 @@ def tasks_cancel_plan(plan_id: str) -> dict[str, Any]:
     if p is None:
         raise HTTPException(status_code=404, detail="Task plan not found")
     return p
+
+
+class ReplanIn(BaseModel):
+    reason: str = "bounded_recovery"
+
+
+@app.post("/api/tasks/plans/{plan_id}/replan")
+def tasks_replan(plan_id: str, req: ReplanIn | None = None) -> dict[str, Any]:
+    try:
+        p = task_planner.replan_plan(plan_id, reason=req.reason if req else "bounded_recovery")
+        if p is None:
+            raise HTTPException(status_code=404, detail="Task plan not found")
+        return p
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/tasks/plans/{plan_id}/artifacts")
+def tasks_plan_artifacts(plan_id: str) -> dict[str, Any]:
+    arts = task_planner.get_plan_artifacts(plan_id)
+    if arts is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return {"plan_id": plan_id, "artifacts": arts}
 
 
 # ---------------------------------------------------------------------------
@@ -1797,8 +1881,130 @@ class RouteEvaluateIn(BaseModel):
     complexity: str = "lightweight"   # deterministic | lightweight | complex_reasoning
     sensitivity: str = "private"      # public | private | restricted
     requires_tools: bool = False
+    requires_structured_json: bool = False
     context_chars: int = 0
     allow_cloud_override: bool | None = None
+
+
+class LocalBenchmarkIn(BaseModel):
+    model_name: str = "qwen2.5:3b-instruct-q4_K_M"
+
+
+@app.get("/api/routing/capabilities")
+def routing_capabilities() -> dict[str, Any]:
+    return {"registry": model_capabilities.CAPABILITY_REGISTRY}
+
+
+@app.post("/api/routing/benchmark")
+def routing_benchmark(req: LocalBenchmarkIn) -> dict[str, Any]:
+    return model_capabilities.benchmark_local_model(req.model_name)
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT DEEP RESEARCH (Phase 26)
+# ---------------------------------------------------------------------------
+
+class DeepResearchIn(BaseModel):
+    objective: str
+    mode: str = "quick"  # quick | technical | academic | comparative | career | extended
+    urls: list[str] | None = None
+    authorized: bool = False
+
+
+@app.get("/api/research/reports")
+def research_list_reports(limit: int = 20) -> dict[str, Any]:
+    return {"reports": deep_research.list_reports(limit=limit)}
+
+
+@app.post("/api/research/run")
+def research_run(req: DeepResearchIn) -> dict[str, Any]:
+    try:
+        return deep_research.run_deep_research(
+            req.objective,
+            mode=req.mode,
+            urls=req.urls,
+            authorized=req.authorized,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/research/reports/{report_id}/export")
+def research_export(report_id: str, fmt: str = "md") -> Any:
+    from fastapi.responses import FileResponse
+    try:
+        media_type, payload = deep_research.export_report(report_id, fmt=fmt)
+        if fmt == "docx":
+            return FileResponse(payload, media_type=media_type, filename=f"research_{report_id[:10]}.docx")
+        return PlainTextResponse(payload, media_type=media_type)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT FORGE — Natural-Language Workflow Builder (Phase 27)
+# ---------------------------------------------------------------------------
+
+class ForgeCompileIn(BaseModel):
+    prompt: str
+    name: str | None = None
+    workflow_id: str | None = None
+
+
+class ForgeRollbackIn(BaseModel):
+    version: int
+
+
+@app.get("/api/forge/workflows")
+def forge_list_workflows() -> dict[str, Any]:
+    return {"workflows": forge_builder.list_workflows()}
+
+
+@app.post("/api/forge/preview")
+def forge_preview(req: ForgeCompileIn) -> dict[str, Any]:
+    try:
+        spec = forge_builder.compile_natural_language(req.prompt, name=req.name)
+        dry = forge_builder.dry_run_workflow(spec)
+        return {"spec": spec.model_dump(), "dry_run": dry}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/forge/workflows")
+def forge_save(req: ForgeCompileIn) -> dict[str, Any]:
+    try:
+        return forge_builder.save_workflow(req.prompt, name=req.name, workflow_id=req.workflow_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/forge/workflows/{workflow_id}/rollback")
+def forge_rollback(workflow_id: str, req: ForgeRollbackIn) -> dict[str, Any]:
+    try:
+        return forge_builder.rollback_workflow(workflow_id, req.version)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/forge/workflows/{workflow_id}/schedule")
+def forge_schedule(workflow_id: str) -> dict[str, Any]:
+    try:
+        return forge_builder.register_in_scheduler(workflow_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT VAULT — Privacy & Scoped Memory Audit (Phase 28)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/vault/audit")
+def vault_audit() -> dict[str, Any]:
+    return vault_policy.vault_privacy_audit()
 
 
 @app.get("/api/routing/providers")

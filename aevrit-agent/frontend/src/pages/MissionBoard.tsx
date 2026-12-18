@@ -48,6 +48,12 @@ interface TaskPlan {
   steps_executed: number
   tool_calls_used: number
   checkpoint_seq: number
+  replan_count?: number
+  max_replans?: number
+  replan_history?: { revision: number; reason: string; timestamp: string }[]
+  artifacts?: Record<string, unknown>[]
+  goal_contract?: { required_deliverables?: string[]; optional_deliverables?: string[] }
+  verification?: { verified?: boolean; verified_deliverables?: string[]; missing_deliverables?: string[]; checked_at?: string }
   error: string | null
   created_at: string | null
   steps?: TaskStep[]
@@ -58,7 +64,7 @@ const SAMPLE_GOAL = 'Prepare AI/ML internship shortlist, verify profile evidence
 function toneForStatus(status: string): 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' {
   if (status === 'succeeded') return 'ok'
   if (status === 'running' || status === 'planning') return 'accent'
-  if (status === 'waiting' || status === 'approval_required' || status === 'interrupted') return 'warn'
+  if (status === 'waiting' || status === 'approval_required' || status === 'interrupted' || status === 'partially_completed') return 'warn'
   if (status === 'failed' || status === 'cancelled') return 'danger'
   return 'neutral'
 }
@@ -67,6 +73,7 @@ export default function MissionBoard() {
   const [plans, setPlans] = useState<TaskPlan[]>([])
   const [selected, setSelected] = useState<TaskPlan | null>(null)
   const [goal, setGoal] = useState('')
+  const [planningMode, setPlanningMode] = useState<'deterministic' | 'dynamic'>('dynamic')
   const [maxSteps, setMaxSteps] = useState(12)
   const [submitting, setSubmitting] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -120,6 +127,7 @@ export default function MissionBoard() {
           goal: goal.trim(),
           max_steps: maxSteps,
           background: false,
+          planning_mode: planningMode,
         }),
       })
       const data = await res.json()
@@ -191,6 +199,15 @@ export default function MissionBoard() {
             onChange={(e) => setGoal(e.target.value)}
             placeholder="Enter a multi-step objective to decompose into a checkpointed DAG..."
           />
+          <select
+            className={inputClass}
+            value={planningMode}
+            onChange={(e) => setPlanningMode(e.target.value as 'deterministic' | 'dynamic')}
+            aria-label="Planning mode"
+          >
+            <option value="dynamic">Dynamic LLM (Hermes)</option>
+            <option value="deterministic">Deterministic Template</option>
+          </select>
           <label className="flex items-center gap-1.5 text-xs font-mono text-[var(--text-muted)]">
             Max steps
             <input
@@ -304,6 +321,58 @@ export default function MissionBoard() {
               </div>
 
               {selected.error && <Banner tone="error">{selected.error}</Banner>}
+
+              {selected.verification && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono uppercase text-[11px] text-[var(--accent-cyan)]">
+                      GoalContract Verification
+                    </span>
+                    <StatusBadge tone={selected.verification.verified ? 'ok' : 'warn'}>
+                      {selected.verification.verified ? 'all deliverables verified' : 'incomplete deliverables'}
+                    </StatusBadge>
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    Verified: {(selected.verification.verified_deliverables || []).join(', ') || 'none'}
+                  </div>
+                  {selected.verification.missing_deliverables && selected.verification.missing_deliverables.length > 0 && (
+                    <div className="font-mono text-[11px] text-[var(--status-warn)]">
+                      Missing: {selected.verification.missing_deliverables.join(', ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selected.artifacts && selected.artifacts.length > 0 && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-2">
+                  <div className="text-[11px] font-mono uppercase text-[var(--accent-cyan)]">
+                    Generated Mission Artifacts ({selected.artifacts.length})
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {selected.artifacts.map((art, idx) => (
+                      <pre
+                        key={idx}
+                        className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-elevated)] p-2 rounded border border-[var(--border-subtle)] overflow-x-auto"
+                      >
+                        {JSON.stringify(art, null, 2)}
+                      </pre>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selected.replan_history && selected.replan_history.length > 0 && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-1 text-xs font-mono">
+                  <div className="text-[var(--accent-cyan)]">
+                    Replan History ({selected.replan_count ?? 0}/{selected.max_replans ?? 2})
+                  </div>
+                  {selected.replan_history.map((rp) => (
+                    <div key={rp.revision} className="text-[var(--text-secondary)]">
+                      Rev #{rp.revision}: {rp.reason}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="space-y-3">
                 {(selected.steps || []).map((st) => (
