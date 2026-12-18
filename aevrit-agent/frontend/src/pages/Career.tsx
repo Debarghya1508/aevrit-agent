@@ -667,7 +667,7 @@ export default function Career() {
                           </div>
                         </div>
                         <StatusBadge tone="accent" className="font-mono-tech tabular-nums shrink-0">
-                          {Math.round(o.score.total * 100)}%
+                          {o.score ? `${Math.round(o.score.total * 100)}%` : 'Unranked'}
                         </StatusBadge>
                       </div>
 
@@ -675,7 +675,7 @@ export default function Career() {
                         <StatusBadge tone={SOURCE_TONE[o.source] || 'neutral'}>
                           {o.source === 'synthetic_fixture' ? 'synthetic fixture' : o.source}
                         </StatusBadge>
-                        <EligibilityBadge eligible={o.score.eligible} />
+                        {o.score && <EligibilityBadge eligible={o.score.eligible} />}
                         <StatusBadge tone="neutral">{o.application_status || 'discovered'}</StatusBadge>
                         {o.deadline && (
                           <StatusBadge tone="warn">Due {o.deadline.slice(0, 10)}</StatusBadge>
@@ -757,7 +757,7 @@ export default function Career() {
                       )}
                     </p>
                   </div>
-                  <EligibilityBadge eligible={selected.score.eligible} />
+                  {selected.score && <EligibilityBadge eligible={selected.score.eligible} />}
                 </div>
 
                 {selected.description && (
@@ -766,7 +766,7 @@ export default function Career() {
                   </p>
                 )}
 
-                <div className="grid gap-3 text-xs sm:grid-cols-2">
+                {selected.score ? <div className="grid gap-3 text-xs sm:grid-cols-2">
                   <div className="space-y-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
                     <div className="font-medium text-emerald-300">Matching Skills & Reasons</div>
                     {selected.score.matching_skills.length > 0 && (
@@ -809,7 +809,7 @@ export default function Career() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </div> : <p className="text-xs text-slate-400">Synthetic fixture — excluded from ranking.</p>}
               </Panel>
 
               {/* Document Tailoring & Versions */}
