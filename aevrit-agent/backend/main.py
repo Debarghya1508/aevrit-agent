@@ -42,6 +42,7 @@ from backend.notifications import proactive as proactive_svc
 from backend.routing import capabilities as model_capabilities, router as model_router
 from backend.research import engine as deep_research
 from backend.forge import builder as forge_builder
+from backend.vault import policy as vault_policy
 from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
@@ -1995,6 +1996,15 @@ def forge_schedule(workflow_id: str) -> dict[str, Any]:
         return forge_builder.register_in_scheduler(workflow_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT VAULT — Privacy & Scoped Memory Audit (Phase 28)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/vault/audit")
+def vault_audit() -> dict[str, Any]:
+    return vault_policy.vault_privacy_audit()
 
 
 @app.get("/api/routing/providers")
