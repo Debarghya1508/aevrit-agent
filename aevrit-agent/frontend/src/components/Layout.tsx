@@ -10,6 +10,7 @@ import {
   Calendar as CalendarIcon,
   Cpu,
   Database,
+  Globe,
   Inbox,
   Kanban,
   LayoutDashboard,
@@ -67,6 +68,7 @@ export const NAV_GROUPS = [
     label: 'Operations',
     items: [
       { id: 'missions', label: 'Mission Board', icon: ListChecks },
+      { id: 'browser', label: 'Browser Intel', icon: Globe },
       { id: 'flow', label: 'Automation', icon: Workflow },
       { id: 'approvals', label: 'Approvals', icon: Shield },
     ],

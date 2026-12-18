@@ -538,4 +538,36 @@ class TaskStep(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class BrowserTask(Base):
+    """Authorized read-only browser intelligence & research task (Phase 14)."""
+    __tablename__ = "browser_tasks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    objective: Mapped[str] = mapped_column(Text)
+    authorized: Mapped[bool] = mapped_column(Boolean, default=False)
+    mode: Mapped[str] = mapped_column(String(24), default="read_only")
+    allowed_domains: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)  # queued|running|completed|blocked|failed
+    visited_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    extracted_evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    report_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    required_decisions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BrowserActionLog(Base):
+    """Immutable audit log of every browser fetch/block action (no cookies or credentials)."""
+    __tablename__ = "browser_action_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("browser_tasks.id"), index=True)
+    url: Mapped[str] = mapped_column(String(1024))
+    domain: Mapped[str] = mapped_column(String(255), index=True)
+    action_type: Mapped[str] = mapped_column(String(32))  # fetch_public|extract_structured|policy_blocked
+    status: Mapped[str] = mapped_column(String(24))       # allowed|blocked|error
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

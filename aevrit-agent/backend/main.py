@@ -37,6 +37,7 @@ from backend.skills import manager as skills_manager
 from backend.knowledge import ingest as kb_ingest, retriever as kb_retriever, rag as kb_rag
 from backend.agents import registry as agent_registry, coordinator as agent_coordinator
 from backend.tasks import planner as task_planner
+from backend.browser_intel import service as browser_intel
 
 SETTINGS = get_settings()
 
@@ -1682,6 +1683,44 @@ def tasks_cancel_plan(plan_id: str) -> dict[str, Any]:
     if p is None:
         raise HTTPException(status_code=404, detail="Task plan not found")
     return p
+
+
+# ---------------------------------------------------------------------------
+# Browser Intelligence — Authorized Read-Only Research (Phase 14)
+# ---------------------------------------------------------------------------
+
+class BrowserTaskIn(BaseModel):
+    objective: str
+    urls: list[str]
+    authorized: bool = False
+    allowed_domains: list[str] | None = None
+
+
+@app.get("/api/browser/policies")
+def browser_policies() -> dict[str, Any]:
+    return {
+        "mode": "read_only",
+        "allowed_domains": browser_intel.DEFAULT_ALLOWED_DOMAINS,
+        "blocked_domains": sorted(browser_intel.BLOCKED_DOMAINS),
+    }
+
+
+@app.get("/api/browser/tasks")
+def browser_list_tasks(limit: int = 20) -> dict[str, Any]:
+    return {"tasks": browser_intel.list_tasks(limit=limit)}
+
+
+@app.post("/api/browser/tasks")
+def browser_run_task(req: BrowserTaskIn) -> dict[str, Any]:
+    try:
+        return browser_intel.run_browser_task(
+            req.objective,
+            urls=req.urls,
+            authorized=req.authorized,
+            allowed_domains=req.allowed_domains,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
