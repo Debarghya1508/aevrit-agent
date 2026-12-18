@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> NEXUS initial checkpoint adds two bounded read-only built-ins, a Studio test view, structural manifest validation and an isolated synthetic MCP SDK test. MCP/plugin management and agent integration remain incomplete; see [NEXUS report](AEVRIT_NEXUS_QUALIFICATION_REPORT.md).
+
 > Desktop follow-up: fixed launcher tray initialization; added synthetic tests for isolated context grants, deletion and expiration. Native capture, trusted agent transport, desktop actions and global shortcut remain open; see Sentinel qualification report.
 
 > SENTINEL intelligence checkpoint: synthetic screenshot OCR, local Ollama summary, date extraction and user-confirmed Knowledge save exercised in the isolated interface; native capture, protected context sessions, desktop actions and shortcut remain incomplete.

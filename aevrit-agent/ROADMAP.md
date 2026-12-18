@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> NEXUS: complete authenticated execution boundaries, reviewed plugin isolation, MCP management, selection and agent integrations before claiming full qualification. VOICE remains deferred.
+
 > SENTINEL desktop: implement and qualify a trustworthy native interaction and capture exclusion model, bind agent identities to context grants, then implement restricted actions and shortcut. Current session registry is disconnected and is not human authentication.
 
 > Next SENTINEL work: integrate session-isolated expiring context and agent-scoped access; design native capture consent/exclusions and restricted actions; qualify the shortcut and remaining live workflow. Screenshot intelligence and approved Knowledge save have an isolated synthetic demonstration.

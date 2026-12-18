@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> NEXUS initial catalog and its limitations are described in [NEXUS architecture](NEXUS_ARCHITECTURE.md). It is not yet a unified agent execution gateway.
+
 > Desktop integration checkpoint: tray initialization ordering was corrected; Sentinel's tested context registry remains disconnected from agent and UI transports. Native capture and desktop actions remain unqualified.
 
 > SENTINEL foundation is disconnected and unqualified for live use; see [SENTINEL architecture](SENTINEL_ARCHITECTURE.md) and [desktop permissions](DESKTOP_PERMISSIONS.md).

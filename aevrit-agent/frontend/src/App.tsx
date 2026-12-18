@@ -21,6 +21,7 @@ import BrowserIntel from './pages/BrowserIntel'
 import Flow from './pages/Flow'
 import Connect from './pages/Connect'
 import Sentinel from './pages/Sentinel'
+import Nexus from './pages/Nexus'
 
 function StudioShell() {
   const [page, setPage] = useState<PageId>('overview')
@@ -64,6 +65,7 @@ function StudioShell() {
         {page === 'memory' && <Memory />}
         {page === 'knowledge' && <Knowledge />}
         {page === 'agents' && <Agents />}
+        {page === 'nexus' && <Nexus />}
         {page === 'sentinel' && <Sentinel onAttach={(text) => { setSentinelDraft(text); setPage('chat') }} />}
         {page === 'missions' && <MissionBoard />}
         {page === 'browser' && <BrowserIntel />}

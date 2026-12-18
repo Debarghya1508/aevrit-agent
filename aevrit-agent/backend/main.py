@@ -9,7 +9,7 @@ import json
 from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -2842,6 +2842,37 @@ def agent_runtime_status() -> dict[str, Any]:
 
 class SentinelOcrIn(BaseModel):
     image_base64: str
+
+
+class NexusToolTestIn(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/nexus/tools")
+def nexus_tools() -> dict[str, Any]:
+    from backend.nexus.catalog import list_tools
+    return {"tools": list_tools()}
+
+
+@app.post("/api/nexus/tools/{tool_id}/test")
+def nexus_test_builtin(tool_id: str, req: NexusToolTestIn) -> dict[str, Any]:
+    """Run only fixed, non-sensitive, read-only built-ins; no agent identity is accepted."""
+    from backend.nexus.catalog import execute_builtin
+    try:
+        return execute_builtin(tool_id, req.arguments)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/nexus/activity")
+def nexus_activity() -> dict[str, Any]:
+    from sqlalchemy import select
+    from backend.database.models import ActivityLog
+    with session_scope() as session:
+        rows = session.execute(select(ActivityLog).where(ActivityLog.module == "nexus")
+                               .order_by(ActivityLog.id.desc()).limit(50)).scalars().all()
+        return {"activity": [{"id": row.id, "event": row.event, "detail": row.detail,
+                              "created_at": row.created_at.isoformat()} for row in rows]}
 
 
 class SentinelTextIn(BaseModel):

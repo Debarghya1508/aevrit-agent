@@ -47,6 +47,7 @@ export const NAV_GROUPS = [
     label: 'Intelligence',
     items: [
       { id: 'agents', label: 'Agents', icon: Cpu },
+      { id: 'nexus', label: 'Nexus Tools', icon: Workflow },
       { id: 'sentinel', label: 'Sentinel', icon: Shield },
       { id: 'memory', label: 'Memory', icon: Brain },
       { id: 'knowledge', label: 'Knowledge', icon: Database },
