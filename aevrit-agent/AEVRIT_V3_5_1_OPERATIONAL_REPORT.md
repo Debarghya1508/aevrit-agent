@@ -15,7 +15,12 @@
   - Replay duplicate message: **`200`** (`saved: []` — deduplicated).
   - Conversation grouping & unified `/api/comm/overview` sync: **`True`** (`whatsapp_count: 1`).
   - Synthetic test row deleted afterward so live DB remains 100% honest (`whatsapp_real_inbound_count = 0`).
-- **Remaining Step for Real Phone Inbound**: `cloudflared` / `ngrok` is not yet installed. After explicit user approval, install/run a narrow HTTPS tunnel exposing **only** `/api/connect/whatsapp/webhook` and register it with `AEVRIT_WHATSAPP_VERIFY_TOKEN` in Meta Dashboard → **WhatsApp → Configuration**.
+- **Remaining Step for Real Phone Inbound**: **LIVE QUALIFIED & CLOSED (2026-12-19)**:
+  - Installed `cloudflared 2026.12.2` and started dedicated loopback micro-proxy (`scripts/whatsapp_webhook_proxy.py`, `127.0.0.1:8787`) returning **`404`** on all non-webhook paths (`/`, `/docs`, `/api/health`, `/api/diagnostics/summary`, `/api/gmail/messages`, `/api/comm/overview`).
+  - Meta production server `2a03:2880:7ff:8:::0` verified `GET /api/connect/whatsapp/webhook` → **`200 OK`**.
+  - Meta production server `2a03:2880:10ff:5:::0` delivered signed `POST /api/connect/whatsapp/webhook` → HMAC-SHA256 verified → **`200 OK`**.
+  - Message persisted (`message_id: 'ABGGFlA5Fpa'`, `wa_from: '16315551181'`, `body: 'this is a text message'`), grouped in `/api/connect/whatsapp/conversations` (`message_count: 1`), synced in `/api/comm/overview` (`whatsapp_count: 1`, `category: 'general'`, `priority: 20`), and drafted locally via **`ollama:qwen2.5:1.5b`** (`requires_human_approval: True`, `sent: False`).
+  - Temporary `cloudflared` tunnel and micro-proxy were **immediately shut down** after verification.
 
 ---
 
