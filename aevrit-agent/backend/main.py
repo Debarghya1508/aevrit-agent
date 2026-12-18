@@ -2035,7 +2035,7 @@ def diagnostics_summary() -> dict[str, Any]:
 
     return {
         "correlation_id": cid,
-        "backend_health": {"ok": True, "version": "3.4.0"},
+        "backend_health": {"ok": True, "version": "3.5.0"},
         "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
         "integrations": {
             "gmail_connected": gmail_auth.get_credentials() is not None,
@@ -2703,6 +2703,60 @@ def connect_hub_summary() -> dict[str, Any]:
             "linkedin_history_items": len(li_hist),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT 3.5 — Unified Communication Intelligence & Evening Briefing
+# ---------------------------------------------------------------------------
+
+class CommClassifyIn(BaseModel):
+    subject: str = ""
+    body: str = ""
+    sender: str = ""
+    use_local_llm: bool = False
+
+
+class CommSmartReplyIn(BaseModel):
+    sender: str = ""
+    subject: str = ""
+    incoming_text: str
+    tone: str = "professional"
+    custom_instruction: str = ""
+
+
+@app.get("/api/comm/overview")
+def comm_overview(limit: int = 30) -> dict[str, Any]:
+    from backend.comm import intelligence as comm_intel
+    return comm_intel.unified_comm_overview(limit=limit)
+
+
+@app.post("/api/comm/classify")
+def comm_classify(req: CommClassifyIn) -> dict[str, Any]:
+    from backend.comm import intelligence as comm_intel
+    return comm_intel.classify_message(
+        subject=req.subject,
+        body=req.body,
+        sender=req.sender,
+        use_local_llm=req.use_local_llm,
+    )
+
+
+@app.post("/api/comm/smart-reply")
+def comm_smart_reply(req: CommSmartReplyIn) -> dict[str, Any]:
+    from backend.comm import intelligence as comm_intel
+    return comm_intel.generate_smart_reply(
+        sender=req.sender,
+        subject=req.subject,
+        incoming_text=req.incoming_text,
+        tone=req.tone,
+        custom_instruction=req.custom_instruction,
+    )
+
+
+@app.get("/api/briefing/evening")
+def briefing_evening() -> dict[str, Any]:
+    from backend.comm import intelligence as comm_intel
+    return comm_intel.generate_evening_briefing()
 
 
 @app.post("/api/connect/whatsapp/send")

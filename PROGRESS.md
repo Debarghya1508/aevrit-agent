@@ -280,3 +280,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **Live Verified (`4/4` Connected)**: Gmail (`connected / read_only`), Google Calendar (`connected / read_only`), LinkedIn (`connected / write_permission_available`), WhatsApp Business Cloud API (`sandbox`, `+1 555-654-0441`, `VERIFIED`).
 - **Docs Updated**: `README.md`, `ROADMAP.md`, `PROGRESS.md`.
 - **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` passing (`0 failures, 0 skipped`).
+
+---
+
+## AEVRIT 3.5 — Autonomous Productivity Intelligence (`main`, tag `v3.5.0`, Dec 19)
+- **AEVRIT COMM (`backend/comm/intelligence.py`)**: Added 8-category prioritizer, unified Gmail+WhatsApp overview (`GET /api/comm/overview`, `POST /api/comm/classify`), and local-Ollama-powered tone-aware smart replies (`POST /api/comm/smart-reply`, `sent=False`, `requires_human_approval=True`). Fixed live `EmailCache.snippet` → `EmailCache.summary` bug.
+- **AEVRIT PULSE**: Added Evening Briefing (`GET /api/briefing/evening`) complementing `GET /api/briefing/daily`.
+- **Live Workflows A/B/C Verified**: Real Gmail classified (`important=4`, `internship_career=1`, `networking=2`), live `ollama:qwen2.5:1.5b` smart reply (`178` chars), `5` ranked career opportunities, Morning (`HTTP 200`) + Evening briefings (`missions_done=4`, `pending=1`, `unread_alerts=2`, `important_comm=7`).
+- **Verification**: `4/4` platforms connected (`IG=404`); `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`183 passed, 0 failed, 0 skipped, 2 deselected`**. Report: `AEVRIT_V3_5_PRODUCTIVITY_QUALIFICATION.md`.
