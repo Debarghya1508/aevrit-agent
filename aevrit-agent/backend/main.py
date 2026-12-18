@@ -40,6 +40,7 @@ from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
 from backend.routing import router as model_router
+from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
 
@@ -1607,6 +1608,26 @@ class TaskPlanIn(BaseModel):
     max_runtime_seconds: int = 180
     max_tool_calls: int = 20
     background: bool = True
+    planning_mode: str = "deterministic"  # deterministic | dynamic
+
+
+@app.get("/api/cognition/tools")
+def cognition_tools() -> dict[str, Any]:
+    return {"catalog": cognition_validator.known_tool_catalog()}
+
+
+class CognitionPlanIn(BaseModel):
+    goal: str
+    mode: str = "dynamic"  # dynamic | deterministic
+    model: str | None = None
+
+
+@app.post("/api/cognition/plan")
+def cognition_generate_plan(req: CognitionPlanIn) -> dict[str, Any]:
+    try:
+        return cognition_planner.generate_cognitive_plan(req.goal, mode=req.mode, model=req.model)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/tasks/plans")
@@ -1617,22 +1638,48 @@ def tasks_list_plans(limit: int = 20) -> dict[str, Any]:
 @app.post("/api/tasks/plans")
 def tasks_create_plan(req: TaskPlanIn) -> dict[str, Any]:
     try:
+        step_defs = req.steps
+        max_steps = req.max_steps
+        max_rt = req.max_runtime_seconds
+        max_tools = req.max_tool_calls
+        cog_meta: dict[str, Any] | None = None
+
+        if step_defs is None and req.planning_mode == "dynamic":
+            cog_res = cognition_planner.generate_cognitive_plan(req.goal, mode="dynamic")
+            cog_plan = cog_res["plan"]
+            from backend.cognition.schemas import CognitivePlan
+            step_defs = cognition_validator.cognitive_plan_to_step_defs(CognitivePlan.model_validate(cog_plan))
+            budget = cog_plan.get("execution_budget", {})
+            max_steps = min(max_steps, int(budget.get("max_steps", max_steps)))
+            max_rt = min(max_rt, int(budget.get("max_runtime_seconds", max_rt)))
+            max_tools = min(max_tools, int(budget.get("max_tool_calls", max_tools)))
+            cog_meta = {
+                "planner_source": cog_res.get("planner_source"),
+                "intent_summary": cog_plan.get("intent_summary"),
+                "constraints": cog_plan.get("constraints"),
+                "fallback_reason": cog_res.get("fallback_reason"),
+            }
+
         if req.background:
-            return task_planner.start_plan_background(
+            out = task_planner.start_plan_background(
                 req.goal,
-                steps=req.steps,
-                max_steps=req.max_steps,
-                max_runtime_seconds=req.max_runtime_seconds,
-                max_tool_calls=req.max_tool_calls,
+                steps=step_defs,
+                max_steps=max_steps,
+                max_runtime_seconds=max_rt,
+                max_tool_calls=max_tools,
             )
-        created = task_planner.create_plan(
-            req.goal,
-            steps=req.steps,
-            max_steps=req.max_steps,
-            max_runtime_seconds=req.max_runtime_seconds,
-            max_tool_calls=req.max_tool_calls,
-        )
-        return task_planner.execute_plan(created["id"])
+        else:
+            created = task_planner.create_plan(
+                req.goal,
+                steps=step_defs,
+                max_steps=max_steps,
+                max_runtime_seconds=max_rt,
+                max_tool_calls=max_tools,
+            )
+            out = task_planner.execute_plan(created["id"])
+        if cog_meta:
+            out["cognition"] = cog_meta
+        return out
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

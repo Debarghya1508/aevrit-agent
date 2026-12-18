@@ -67,6 +67,7 @@ export default function MissionBoard() {
   const [plans, setPlans] = useState<TaskPlan[]>([])
   const [selected, setSelected] = useState<TaskPlan | null>(null)
   const [goal, setGoal] = useState('')
+  const [planningMode, setPlanningMode] = useState<'deterministic' | 'dynamic'>('dynamic')
   const [maxSteps, setMaxSteps] = useState(12)
   const [submitting, setSubmitting] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -120,6 +121,7 @@ export default function MissionBoard() {
           goal: goal.trim(),
           max_steps: maxSteps,
           background: false,
+          planning_mode: planningMode,
         }),
       })
       const data = await res.json()
@@ -191,6 +193,15 @@ export default function MissionBoard() {
             onChange={(e) => setGoal(e.target.value)}
             placeholder="Enter a multi-step objective to decompose into a checkpointed DAG..."
           />
+          <select
+            className={inputClass}
+            value={planningMode}
+            onChange={(e) => setPlanningMode(e.target.value as 'deterministic' | 'dynamic')}
+            aria-label="Planning mode"
+          >
+            <option value="dynamic">Dynamic LLM (Hermes)</option>
+            <option value="deterministic">Deterministic Template</option>
+          </select>
           <label className="flex items-center gap-1.5 text-xs font-mono text-[var(--text-muted)]">
             Max steps
             <input
