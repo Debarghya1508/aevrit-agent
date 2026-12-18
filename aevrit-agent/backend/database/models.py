@@ -498,4 +498,44 @@ class AgentDelegation(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class TaskPlan(Base):
+    """Autonomous multi-step DAG goal & execution budget record (Phase 13)."""
+    __tablename__ = "task_plans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    goal: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)  # queued|planning|running|waiting|approval_required|succeeded|failed|interrupted|cancelled
+    max_steps: Mapped[int] = mapped_column(Integer, default=12)
+    max_runtime_seconds: Mapped[int] = mapped_column(Integer, default=180)
+    max_tool_calls: Mapped[int] = mapped_column(Integer, default=20)
+    steps_executed: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls_used: Mapped[int] = mapped_column(Integer, default=0)
+    checkpoint_seq: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TaskStep(Base):
+    """Individual DAG node with dependencies, checkpoints, retry & idempotency policy."""
+    __tablename__ = "task_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("task_plans.id"), index=True)
+    step_key: Mapped[str] = mapped_column(String(64), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    assigned_agent: Mapped[str] = mapped_column(String(32), default="research")
+    tool_name: Mapped[str] = mapped_column(String(64), default="knowledge_query")
+    depends_on: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    idempotent: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=2)
+    failure_class: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    checkpoint_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    deliverable_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

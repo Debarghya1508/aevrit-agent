@@ -36,6 +36,7 @@ from backend.memory import store as memory_store
 from backend.skills import manager as skills_manager
 from backend.knowledge import ingest as kb_ingest, retriever as kb_retriever, rag as kb_rag
 from backend.agents import registry as agent_registry, coordinator as agent_coordinator
+from backend.tasks import planner as task_planner
 
 SETTINGS = get_settings()
 
@@ -138,6 +139,7 @@ def _verify_human_auth_session(session_token: str | None) -> dict | None:
 async def lifespan(app: FastAPI):
     init_db()
     agent_svc.recover_interrupted_runs()
+    task_planner.recover_interrupted_plans()
     approvals.expire_stale()
     skills_manager.ensure_default_skills()
     flow_workflows.register_all()
@@ -1607,6 +1609,79 @@ def agents_get_mission(mission_id: str) -> dict[str, Any]:
     if m is None:
         raise HTTPException(status_code=404, detail="Mission not found")
     return m
+
+
+# ---------------------------------------------------------------------------
+# Autonomous Task Planning & Execution — Mission Board (Phase 13)
+# ---------------------------------------------------------------------------
+
+class TaskPlanIn(BaseModel):
+    goal: str
+    steps: list[dict[str, Any]] | None = None
+    max_steps: int = 12
+    max_runtime_seconds: int = 180
+    max_tool_calls: int = 20
+    background: bool = True
+
+
+@app.get("/api/tasks/plans")
+def tasks_list_plans(limit: int = 20) -> dict[str, Any]:
+    return {"plans": task_planner.list_plans(limit=limit)}
+
+
+@app.post("/api/tasks/plans")
+def tasks_create_plan(req: TaskPlanIn) -> dict[str, Any]:
+    try:
+        if req.background:
+            return task_planner.start_plan_background(
+                req.goal,
+                steps=req.steps,
+                max_steps=req.max_steps,
+                max_runtime_seconds=req.max_runtime_seconds,
+                max_tool_calls=req.max_tool_calls,
+            )
+        created = task_planner.create_plan(
+            req.goal,
+            steps=req.steps,
+            max_steps=req.max_steps,
+            max_runtime_seconds=req.max_runtime_seconds,
+            max_tool_calls=req.max_tool_calls,
+        )
+        return task_planner.execute_plan(created["id"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/tasks/plans/{plan_id}")
+def tasks_get_plan(plan_id: str) -> dict[str, Any]:
+    p = task_planner.get_plan(plan_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return p
+
+
+@app.post("/api/tasks/plans/{plan_id}/pause")
+def tasks_pause_plan(plan_id: str) -> dict[str, Any]:
+    p = task_planner.pause_plan(plan_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return p
+
+
+@app.post("/api/tasks/plans/{plan_id}/resume")
+def tasks_resume_plan(plan_id: str, background: bool = True) -> dict[str, Any]:
+    p = task_planner.resume_plan(plan_id, background=background)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return p
+
+
+@app.post("/api/tasks/plans/{plan_id}/cancel")
+def tasks_cancel_plan(plan_id: str) -> dict[str, Any]:
+    p = task_planner.cancel_plan(plan_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return p
 
 
 # ---------------------------------------------------------------------------
