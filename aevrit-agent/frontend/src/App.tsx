@@ -12,6 +12,7 @@ import CareerKanban from './pages/CareerKanban'
 import Calendar from './pages/Calendar'
 import SkillsLibrary from './pages/SkillsLibrary'
 import Settings from './pages/Settings'
+import Models from './pages/Models'
 import Memory from './pages/Memory'
 import Knowledge from './pages/Knowledge'
 import Agents from './pages/Agents'
@@ -53,6 +54,7 @@ function StudioShell() {
         {page === 'kanban' && <CareerKanban />}
         {page === 'calendar' && <Calendar />}
         {page === 'skills' && <SkillsLibrary />}
+        {page === 'models' && <Models />}
         {page === 'settings' && <Settings />}
         {page === 'approvals' && <Approvals />}
         {page === 'memory' && <Memory />}

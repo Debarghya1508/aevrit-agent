@@ -39,6 +39,7 @@ from backend.agents import registry as agent_registry, coordinator as agent_coor
 from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
+from backend.routing import router as model_router
 
 SETTINGS = get_settings()
 
@@ -1803,6 +1804,41 @@ def notifications_dismiss(notif_id: int) -> dict[str, Any]:
 @app.get("/api/briefing/daily")
 def briefing_daily() -> dict[str, Any]:
     return proactive_svc.generate_daily_briefing()
+
+
+# ---------------------------------------------------------------------------
+# Intelligent Model Routing (Phase 17)
+# ---------------------------------------------------------------------------
+
+class RouteEvaluateIn(BaseModel):
+    task_label: str = "manual_route_check"
+    complexity: str = "lightweight"   # deterministic | lightweight | complex_reasoning
+    sensitivity: str = "private"      # public | private | restricted
+    requires_tools: bool = False
+    context_chars: int = 0
+    allow_cloud_override: bool | None = None
+
+
+@app.get("/api/routing/providers")
+def routing_providers() -> dict[str, Any]:
+    return model_router.get_providers_status()
+
+
+@app.get("/api/routing/logs")
+def routing_logs(limit: int = 30) -> dict[str, Any]:
+    return {"logs": model_router.list_route_logs(limit=limit)}
+
+
+@app.post("/api/routing/evaluate")
+def routing_evaluate(req: RouteEvaluateIn) -> dict[str, Any]:
+    return model_router.route_task(
+        task_label=req.task_label,
+        complexity=req.complexity,
+        sensitivity=req.sensitivity,
+        requires_tools=req.requires_tools,
+        context_chars=req.context_chars,
+        allow_cloud_override=req.allow_cloud_override,
+    )
 
 
 # ---------------------------------------------------------------------------

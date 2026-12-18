@@ -28,6 +28,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Shield,
+  Sliders,
   Users,
   Workflow,
   X,
@@ -78,7 +79,10 @@ export const NAV_GROUPS = [
   },
   {
     label: 'System',
-    items: [{ id: 'settings', label: 'Settings', icon: SettingsIcon }],
+    items: [
+      { id: 'models', label: 'Model Routing', icon: Sliders },
+      { id: 'settings', label: 'Settings', icon: SettingsIcon },
+    ],
   },
 ] as const
 

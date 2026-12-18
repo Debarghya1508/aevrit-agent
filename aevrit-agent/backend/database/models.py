@@ -613,4 +613,20 @@ class SkillEvalRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ModelRouteLog(Base):
+    """Recorded model routing decision & latency measurement (Phase 17)."""
+    __tablename__ = "model_route_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_label: Mapped[str] = mapped_column(String(128))
+    complexity: Mapped[str] = mapped_column(String(32))  # deterministic|lightweight|complex_reasoning
+    sensitivity: Mapped[str] = mapped_column(String(24))  # public|private|restricted
+    decision: Mapped[str] = mapped_column(String(48), index=True)  # deterministic|local_ollama|authorized_cloud|refused_no_compliant_provider
+    provider: Mapped[str] = mapped_column(String(48))
+    model: Mapped[str] = mapped_column(String(128))
+    allowed: Mapped[bool] = mapped_column(Boolean, default=True)
+    reason: Mapped[str] = mapped_column(Text)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)
