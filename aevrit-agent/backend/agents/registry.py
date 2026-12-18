@@ -30,7 +30,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
             "You are AEVRIT PRIME, the supervisor orchestrator. Synthesize specialist findings strictly from "
             "recorded tool outputs, highlight conflicts explicitly, and never fabricate evidence or external actions."
         ),
-        permitted_tools=("agent_delegate", "memory_retrieve_relevant", "knowledge_query", "mission_generate_report", "builtin.calculator", "builtin.datetime"),
+        permitted_tools=("agent_delegate", "memory_retrieve_relevant", "knowledge_query", "mission_generate_report", "builtin.calculator", "builtin.datetime", "mcp.reference.echo"),
         model_policy="configured_default",
         context_limit_chars=12000,
         memory_access_policy="read_approved_and_verified",

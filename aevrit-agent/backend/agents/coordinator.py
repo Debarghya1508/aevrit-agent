@@ -41,6 +41,8 @@ def execute_nexus_routine(command: str) -> dict[str, Any]:
     multiplication = re.fullmatch(r"(?:calculate\s+)?(\d{1,9})\s+(?:multiplied by|times)\s+(\d{1,9})[.?!]?", text, re.I)
     if multiplication:
         tool, arguments = "builtin.calculator", {"expression": f"{multiplication[1]} * {multiplication[2]}"}
+    elif match := re.fullmatch(r"echo public (.{1,180})", text, re.I):
+        tool, arguments = "mcp.reference.echo", {"text": match[1]}
     elif re.fullmatch(r"(?:tell me |what(?:'s| is) )?(?:the )?current time[.?!]?", text, re.I):
         tool, arguments = "builtin.datetime", {"zone": "local"}
     else:

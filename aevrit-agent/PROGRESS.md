@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> NEXUS reference checkpoint: Studio probed, discovered and invoked a fixed bundled stdio MCP echo against isolated synthetic data; general registry, MCP/plugin lifecycle and central agent/workflow authorization remain incomplete. See `AEVRIT_NEXUS_FINAL_QUALIFICATION.md`.
+
 > NEXUS operational follow-up: persistent state and disabled-tool enforcement for two built-ins, plus a narrow PRIME routine. MCP/plugin management and general execution remain open; see NEXUS qualification report.
 
 > NEXUS initial checkpoint adds two bounded read-only built-ins, a Studio test view, structural manifest validation and an isolated synthetic MCP SDK test. MCP/plugin management and agent integration remain incomplete; see [NEXUS report](AEVRIT_NEXUS_QUALIFICATION_REPORT.md).

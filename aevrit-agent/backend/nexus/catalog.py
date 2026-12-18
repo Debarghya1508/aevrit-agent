@@ -23,6 +23,11 @@ class TimeInput(BaseModel):
     zone: Literal["utc", "local"] = "local"
 
 
+class EchoInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    text: str = Field(max_length=500)
+
+
 class NumberOutput(BaseModel):
     result: float
 
@@ -30,6 +35,10 @@ class NumberOutput(BaseModel):
 class TimeOutput(BaseModel):
     datetime: str
     zone: str
+
+
+class EchoOutput(BaseModel):
+    text: str = Field(max_length=2000)
 
 
 TOOLS = {
@@ -44,6 +53,12 @@ TOOLS = {
         "version": "1.0.0", "provider": "AEVRIT", "input_schema": TimeInput.model_json_schema(),
         "output_schema": TimeOutput.model_json_schema(), "permissions": [], "sensitivity": "public",
         "timeout_seconds": 1, "side_effect": "read_only", "availability": "available", "approval_required": False,
+    },
+    "mcp.reference.echo": {
+        "id": "mcp.reference.echo", "name": "Reference echo", "description": "Echo a short public test string via the bundled MCP stdio server.",
+        "version": "1.0.0", "provider": "bundled.reference", "input_schema": EchoInput.model_json_schema(),
+        "output_schema": EchoOutput.model_json_schema(), "permissions": [], "sensitivity": "public",
+        "timeout_seconds": 15, "side_effect": "read_only", "availability": "available", "approval_required": False,
     },
 }
 
@@ -83,8 +98,29 @@ def calculate(expression: str) -> float:
 
 def list_tools() -> list[dict]:
     with _STATE_LOCK, session_scope() as session:
-        return [{**tool, "enabled": (row.enabled if (row := session.get(NexusToolState, tool_id)) else True)}
-                for tool_id, tool in TOOLS.items()]
+        result = []
+        for tool_id, tool in TOOLS.items():
+            row = session.get(NexusToolState, tool_id)
+            if tool_id == "mcp.reference.echo" and row is None:
+                continue
+            result.append({**tool, "enabled": row.enabled if row else True,
+                           "provider_type": "mcp_stdio" if tool_id.startswith("mcp.") else "native_python",
+                           "retry_policy": "none", "idempotency": "read_only",
+                           "registration_provenance": "bundled_reviewed", "compatibility": {"schema_version": 1}})
+        return result
+
+
+def register_reference() -> dict:
+    """Probe the fixed bundled server before making its one supported tool available."""
+    from backend.nexus.reference_client import probe
+    result = probe()
+    with _STATE_LOCK, session_scope() as session:
+        existing = session.get(NexusToolState, "mcp.reference.echo")
+        if existing is None:
+            session.add(NexusToolState(tool_id="mcp.reference.echo", enabled=True))
+        session.add(ActivityLog(module="nexus", event="server_probe", detail={
+            "server_id": "bundled.reference", "status": "success"}))
+    return result
 
 
 def set_enabled(tool_id: str, enabled: bool) -> dict:
@@ -92,6 +128,8 @@ def set_enabled(tool_id: str, enabled: bool) -> dict:
         raise ValueError("Unknown or unavailable tool")
     with _STATE_LOCK, session_scope() as session:
         state = session.get(NexusToolState, tool_id)
+        if tool_id == "mcp.reference.echo" and state is None:
+            raise ValueError("Reference server has not been registered")
         if state is None:
             state = NexusToolState(tool_id=tool_id, enabled=enabled)
             session.add(state)
@@ -108,7 +146,7 @@ def execute_builtin(tool_id: str, arguments: dict) -> dict:
             raise ValueError("Unknown or unavailable tool")
         with session_scope() as session:
             state = session.get(NexusToolState, tool_id)
-            enabled = state is None or state.enabled
+            enabled = (state is not None and state.enabled) if tool_id == "mcp.reference.echo" else (state is None or state.enabled)
         if not enabled:
             with session_scope() as session:
                 session.add(ActivityLog(module="nexus", event="tool_test", detail={
@@ -129,6 +167,10 @@ def _execute_enabled(tool_id: str, arguments: dict) -> dict:
             req = TimeInput.model_validate(arguments)
             now = datetime.now(timezone.utc) if req.zone == "utc" else datetime.now().astimezone()
             output = TimeOutput(datetime=now.isoformat(), zone=req.zone).model_dump()
+        elif tool_id == "mcp.reference.echo":
+            from backend.nexus.reference_client import echo
+            req = EchoInput.model_validate(arguments)
+            output = EchoOutput.model_validate(echo(req.text)).model_dump()
         else:
             raise ValueError("Unknown or unavailable tool")
         outcome = "success"

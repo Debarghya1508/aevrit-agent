@@ -2868,6 +2868,8 @@ def nexus_test_builtin(tool_id: str, req: NexusToolTestIn) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Local tool execution failed") from exc
 
 
 @app.post("/api/nexus/tools/{tool_id}/state")
@@ -2891,6 +2893,8 @@ def nexus_prime_routine(req: NexusRoutineIn) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Local tool execution failed") from exc
 
 
 @app.get("/api/nexus/activity")
@@ -2902,6 +2906,16 @@ def nexus_activity() -> dict[str, Any]:
                                .order_by(ActivityLog.id.desc()).limit(50)).scalars().all()
         return {"activity": [{"id": row.id, "event": row.event, "detail": row.detail,
                               "created_at": row.created_at.isoformat()} for row in rows]}
+
+
+@app.post("/api/nexus/servers/bundled-reference/register")
+def nexus_register_bundled_reference() -> dict[str, Any]:
+    """Probe and register only the bundled, read-only reference server."""
+    from backend.nexus.catalog import register_reference
+    try:
+        return register_reference()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Bundled MCP probe failed") from exc
 
 
 class SentinelTextIn(BaseModel):

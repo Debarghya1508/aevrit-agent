@@ -1,5 +1,7 @@
 # AEVRIT NEXUS qualification — initial catalog, incomplete
 
+> Later checkpoint: the bundled reference MCP tool is now supported through a one-shot local connection. See [latest qualification](AEVRIT_NEXUS_FINAL_QUALIFICATION.md); this document records earlier milestones.
+
 ## Operational follow-up checkpoint
 
 The existing calculator and date/time tools now have SQLite-backed enable/disable state. Their fixed dispatcher checks state before execution; disabled attempts return 403 and produce a metadata-only denial record. A narrow PRIME coordinator routine recognizes multiplication and current-time requests and calls the same dispatcher under the existing PRIME allowlist; it does not accept a caller-provided agent identity. It is not an authenticated generic agent gateway. A lock coordinates tool state and execution inside one process; cross-process disable/execute races have not been qualified.

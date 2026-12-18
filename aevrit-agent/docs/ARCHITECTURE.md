@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> NEXUS includes a fixed bundled MCP reference echo with one-shot stdio access. General tool/plugin orchestration remains incomplete; see [NEXUS qualification](../AEVRIT_NEXUS_FINAL_QUALIFICATION.md).
+
 > NEXUS now persists enable/disable state for its two public built-ins and offers a narrow PRIME calculator/time routine. It is not a general authenticated tool execution boundary.
 
 > NEXUS initial catalog and its limitations are described in [NEXUS architecture](NEXUS_ARCHITECTURE.md). It is not yet a unified agent execution gateway.

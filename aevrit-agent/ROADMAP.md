@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> NEXUS remains incomplete: qualify authenticated central execution, reviewed MCP/plugin lifecycle, private-tool routing, Mission Board and Forge integration before release or VOICE work.
+
 > NEXUS remaining operational work includes reviewed MCP connection management, plugin lifecycle, authenticated agent permissions, private tool routing, Mission Board and Forge integration, and full live qualification.
 
 > NEXUS: complete authenticated execution boundaries, reviewed plugin isolation, MCP management, selection and agent integrations before claiming full qualification. VOICE remains deferred.

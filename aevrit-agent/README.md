@@ -1,5 +1,7 @@
 # AEVRIT — Autonomous Evolving Verifiable Reasoning and Intelligence Technology
 
+> NEXUS has an initial built-in catalog and an optional fixed one-shot MCP reference server; general orchestration is not yet qualified. See [NEXUS qualification](AEVRIT_NEXUS_FINAL_QUALIFICATION.md).
+
 **Intelligence That Evolves.** — *Remember. Reason. Act. Evolve.*
 
 AEVRIT is a local-first personal AI assistant prototype powered by the official [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent) (`v1.0.5`), FastAPI, SQLite, and React (`AEVRIT Studio`).
