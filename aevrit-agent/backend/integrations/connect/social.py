@@ -562,8 +562,9 @@ def linkedin_connection_status() -> dict[str, Any]:
         )
         resp.raise_for_status()
         me = resp.json()
-        raw_scopes = tok.get("scope", "")
-        scopes = [s for s in str(raw_scopes).split(" ") if s] if raw_scopes else []
+        import re as _re
+        raw_scopes = str(tok.get("scope", "") or "")
+        scopes = [s for s in _re.split(r"[\s,]+", raw_scopes) if s] if raw_scopes else []
         return {
             "connected": True,
             "status": "connected",
