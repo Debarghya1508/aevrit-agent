@@ -185,7 +185,7 @@ export default function Agents() {
         </form>
         {benchResult && (
           <div className="px-4 pb-4">
-            <pre className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-base)] p-3 rounded border border-[var(--border-subtle)] overflow-x-auto">
+            <pre className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-base)] p-3 rounded border border-[var(--border-subtle)] whitespace-pre-wrap break-all">
               {JSON.stringify(benchResult, null, 2)}
             </pre>
           </div>

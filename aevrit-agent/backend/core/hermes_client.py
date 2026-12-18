@@ -379,18 +379,49 @@ def run_prompt_stream(
     )
 
 
-def runtime_status() -> dict[str, Any]:
-    """Report Hermes runtime availability and default model."""
+_RUNTIME_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_RUNTIME_TTL_SECONDS = 300.0
+
+
+def runtime_status(live_probe: bool = False) -> dict[str, Any]:
+    """Report Hermes runtime availability and default model without burning redundant LLM calls."""
+    import time as _time
+
     try:
         exe = _hermes_exe()
     except HermesError as e:
-        return {"available": False, "error": str(e)}
+        return {"available": False, "configured_model": _settings.hermes_default_model, "error": str(e)}
+
+    now = _time.monotonic()
+    cached = _RUNTIME_CACHE.get("data")
+    if not live_probe:
+        if cached and (now - float(_RUNTIME_CACHE["ts"])) < _RUNTIME_TTL_SECONDS:
+            return dict(cached)
+        fast_out = {
+            "available": True,
+            "exe": str(exe),
+            "default_model": _settings.hermes_default_model,
+            "configured_model": _settings.hermes_default_model,
+            "last_check": datetime.now(timezone.utc).isoformat(),
+            "error": None,
+            "latency_ms": 0,
+            "probe_mode": "exe_verified_fast",
+        }
+        _RUNTIME_CACHE["ts"] = now
+        _RUNTIME_CACHE["data"] = fast_out
+        return dict(fast_out)
+
     result = run_prompt("Reply with exactly: OK", timeout_seconds=45)
-    return {
+    out = {
         "available": result.ok,
         "exe": str(exe),
         "default_model": _settings.hermes_default_model,
+        "configured_model": _settings.hermes_default_model,
         "last_check": datetime.now(timezone.utc).isoformat(),
         "error": result.error or None,
         "latency_ms": result.duration_ms,
+        "probe_mode": "live_prompt",
     }
+    _RUNTIME_CACHE["ts"] = now
+    _RUNTIME_CACHE["data"] = out
+    return dict(out)

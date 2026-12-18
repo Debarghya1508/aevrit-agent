@@ -122,6 +122,17 @@ export default function Settings() {
     }
   }
 
+  const [diag, setDiag] = useState<Record<string, unknown> | null>(null)
+  const [backingUp, setBackingUp] = useState(false)
+  const [backupRes, setBackupRes] = useState<Record<string, unknown> | null>(null)
+
+  const loadDiag = () => {
+    fetch('/api/diagnostics/summary')
+      .then((r) => r.json())
+      .then((d) => setDiag(d))
+      .catch(() => setDiag(null))
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -301,6 +312,47 @@ export default function Settings() {
               >
                 <Download size={14} /> Export Full Memory JSON
               </Button>
+            </div>
+          </Panel>
+
+          {/* System Diagnostics & Database Backup */}
+          <Panel>
+            <PanelHeader
+              title="System Diagnostics & Backup"
+              subtitle="Redacted operational telemetry, SQLite integrity, and verified backups"
+            />
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={loadDiag}>
+                  Run Diagnostics Check
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={backingUp}
+                  onClick={async () => {
+                    setBackingUp(true)
+                    try {
+                      const res = await fetch('/api/diagnostics/backup', { method: 'POST' })
+                      setBackupRes(await res.json())
+                    } finally {
+                      setBackingUp(false)
+                    }
+                  }}
+                >
+                  {backingUp ? 'Backing up...' : 'Create Verified DB Backup'}
+                </Button>
+              </div>
+              {diag && (
+                <pre className="text-[11px] font-mono text-[#A0AAB8] bg-[#050609] p-3 rounded border border-slate-200/10 whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+                  {JSON.stringify(diag, null, 2)}
+                </pre>
+              )}
+              {backupRes && (
+                <pre className="text-[11px] font-mono text-[#54D6A0] bg-[#050609] p-3 rounded border border-slate-200/10 whitespace-pre-wrap break-all">
+                  {JSON.stringify(backupRes, null, 2)}
+                </pre>
+              )}
             </div>
           </Panel>
         </div>

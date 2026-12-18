@@ -2007,6 +2007,59 @@ def vault_audit() -> dict[str, Any]:
     return vault_policy.vault_privacy_audit()
 
 
+@app.get("/api/diagnostics/summary")
+def diagnostics_summary() -> dict[str, Any]:
+    """Redacted observability summary with correlation ID, DB integrity, scheduler, and Hermes health."""
+    import uuid
+    from backend.core import hermes_client
+    from backend.database.backup import check_database_integrity, detect_orphaned_artifacts
+    from backend.database.models import JobRun, ScheduledJob
+    from backend.database.session import session_scope
+
+    cid = uuid.uuid4().hex[:12]
+    db_health = check_database_integrity()
+    orphans = detect_orphaned_artifacts()
+    hermes = hermes_client.runtime_status(live_probe=False)
+    kb = kb_ingest.knowledge_stats()
+    route_logs = model_router.list_route_logs(limit=10)
+
+    with session_scope() as session:
+        jobs = session.execute(select(ScheduledJob)).scalars().all()
+        failed_runs = session.execute(
+            select(JobRun).where(JobRun.status == "failed").order_by(JobRun.id.desc()).limit(5)
+        ).scalars().all()
+        failed_list = [{"id": r.id, "job_name": r.job_name, "error": (r.error or "")[:160]} for r in failed_runs]
+
+    return {
+        "correlation_id": cid,
+        "backend_health": {"ok": True, "version": "3.2.2"},
+        "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
+        "integrations": {
+            "gmail_connected": gmail_auth.get_credentials() is not None,
+            "calendar_connected": calendar_auth.get_credentials() is not None,
+            "linkedin_connected": bool(social_connect.linkedin_connection_status().get("connected")),
+            "sends_enabled": SENDS_ENABLED,
+            "publishes_enabled": PUBLISHES_ENABLED,
+            "calendar_writes_enabled": bool(getattr(calendar_auth, "CALENDAR_WRITES_ENABLED", False)),
+        },
+        "scheduler": {"total_jobs": len(jobs), "enabled_jobs": sum(1 for j in jobs if j.enabled), "recent_failed_runs": failed_list},
+        "database": db_health,
+        "orphaned_artifacts": {"missing_on_disk_count": orphans["missing_on_disk_count"], "unreferenced_files_count": orphans["unreferenced_files_count"]},
+        "knowledge": kb,
+        "recent_model_routes": [
+            {"task_label": l["task_label"], "decision": l["decision"], "latency_ms": l["latency_ms"], "allowed": l["allowed"]}
+            for l in route_logs
+        ],
+    }
+
+
+@app.post("/api/diagnostics/backup")
+def diagnostics_backup() -> dict[str, Any]:
+    """Trigger a verified SQLite online backup."""
+    from backend.database.backup import create_verified_backup
+    return create_verified_backup()
+
+
 @app.get("/api/routing/providers")
 def routing_providers() -> dict[str, Any]:
     return model_router.get_providers_status()
@@ -2743,11 +2796,6 @@ def linkedin_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {e}")
-
-
-@app.get("/api/connect/linkedin/auth/status")
-def linkedin_auth_status() -> dict[str, Any]:
-    return social_connect.linkedin_connection_status()
 
 
 @app.post("/api/connect/linkedin/post")

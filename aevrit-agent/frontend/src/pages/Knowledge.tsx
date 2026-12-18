@@ -376,13 +376,13 @@ export default function Knowledge() {
             />
             <div className="flex gap-2">
               <input
-                className={inputClass + ' flex-1'}
+                className={inputClass + ' flex-1 min-w-0'}
                 value={folderLabel}
                 onChange={(e) => setFolderLabel(e.target.value)}
                 placeholder="Label (optional)"
               />
               <select
-                className={inputClass}
+                className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2.5 py-2 text-xs text-[var(--text-primary)] shrink-0"
                 value={folderSensitivity}
                 onChange={(e) => setFolderSensitivity(e.target.value as 'private' | 'public' | 'restricted')}
               >
