@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import urllib.parse
@@ -39,6 +40,22 @@ LINKEDIN_API_VERSION = "202610"
 
 class SocialAuthError(Exception):
     pass
+
+
+# Matches credential material embedded in exception text / URLs (never render raw tokens).
+_SECRET_PATTERN = re.compile(
+    r"(?i)(access_token=|token=|Bearer\s+|client_secret=)[A-Za-z0-9._\-]+"
+)
+
+
+def _redact_secrets(text: Any) -> str:
+    """Strip credential values from exception/UI text (defense in depth).
+
+    httpx embeds the full request URL in connection errors; for Meta Graph
+    calls that URL carries ``access_token=...``. This scrubber guarantees no
+    token value ever reaches API responses, logs or the UI.
+    """
+    return _SECRET_PATTERN.sub(lambda m: f"{m.group(1)}***", str(text or ""))
 
 
 @dataclass
@@ -133,7 +150,10 @@ def whatsapp_connection_status() -> dict[str, Any]:
         return {
             "connected": False,
             "status": "authorization_required",
-            "blocker": f"WhatsApp credentials stored but verification failed: {exc}",
+            "blocker": (
+                "WhatsApp credentials stored but verification failed: "
+                f"{_redact_secrets(exc)}"
+            ),
         }
 
 
@@ -447,7 +467,10 @@ def linkedin_connection_status() -> dict[str, Any]:
         return {
             "connected": False,
             "status": "authorization_required",
-            "blocker": f"LinkedIn credentials stored but verification failed: {exc}",
+            "blocker": (
+                "LinkedIn credentials stored but verification failed: "
+                f"{_redact_secrets(exc)}"
+            ),
         }
 
 

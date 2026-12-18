@@ -2784,7 +2784,7 @@ def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
     try:
         return social_connect.whatsapp_send_text(req.to, req.body)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {e}")
+        raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {social_connect._redact_secrets(e)}")
 
 
 @app.get("/api/connect/linkedin/auth/status")
@@ -2814,7 +2814,7 @@ def linkedin_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
     except social_connect.SocialAuthError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {e}")
+        raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {social_connect._redact_secrets(e)}")
 
 
 @app.post("/api/connect/linkedin/post")
