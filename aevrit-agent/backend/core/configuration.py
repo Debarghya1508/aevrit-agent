@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AEVRIT"
-    app_version: str = "0.1.0"
+    app_version: str = "3.5.1"
     debug: bool = True
 
     host: str = "127.0.0.1"  # loopback-only by default (privacy requirement)

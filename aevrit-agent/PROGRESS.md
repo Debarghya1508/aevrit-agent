@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Stabilization checkpoint: career result honesty, follow-up serialization, OAuth callback lifecycle and isolated Windows desktop tests addressed; see [stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md) for evidence and outstanding browser qualification.
+
 > Codex handover baseline: see [AEVRIT_CODEX_HANDOVER_AUDIT.md](AEVRIT_CODEX_HANDOVER_AUDIT.md). The isolated suite recorded 181 passed, 2 sandbox-related desktop failures and 2 deselected; frontend build and lint passed. Existing user changes remain uncommitted. No new live qualification was performed.
 
 **Phase:** Phase 10 — Qualify Social Connections  

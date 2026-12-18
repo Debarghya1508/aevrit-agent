@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> Stabilization note: the separate internship-search endpoint reports unavailable until a genuine provider exists. Existing Gmail, public-feed and manual discovery remain separate. Explicit `synthetic_fixture` records remain inspectable by source but are excluded from ordinary discovery, ranking and automatic follow-up drafts. The loopback OAuth listener terminates on the first callback or timeout. Package metadata and default runtime version identify the existing v3.5.1 operational checkpoint; see the Codex stabilization report for verification limits.
+
 **Remember. Reason. Act. Evolve.**
 
 ## System overview

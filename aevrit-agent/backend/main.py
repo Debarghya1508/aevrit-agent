@@ -824,7 +824,9 @@ def career_add_opportunity(req: OpportunityIn) -> dict[str, Any]:
 def career_list_opportunities(limit: int = 100, source: str | None = None, status: str | None = None) -> dict[str, Any]:
     opps = career_discovery.list_opportunities(limit, source, status)
     profile = career_ranking.build_ranking_profile()
-    return {"opportunities": career_ranking.rank(opps, profile)}
+    genuine = [o for o in opps if o.get("source") != "synthetic_fixture"]
+    demos = [o for o in opps if o.get("source") == "synthetic_fixture"]
+    return {"opportunities": career_ranking.rank(genuine, profile) + demos}
 
 
 @app.get("/api/career/opportunities/{opportunity_id}")
@@ -832,6 +834,8 @@ def career_get_opportunity(opportunity_id: int) -> dict[str, Any]:
     opp = career_discovery.get_opportunity(opportunity_id)
     if opp is None:
         raise HTTPException(status_code=404, detail="Opportunity not found")
+    if opp.get("source") == "synthetic_fixture":
+        return {"opportunity": opp}
     profile = career_ranking.build_ranking_profile()
     ranked = career_ranking.rank([opp], profile)[0]
     return {"opportunity": ranked}
@@ -918,14 +922,15 @@ class InternshipSearchIn(BaseModel):
 
 @app.post("/api/career/internships/discover")
 def career_discover_internships(req: InternshipSearchIn) -> dict[str, Any]:
-    """Discover internships via Google's index (avoids LinkedIn API rate limits)."""
+    """Report unavailable until a genuine internship search provider is configured."""
     jobs = career_applications.discover_internships(
         keywords=req.keywords,
         location=req.location,
         remote_only=req.remote_only,
         limit=req.limit,
     )
-    return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs)}
+    return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs),
+            "available": False, "reason": "no_live_internship_search_provider"}
 
 
 # ---------------------------------------------------------------------------
@@ -2035,7 +2040,7 @@ def diagnostics_summary() -> dict[str, Any]:
 
     return {
         "correlation_id": cid,
-        "backend_health": {"ok": True, "version": "3.5.0"},
+        "backend_health": {"ok": True, "version": SETTINGS.app_version},
         "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
         "integrations": {
             "gmail_connected": gmail_auth.get_credentials() is not None,

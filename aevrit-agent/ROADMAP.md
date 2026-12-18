@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Stabilization precedes new modules. Complete the isolated browser interaction check and review remaining limitations in [the stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md), then assess SENTINEL, the existing NEXUS foundation and VOICE. VISION, DEVELOPER and the mobile companion remain deferred.
+
 > Current handover sequence: preserve existing changes and address the isolated audit findings first; then assess SENTINEL, extend the existing NEXUS implementation, and scope VOICE. VISION, DEVELOPER, the mobile companion and Instagram are outside this development scope. See [handover audit](AEVRIT_CODEX_HANDOVER_AUDIT.md).
 
 **Product:** AEVRIT — Intelligence That Evolves  

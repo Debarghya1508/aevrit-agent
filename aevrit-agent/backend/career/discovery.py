@@ -361,6 +361,9 @@ def list_opportunities(limit: int = 100, source: str | None = None,
         )
         if source:
             stmt = stmt.where(Opportunity.source == source)
+        else:
+            # Explicitly requested demos remain inspectable; ordinary discovery is real-only.
+            stmt = stmt.where(Opportunity.source != "synthetic_fixture")
         if status:
             if status == "discovered":
                 stmt = stmt.where((Application.status == "discovered") | (Application.id.is_(None)))
