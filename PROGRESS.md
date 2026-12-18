@@ -288,3 +288,9 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **AEVRIT PULSE**: Added Evening Briefing (`GET /api/briefing/evening`) complementing `GET /api/briefing/daily`.
 - **Live Workflows A/B/C Verified**: Real Gmail classified (`important=4`, `internship_career=1`, `networking=2`), live `ollama:qwen2.5:1.5b` smart reply (`178` chars), `5` ranked career opportunities, Morning (`HTTP 200`) + Evening briefings (`missions_done=4`, `pending=1`, `unread_alerts=2`, `important_comm=7`).
 - **Verification**: `4/4` platforms connected (`IG=404`); `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`183 passed, 0 failed, 0 skipped, 2 deselected`**. Report: `AEVRIT_V3_5_PRODUCTIVITY_QUALIFICATION.md`.
+
+---
+
+## AEVRIT 3.5.1 — Live Operational Completion (`main`, Dec 19)
+- **WhatsApp Webhook Bug Fixed**: `GET /api/connect/whatsapp/webhook` now accepts Meta's dotted `hub.mode` / `hub.verify_token` / `hub.challenge` query params (live verified `403` bad / `200` valid echo `'c1'`, HMAC `403`/`200`, replay dedup `saved: []`, `/api/comm/overview` sync `True`).
+- **Live Ops Verified**: `7/7` Flow jobs enabled & `success`; `100` ranked career opportunities; `POST /api/notifications/scan` idempotent (`created: 0, deduplicated: 2`); Morning & Evening briefings `200 OK`; `tests/unit/test_social_integrations.py` **`12/12` passed**. Report: `AEVRIT_V3_5_1_OPERATIONAL_REPORT.md`.

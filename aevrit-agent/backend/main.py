@@ -2617,13 +2617,18 @@ def whatsapp_auth_status() -> dict[str, Any]:
 
 @app.get("/api/connect/whatsapp/webhook")
 def whatsapp_webhook_verify(
+    request: Request,
     hub_mode: str = "",
     hub_verify_token: str = "",
     hub_challenge: str = "",
 ) -> Any:
-    """Meta webhook verification endpoint (public HTTPS URL required in production)."""
+    """Meta webhook verification endpoint (accepts Meta's dotted hub.* query params and hub_*)."""
+    qp = request.query_params
+    mode = qp.get("hub.mode") or hub_mode
+    token = qp.get("hub.verify_token") or hub_verify_token
+    challenge_in = qp.get("hub.challenge") or hub_challenge
     challenge = social_connect.whatsapp_verify_webhook(
-        hub_mode, hub_verify_token, hub_challenge, SETTINGS.whatsapp_verify_token
+        mode, token, challenge_in, SETTINGS.whatsapp_verify_token
     )
     if challenge is None:
         raise HTTPException(status_code=403, detail="Webhook verification failed")

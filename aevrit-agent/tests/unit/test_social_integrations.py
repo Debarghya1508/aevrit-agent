@@ -67,6 +67,13 @@ def test_whatsapp_webhook_verification():
         )
         assert r_ok.status_code == 200
         assert r_ok.text == "chal-1"
+        # Meta Cloud API sends dotted query params (hub.mode, hub.verify_token, hub.challenge)
+        r_dot = client.get(
+            "/api/connect/whatsapp/webhook",
+            params={"hub.mode": "subscribe", "hub.verify_token": "synth-verify-token", "hub.challenge": "chal-dot"},
+        )
+        assert r_dot.status_code == 200
+        assert r_dot.text == "chal-dot"
     finally:
         SETTINGS.whatsapp_verify_token = ""
 
