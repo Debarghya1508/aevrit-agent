@@ -173,10 +173,6 @@ def run_desktop_app() -> int:
         supervisor.shutdown()
         return 1
 
-    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
-    mon_thread = threading.Thread(target=supervisor.monitor_loop, args=(tray_icon,), daemon=True)
-    mon_thread.start()
-
     quitting = threading.Event()
     window = webview.create_window(
         "AEVRIT Studio — Personal Intelligence OS",
@@ -226,6 +222,9 @@ def run_desktop_app() -> int:
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit AEVRIT", _quit_app),
     )
+    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
+    mon_thread = threading.Thread(target=supervisor.monitor_loop, args=(tray_icon,), daemon=True)
+    mon_thread.start()
     threading.Thread(target=tray_icon.run, daemon=True).start()
 
     try:

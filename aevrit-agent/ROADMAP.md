@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> SENTINEL desktop: implement and qualify a trustworthy native interaction and capture exclusion model, bind agent identities to context grants, then implement restricted actions and shortcut. Current session registry is disconnected and is not human authentication.
+
 > Next SENTINEL work: integrate session-isolated expiring context and agent-scoped access; design native capture consent/exclusions and restricted actions; qualify the shortcut and remaining live workflow. Screenshot intelligence and approved Knowledge save have an isolated synthetic demonstration.
 
 > SENTINEL: screenshot import and local OCR are available; trusted capture authorization, screen capture, protected agent context, Knowledge save, restricted actions and live end-to-end qualification remain open.

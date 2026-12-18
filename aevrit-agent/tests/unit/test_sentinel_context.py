@@ -1,7 +1,7 @@
 """No live desktop access: all Sentinel context uses synthetic fixtures."""
 import pytest
 
-from backend.sentinel.context import ContextDenied, ContextStore, ForegroundWindow, MAX_ITEMS, MAX_TEXT_CHARS
+from backend.sentinel.context import ContextDenied, ContextStore, ForegroundWindow, MAX_ITEMS, MAX_TEXT_CHARS, SessionContextRegistry
 
 
 class FakeDesktop:
@@ -37,3 +37,21 @@ def test_explicit_text_deletion_stop_and_limits():
     with pytest.raises(ContextDenied): store.get(item_id)
     store.start(user_authorized=True)
     assert store.get(item_id) is None
+
+
+def test_session_isolation_grants_deletion_and_expiry():
+    now = [10.0]
+    registry = SessionContextRegistry(ttl_seconds=5, clock=lambda: now[0])
+    first, second = registry.create(), registry.create()
+    item = registry.put(first, "synthetic context", "user_imported_image")
+    with pytest.raises(ContextDenied): registry.retrieve(first, item, "prime")
+    registry.grant(first, item, "prime")
+    assert registry.retrieve(first, item, "prime")["text"] == "synthetic context"
+    with pytest.raises(ContextDenied): registry.retrieve(first, item, "career")
+    with pytest.raises(ContextDenied): registry.retrieve(second, item, "prime")
+    assert registry.delete(first, item)
+    with pytest.raises(ContextDenied): registry.retrieve(first, item, "prime")
+    other = registry.put(second, "expires", "user_text")
+    registry.grant(second, other, "prime")
+    now[0] += 5
+    with pytest.raises(ContextDenied): registry.retrieve(second, other, "prime")

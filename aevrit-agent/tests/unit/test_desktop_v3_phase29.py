@@ -58,3 +58,41 @@ def test_shortcut_install_and_backend_readiness(monkeypatch, tmp_path):
             return type("Response", (), {"status_code": 200, "json": lambda self: {"ok": True}})()
     monkeypatch.setattr(aevrit_desktop.httpx, "Client", Client)
     assert aevrit_desktop.is_backend_healthy(0.5)
+
+
+def test_desktop_constructs_menu_before_tray(monkeypatch, tmp_path):
+    """Exercise startup with synthetic desktop objects and no real OS effects."""
+    import sys
+    from types import SimpleNamespace
+    from PIL import Image
+
+    class Supervisor:
+        def ensure_running(self): return True
+        def monitor_loop(self, *args): pass
+        def shutdown(self): pass
+    class ClosingEvent:
+        def __iadd__(self, callback): return self
+    class Window:
+        events = SimpleNamespace(closing=ClosingEvent())
+        def hide(self): pass
+        def show(self): pass
+        def restore(self): pass
+        def destroy(self): pass
+    class Menu:
+        SEPARATOR = object()
+        def __init__(self, *items): self.items = items
+    class Icon:
+        def __init__(self, name, image, title, menu):
+            assert isinstance(menu, Menu)
+        def run(self): pass
+    fake_tray = SimpleNamespace(Icon=Icon, Menu=Menu, MenuItem=lambda *a, **kw: (a, kw))
+    fake_webview = SimpleNamespace(create_window=lambda *a, **kw: Window(), start=lambda **kw: None)
+    monkeypatch.setitem(sys.modules, "pystray", fake_tray)
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    monkeypatch.setattr(aevrit_desktop, "acquire_single_instance_mutex", lambda: 1)
+    monkeypatch.setattr(aevrit_desktop, "BackendSupervisor", Supervisor)
+    monkeypatch.setattr(aevrit_desktop, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(aevrit_desktop, "ensure_icon_files", lambda path: path / "fixture.ico")
+    monkeypatch.setattr(Image, "open", lambda path: object())
+    monkeypatch.setattr(aevrit_desktop.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    assert aevrit_desktop.run_desktop_app() == 0

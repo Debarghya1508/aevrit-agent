@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from threading import RLock
+import secrets
+import time
 from typing import Protocol
 from uuid import uuid4
 
@@ -92,3 +94,79 @@ class ContextStore:
         with self._lock:
             self._require_active()
             return self._items.pop(item_id, None) is not None
+
+
+class SessionContextRegistry:
+    """In-process, capability-scoped temporary text; not a human-authentication system.
+
+    The caller must bind session capabilities and agent identities to a trusted
+    transport before exposing this registry to the UI or an agent.
+    """
+
+    def __init__(self, ttl_seconds: float = 600, clock=time.monotonic):
+        if ttl_seconds <= 0:
+            raise ValueError("Session lifetime must be positive")
+        self._ttl = ttl_seconds
+        self._clock = clock
+        self._sessions: dict[str, dict] = {}
+        self._lock = RLock()
+
+    def _purge(self) -> None:
+        now = self._clock()
+        for token in [key for key, session in self._sessions.items() if session["expires"] <= now]:
+            del self._sessions[token]
+
+    def create(self) -> str:
+        with self._lock:
+            self._purge()
+            token = secrets.token_urlsafe(32)
+            self._sessions[token] = {"expires": self._clock() + self._ttl, "items": {}, "grants": {}}
+            return token
+
+    def _session(self, token: str) -> dict:
+        self._purge()
+        session = self._sessions.get(token)
+        if session is None:
+            raise ContextDenied("Session is missing or expired")
+        return session
+
+    def put(self, token: str, text: str, source: str) -> str:
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
+            raise ValueError("Text is empty or exceeds the context size limit")
+        if source not in {"user_text", "user_clipboard", "user_imported_image"}:
+            raise ValueError("Unrecognized context source")
+        with self._lock:
+            session = self._session(token)
+            if len(session["items"]) >= MAX_ITEMS:
+                raise ValueError("Context item limit reached")
+            item_id = uuid4().hex
+            session["items"][item_id] = {"text": text, "source": source}
+            return item_id
+
+    def grant(self, token: str, item_id: str, agent_id: str) -> None:
+        if not agent_id or len(agent_id) > 64:
+            raise ValueError("Invalid agent ID")
+        with self._lock:
+            session = self._session(token)
+            if item_id not in session["items"]:
+                raise ContextDenied("Context not found")
+            session["grants"].setdefault(item_id, set()).add(agent_id)
+
+    def retrieve(self, token: str, item_id: str, agent_id: str) -> dict[str, str]:
+        with self._lock:
+            session = self._session(token)
+            item = session["items"].get(item_id)
+            if item is None or agent_id not in session["grants"].get(item_id, set()):
+                raise ContextDenied("Context access denied")
+            return item.copy()
+
+    def delete(self, token: str, item_id: str) -> bool:
+        with self._lock:
+            session = self._session(token)
+            session["grants"].pop(item_id, None)
+            return session["items"].pop(item_id, None) is not None
+
+    def close(self, token: str) -> None:
+        with self._lock:
+            self._purge()
+            self._sessions.pop(token, None)

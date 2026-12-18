@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Desktop follow-up: fixed launcher tray initialization; added synthetic tests for isolated context grants, deletion and expiration. Native capture, trusted agent transport, desktop actions and global shortcut remain open; see Sentinel qualification report.
+
 > SENTINEL intelligence checkpoint: synthetic screenshot OCR, local Ollama summary, date extraction and user-confirmed Knowledge save exercised in the isolated interface; native capture, protected context sessions, desktop actions and shortcut remain incomplete.
 
 > SENTINEL screenshot-import checkpoint: explicit image preview and local Windows OCR now prepare an unsent local chat draft. Screen capture and remaining requested capabilities remain incomplete; see the qualification report.

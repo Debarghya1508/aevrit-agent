@@ -1,5 +1,15 @@
 # AEVRIT SENTINEL qualification — screenshot import checkpoint
 
+## Desktop integration follow-up
+
+The desktop launcher previously referenced its tray menu before that menu was initialized; startup ordering is corrected and covered by an isolated test using mocked desktop objects. No real launcher or tray was started during that test.
+
+An in-process `SessionContextRegistry` now supports random session capabilities, per-item agent grants, bounded text, explicit deletion and time-based expiry. Synthetic tests verify different-session denial, missing-grant denial, deletion and expiration. It is **not integrated** with Studio or any agent interface: its caller-supplied agent ID is not authenticated, and the session token is not proof of human presence. Therefore those tests do not establish agent-interface protection.
+
+Pillow and Windows APIs are present locally. Native active-window/display/region capture remains unimplemented: the existing loopback/browser permission boundary does not independently prove a user gesture, and the current design cannot enforce application exclusions for pixels on an entire display or region. No native capture, global shortcut, restricted desktop action, or associated live performance demonstration is claimed. Explicit screenshot import remains available.
+
+The isolated browser rechecked screenshot import, local OCR, an empty verified-profile result, and temporary deletion using synthetic data. The previous isolated screenshot-to-local-summary-to-Knowledge demonstration remains the latest evidence for that flow. The current isolated backend suite passed **201 tests, 2 deselected, 26 warnings**; frontend build and lint passed with warnings. No new latency or resource measurements were collected.
+
 ## Screenshot intelligence update
 
 The workspace now analyzes reviewed OCR text with the existing loopback Ollama client (summarize, explain, action items, internship extraction), extracts date strings deterministically, and can compare literal source terms with verified profile skills. Local inference returns a blocked state when no local model is available and never calls a cloud provider. These are assistive outputs, not verified eligibility decisions. A user-confirmed action saves the reviewed text as a private Markdown document and indexes it through the existing Knowledge pipeline using local hashed embeddings; deleting temporary context does not delete the saved document. Local API access remains subject to the application's existing same-machine trust limitations.
