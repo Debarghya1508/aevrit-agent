@@ -1,13 +1,38 @@
 /** Smart Inbox — searchable, paginated, threaded Gmail interface with deadlines, reply prep & local drafts. */
 import { useCallback, useEffect, useState } from 'react'
-import { api, type GmailStatus, type GmailMessage, type LocalDraft } from '../lib/api'
+import { api, type GmailMessage, type GmailStatus, type LocalDraft } from '../lib/api'
+import { Banner, Button, EmptyState, LoadingState, PageHeader, Panel, StatusBadge, inputClass } from '../components/ui'
 import {
-  Search, Mail, ChevronLeft, Loader2, Circle, Star, Flag,
-  Reply, Save, Trash2, CalendarClock, FileText, UploadCloud, Paperclip, RefreshCw, CheckCircle2, ExternalLink
+  CalendarClock,
+  CheckCircle2,
+  ChevronLeft,
+  Circle,
+  ExternalLink,
+  FileText,
+  Flag,
+  Loader2,
+  Mail,
+  Paperclip,
+  RefreshCw,
+  Reply,
+  Save,
+  Search,
+  Star,
+  Trash2,
+  UploadCloud,
 } from 'lucide-react'
 
-type Category = 'all' | 'unread' | 'important' | 'recruiter' | 'interview' | 'deadline' | 'professor' | 'newsletter' | 'other'
-type Panel = 'inbox' | 'deadlines' | 'drafts'
+type Category =
+  | 'all'
+  | 'unread'
+  | 'important'
+  | 'recruiter'
+  | 'interview'
+  | 'deadline'
+  | 'professor'
+  | 'newsletter'
+  | 'other'
+type PanelTab = 'inbox' | 'deadlines' | 'drafts'
 type ViewMode = 'list' | 'thread'
 
 interface InboxMessage extends GmailMessage {
@@ -35,16 +60,21 @@ interface ReplyPrep {
 }
 
 const LOCAL_CATEGORIES = new Set<Category>([
-  'recruiter', 'interview', 'deadline', 'professor', 'newsletter', 'other',
+  'recruiter',
+  'interview',
+  'deadline',
+  'professor',
+  'newsletter',
+  'other',
 ])
 
-const CATEGORY_STYLE: Record<string, string> = {
-  recruiter: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
-  interview: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-  deadline: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-  professor: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
-  newsletter: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
-  other: 'bg-white/5 text-slate-400 border-white/10',
+const CATEGORY_TONES: Record<string, 'indigo' | 'ok' | 'warn' | 'accent' | 'neutral'> = {
+  recruiter: 'indigo',
+  interview: 'ok',
+  deadline: 'warn',
+  professor: 'accent',
+  newsletter: 'neutral',
+  other: 'neutral',
 }
 
 function formatDate(d: string | null | undefined): string {
@@ -56,7 +86,7 @@ function formatDate(d: string | null | undefined): string {
 export default function SmartInbox() {
   const [gmail, setGmail] = useState<GmailStatus | null>(null)
   const [statusLoading, setStatusLoading] = useState(true)
-  const [panel, setPanel] = useState<Panel>('inbox')
+  const [panel, setPanel] = useState<PanelTab>('inbox')
 
   // Inbox state
   const [messages, setMessages] = useState<InboxMessage[]>([])
@@ -97,7 +127,7 @@ export default function SmartInbox() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const enrich = (list: GmailMessage[]): InboxMessage[] =>
-    list.map(m => ({
+    list.map((m) => ({
       ...m,
       labels: m.labels || [],
       is_read: !(m.labels || []).includes('UNREAD'),
@@ -106,34 +136,35 @@ export default function SmartInbox() {
 
   const serverScope = category === 'unread' ? 'unread' : category === 'important' ? 'important' : 'all'
 
-  const loadInbox = useCallback(async (reset = false) => {
-    if (!gmail?.connected) return
-    setLoading(true)
-    setErr(null)
-    try {
-      const serverFilter =
-        serverScope === 'unread' ? 'is:unread'
-          : serverScope === 'important' ? 'is:important'
-            : ''
-      const fullQuery = [debouncedQuery.trim(), serverFilter].filter(Boolean).join(' ')
-      const token = reset ? null : pageToken
-      const res = await api.get<{ messages: GmailMessage[]; next_page_token: string | null }>(
-        `/gmail/messages?query=${encodeURIComponent(fullQuery)}&max_results=30${token ? `&page_token=${encodeURIComponent(token)}` : ''}`
-      )
-      const enriched = enrich(res.messages)
-      if (reset) {
-        setMessages(enriched)
-      } else {
-        setMessages(prev => [...prev, ...enriched])
+  const loadInbox = useCallback(
+    async (reset = false) => {
+      if (!gmail?.connected) return
+      setLoading(true)
+      setErr(null)
+      try {
+        const serverFilter =
+          serverScope === 'unread' ? 'is:unread' : serverScope === 'important' ? 'is:important' : ''
+        const fullQuery = [debouncedQuery.trim(), serverFilter].filter(Boolean).join(' ')
+        const token = reset ? null : pageToken
+        const res = await api.get<{ messages: GmailMessage[]; next_page_token: string | null }>(
+          `/gmail/messages?query=${encodeURIComponent(fullQuery)}&max_results=30${token ? `&page_token=${encodeURIComponent(token)}` : ''}`
+        )
+        const enriched = enrich(res.messages)
+        if (reset) {
+          setMessages(enriched)
+        } else {
+          setMessages((prev) => [...prev, ...enriched])
+        }
+        setPageToken(res.next_page_token)
+        setHasMore(!!res.next_page_token)
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : String(e))
+      } finally {
+        setLoading(false)
       }
-      setPageToken(res.next_page_token)
-      setHasMore(!!res.next_page_token)
-    } catch (e) {
-      setErr(String(e))
-    } finally {
-      setLoading(false)
-    }
-  }, [gmail?.connected, debouncedQuery, serverScope, pageToken])
+    },
+    [gmail?.connected, debouncedQuery, serverScope, pageToken]
+  )
 
   const loadDrafts = useCallback(async () => {
     setDraftsLoading(true)
@@ -141,7 +172,7 @@ export default function SmartInbox() {
       const r = await api.get<{ drafts: LocalDraft[] }>('/drafts/local')
       setDrafts(r.drafts)
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setDraftsLoading(false)
     }
@@ -156,7 +187,7 @@ export default function SmartInbox() {
       setDeadlines(r.deadlines)
       setDeadlinesLoaded(true)
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setDeadlinesLoading(false)
     }
@@ -174,7 +205,7 @@ export default function SmartInbox() {
       const res = await api.get<{ messages: GmailMessage[] }>(`/gmail/threads/${threadId}`)
       setThreadMessages(enrich(res.messages))
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setThreadLoading(false)
     }
@@ -197,7 +228,7 @@ export default function SmartInbox() {
       setDraftSubject(r.suggested_subject || '')
       setDraftBody(r.suggested_body || '')
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setReplyLoadingId(null)
     }
@@ -218,9 +249,9 @@ export default function SmartInbox() {
       })
       setReplyPrep(null)
       await loadDrafts()
-      setNotice(`Saved Local Draft #${saved.id} in AEVRIT SQLite (private, NOT a Gmail draft and NOT sent).`)
+      setNotice(`Saved Local Draft #${saved.id} in AEVRIT SQLite (private, not pushed to Gmail).`)
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setSavingDraft(false)
     }
@@ -244,9 +275,9 @@ export default function SmartInbox() {
       })
       setEditingDraftId(null)
       await loadDrafts()
-      setNotice(`Updated Local Draft #${id}. Changes persisted to SQLite.`)
+      setNotice(`Updated Local Draft #${id} in SQLite.`)
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     }
   }
 
@@ -261,11 +292,11 @@ export default function SmartInbox() {
       await loadDrafts()
       setNotice(
         res.already_pushed
-          ? `Draft #${id} is already in Gmail Drafts (id: ${res.draft_id}).`
-          : `Saved Draft #${id} to Gmail Drafts (id: ${res.draft_id}). Still NOT sent.`
+          ? `Draft #${id} is already in Gmail Drafts (${res.draft_id}).`
+          : `Saved Draft #${id} to Gmail Drafts (${res.draft_id}). Still not sent.`
       )
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setPushingId(null)
     }
@@ -278,17 +309,18 @@ export default function SmartInbox() {
       if (editingDraftId === id) setEditingDraftId(null)
       await loadDrafts()
     } catch (e) {
-      setErr(String(e))
+      setErr(e instanceof Error ? e.message : String(e))
     }
   }
 
   useEffect(() => {
     setStatusLoading(true)
-    api.get<GmailStatus>('/gmail/auth/status')
+    api
+      .get<GmailStatus>('/gmail/auth/status')
       .then(setGmail)
       .catch(() => setGmail({ connected: false }))
       .finally(() => setStatusLoading(false))
-    loadDrafts()
+    void loadDrafts()
   }, [loadDrafts])
 
   useEffect(() => {
@@ -298,550 +330,542 @@ export default function SmartInbox() {
 
   useEffect(() => {
     if (gmail?.connected) {
-      loadInbox(true)
+      void loadInbox(true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gmail?.connected, debouncedQuery, serverScope])
 
   useEffect(() => {
     if (panel === 'deadlines' && gmail?.connected && !deadlinesLoaded && !deadlinesLoading) {
-      loadDeadlines()
+      void loadDeadlines()
     }
   }, [panel, gmail?.connected, deadlinesLoaded, deadlinesLoading, loadDeadlines])
 
-  if (statusLoading) {
-    return (
-      <div className="flex items-center justify-center h-64 gap-3 text-slate-400">
-        <Loader2 size={20} className="animate-spin text-indigo-400" />
-        <span>Checking Gmail connection…</span>
-      </div>
-    )
-  }
-
-  if (!gmail?.connected) {
-    return (
-      <div>
-        <h2 className="text-2xl font-semibold mb-1">Smart Inbox</h2>
-        <p className="text-sm text-slate-500 mb-6">Gmail is not connected yet. Local drafts remain accessible below.</p>
-        <div className="flex items-center gap-3 mb-6">
-          <button
-            onClick={async () => {
-              try {
-                const r = await api.post<{ authorization_url: string }>('/gmail/auth/start')
-                window.open(r.authorization_url, '_blank')
-              } catch (e) { setErr(String(e)) }
-            }}
-            className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm px-4 py-2"
-          >
-            Connect Gmail (Google OAuth)
-          </button>
-          <button
-            onClick={() => setPanel('drafts')}
-            className="rounded-lg border border-white/15 hover:bg-white/5 text-slate-200 text-sm px-4 py-2"
-          >
-            View Local Drafts ({drafts.length})
-          </button>
-        </div>
-        {err && <div className="mt-4 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm p-3">{err}</div>}
-      </div>
-    )
-  }
-
-  const displayedMessages = LOCAL_CATEGORIES.has(category)
-    ? messages.filter(m => (m.category || 'other') === category)
+  const visibleMessages = LOCAL_CATEGORIES.has(category)
+    ? messages.filter((m) => (m.category || 'other') === category)
     : messages
 
-  const renderMessageRow = (m: InboxMessage, idx: number) => {
-    const cat = m.category || 'other'
-    const catClass = CATEGORY_STYLE[cat] || CATEGORY_STYLE.other
-    const userLabels = m.labels.filter(l => !['UNREAD', 'IMPORTANT'].includes(l) && !l.startsWith('CATEGORY_')).slice(0, 3)
-
-    return (
-      <div
-        key={m.id || idx}
-        onClick={() => m.thread_id && loadThread(m.thread_id)}
-        className={`group cursor-pointer rounded-lg border p-3 transition-colors ${
-          selectedThreadId === m.thread_id
-            ? 'border-indigo-500/50 bg-indigo-500/10'
-            : 'border-white/10 hover:border-white/20 hover:bg-white/5'
-        }`}
-      >
-        <div className="flex items-start gap-3">
-          <div className="flex flex-col items-center gap-1 pt-1 shrink-0">
-            <Circle size={8} className={m.is_read ? 'text-slate-600' : 'text-emerald-400 fill-emerald-400'} />
-            {m.is_important && <Star size={12} className="text-amber-400 fill-amber-400" />}
-            {m.labels.includes('FLAGGED') && <Flag size={12} className="text-orange-400" />}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 text-sm flex-wrap">
-              <span className={`truncate ${m.is_read ? 'font-medium text-slate-200' : 'font-semibold text-white'}`}>
-                {m.subject || '(no subject)'}
-              </span>
-              <span className={`text-[11px] px-1.5 py-0.5 rounded border whitespace-nowrap ${catClass}`}>
-                {cat}
-              </span>
-              {userLabels.map(l => (
-                <span key={l} className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 whitespace-nowrap">
-                  {l}
-                </span>
-              ))}
-              {m.has_attachments && <Paperclip size={12} className="text-slate-400 shrink-0" />}
-            </div>
-            <div className="flex items-center gap-2 text-xs text-slate-400 mt-0.5">
-              <span className="truncate">{m.from_addr || '(unknown sender)'}</span>
-              <span>·</span>
-              <time className="whitespace-nowrap">{formatDate(m.date)}</time>
-            </div>
-            {m.snippet && <div className="text-xs text-slate-500 line-clamp-1 mt-1">{m.snippet}</div>}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] gap-4">
-      {/* Header & Top Panel Switcher */}
-      <div className="flex flex-col lg:flex-row gap-3 items-start lg:items-center justify-between">
+  const renderDraftsPanel = () => (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-semibold">Smart Inbox</h2>
-          <p className="text-sm text-slate-500">
-            Connected as {gmail.email} — {gmail.messages_total?.toLocaleString()} messages
+          <h2 className="text-sm font-semibold text-slate-100">Local Drafts (SQLite)</h2>
+          <p className="text-xs text-slate-400">
+            Stored privately on your device until you explicitly push one to Gmail Drafts. Nothing is auto-sent.
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-lg p-1">
-            <button
-              onClick={() => setPanel('inbox')}
-              className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md transition ${
-                panel === 'inbox' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Mail size={14} /> Inbox
-            </button>
-            <button
-              onClick={() => setPanel('deadlines')}
-              className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md transition ${
-                panel === 'deadlines' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <CalendarClock size={14} /> Deadlines {deadlinesLoaded ? `(${deadlines.length})` : ''}
-            </button>
-            <button
-              onClick={() => { setPanel('drafts'); loadDrafts() }}
-              className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md transition ${
-                panel === 'drafts' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <FileText size={14} /> Local Drafts ({drafts.length})
-            </button>
-          </div>
-          <button
-            onClick={() => {
-              if (panel === 'inbox') loadInbox(true)
-              else if (panel === 'deadlines') loadDeadlines()
-              else loadDrafts()
-            }}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/5"
-            title="Refresh current view"
-          >
-            <RefreshCw size={13} /> Refresh
-          </button>
-        </div>
+        <Button variant="secondary" size="sm" onClick={() => void loadDrafts()} loading={draftsLoading}>
+          <RefreshCw size={13} />
+          Refresh
+        </Button>
       </div>
 
-      {/* Search & Filters (only when viewing Inbox list) */}
-      {panel === 'inbox' && viewMode === 'list' && (
-        <div className="flex flex-wrap gap-2 items-center justify-between">
-          <div className="relative flex-1 min-w-[240px] max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') setDebouncedQuery(query) }}
-              placeholder="Search messages…"
-              className="w-full rounded-lg bg-white/5 border border-white/10 pl-10 pr-3 py-2 text-sm outline-none focus:border-indigo-400"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1 bg-white/5 border border-white/10 rounded-lg p-1">
-            {(['all', 'unread', 'important', 'recruiter', 'interview', 'deadline', 'professor', 'newsletter', 'other'] as Category[]).map(c => (
-              <button
-                key={c}
-                onClick={() => setCategory(c)}
-                className={`text-xs px-2.5 py-1.5 rounded-md transition ${
-                  category === c ? 'bg-indigo-500/25 text-indigo-200 font-medium' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {c.charAt(0).toUpperCase() + c.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {err && (
-        <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm p-3">{err}</div>
-      )}
-      {notice && (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 size={16} className="shrink-0" />
-            <span>{notice}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => setPanel('drafts')}
-              className="text-xs underline hover:text-emerald-200"
-            >
-              Open Local Drafts
-            </button>
-            <button onClick={() => setNotice(null)} className="text-xs text-slate-400 hover:text-slate-200">
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content Container */}
-      <div className="flex-1 overflow-y-auto rounded-xl border border-white/10 bg-[#0d1220]">
-        {/* PANEL: INBOX LIST */}
-        {panel === 'inbox' && viewMode === 'list' && (
-          <div className="p-4 space-y-2">
-            {loading && messages.length === 0 && (
-              <div className="flex items-center justify-center h-64">
-                <Loader2 size={24} className="animate-spin text-indigo-400" />
-              </div>
-            )}
-            {displayedMessages.length === 0 && !loading && (
-              <div className="flex flex-col items-center justify-center h-64 text-center text-slate-500">
-                <Mail size={36} className="mb-3 text-slate-600" />
-                <p>No messages match your filters.</p>
-                {LOCAL_CATEGORIES.has(category) && hasMore && (
-                  <button
-                    onClick={() => loadInbox(false)}
-                    className="mt-3 text-xs text-indigo-400 hover:underline"
-                  >
-                    Load older messages to scan more
-                  </button>
-                )}
-              </div>
-            )}
-            {displayedMessages.map((m, i) => renderMessageRow(m, i))}
-            {hasMore && !loading && (
-              <button
-                onClick={() => loadInbox(false)}
-                className="w-full mt-4 rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-400 hover:bg-white/5"
-              >
-                Load more ({messages.length} loaded)
-              </button>
-            )}
-            {loading && messages.length > 0 && (
-              <div className="flex justify-center py-4">
-                <Loader2 size={20} className="animate-spin text-indigo-400" />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* PANEL: INBOX THREAD VIEW + PREPARE REPLY */}
-        {panel === 'inbox' && viewMode === 'thread' && selectedThreadId && (
-          <div className="flex flex-col h-full">
-            <div className="flex items-center justify-between p-4 border-b border-white/10">
-              <button onClick={backToList} className="flex items-center gap-2 text-sm text-slate-300 hover:text-white">
-                <ChevronLeft size={16} /> Back to inbox
-              </button>
-              <span className="text-sm text-slate-500">
-                {threadMessages.length} message{threadMessages.length !== 1 ? 's' : ''} in thread
-              </span>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {threadLoading && (
-                <div className="flex items-center justify-center h-48">
-                  <Loader2 size={24} className="animate-spin text-indigo-400" />
-                </div>
-              )}
-
-              {threadMessages.map((m, i) => {
-                const cat = m.category || 'other'
-                return (
-                  <div key={m.id || i} className="rounded-lg border border-white/10 bg-white/[0.02] p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-semibold text-slate-100">{m.subject || '(no subject)'}</h3>
-                          <span className={`text-[11px] px-1.5 py-0.5 rounded border ${CATEGORY_STYLE[cat] || CATEGORY_STYLE.other}`}>
-                            {cat}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-400 mt-1 space-y-0.5">
-                          <div><span className="text-slate-500">From:</span> {m.from_addr || 'unknown'}</div>
-                          {m.to && <div><span className="text-slate-500">To:</span> {m.to}</div>}
-                          <div><span className="text-slate-500">Date:</span> {formatDate(m.date)}</div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => handlePrepareReply(m.id)}
-                        disabled={replyLoadingId === m.id}
-                        className="flex items-center gap-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 text-xs px-3 py-1.5 shrink-0"
-                      >
-                        {replyLoadingId === m.id ? <Loader2 size={13} className="animate-spin" /> : <Reply size={13} />}
-                        Prepare reply
-                      </button>
-                    </div>
-
-                    {m.attachments && m.attachments.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {m.attachments.map(a => (
-                          <span key={a.attachment_id} className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-white/5 border border-white/10 text-slate-300">
-                            <Paperclip size={11} /> {a.filename}
-                          </span>
-                        ))}
-                      </div>
+      {drafts.length === 0 ? (
+        <EmptyState
+          icon={<FileText size={24} />}
+          title="No local drafts saved"
+          description="Open any email thread and click Prepare Reply to draft a response locally."
+        />
+      ) : (
+        <div className="space-y-3">
+          {drafts.map((d) => {
+            const isEditing = editingDraftId === d.id
+            return (
+              <Panel key={d.id} className="p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono-tech text-xs text-slate-400">Draft #{d.id}</span>
+                    {d.is_gmail_draft ? (
+                      <StatusBadge tone="ok" dot>
+                        Synced to Gmail Drafts
+                      </StatusBadge>
+                    ) : (
+                      <StatusBadge tone="accent" dot>
+                        Local only (SQLite)
+                      </StatusBadge>
                     )}
-
-                    <div className="border-t border-white/10 pt-3 text-sm text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
-                      {m.body || m.snippet || '(empty message body)'}
-                    </div>
-                  </div>
-                )
-              })}
-
-              {/* Prepared Reply Editor (Local Draft creation) */}
-              {replyPrep && (
-                <div className="rounded-xl border border-indigo-500/40 bg-indigo-950/20 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-sm font-semibold text-indigo-200">Reply Draft Editor (Local Draft — never auto-sent)</h4>
-                      <p className="text-xs text-slate-400">
-                        Saving here stores a private Local Draft in AEVRIT SQLite. You can edit it or push to Gmail Drafts later.
-                      </p>
-                    </div>
-                    <button onClick={() => setReplyPrep(null)} className="text-xs text-slate-400 hover:text-slate-200">
-                      Cancel
-                    </button>
-                  </div>
-
-                  <div className="grid gap-2">
-                    <label className="text-xs text-slate-400">
-                      To
-                      <input
-                        value={draftTo}
-                        onChange={e => setDraftTo(e.target.value)}
-                        className="mt-1 w-full rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-400"
-                      />
-                    </label>
-                    <label className="text-xs text-slate-400">
-                      Subject
-                      <input
-                        value={draftSubject}
-                        onChange={e => setDraftSubject(e.target.value)}
-                        className="mt-1 w-full rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-400"
-                      />
-                    </label>
-                    <label className="text-xs text-slate-400">
-                      Draft body
-                      <textarea
-                        rows={7}
-                        value={draftBody}
-                        onChange={e => setDraftBody(e.target.value)}
-                        className="mt-1 w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-400 font-mono"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      onClick={handleSaveLocalDraft}
-                      disabled={savingDraft}
-                      className="flex items-center gap-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm px-4 py-2"
-                    >
-                      {savingDraft ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                      Save as Local Draft
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* PANEL: DEADLINES & FOLLOW-UPS WITH SOURCE REFERENCES */}
-        {panel === 'deadlines' && (
-          <div className="p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div>
-                <h3 className="text-base font-semibold">Extracted Deadlines & Follow-Ups</h3>
-                <p className="text-xs text-slate-400">Matched from Gmail messages with direct source thread references.</p>
-              </div>
-            </div>
-
-            {deadlinesLoading && (
-              <div className="flex items-center justify-center h-48">
-                <Loader2 size={24} className="animate-spin text-indigo-400" />
-              </div>
-            )}
-
-            {!deadlinesLoading && deadlines.length === 0 && (
-              <div className="flex flex-col items-center justify-center h-48 text-slate-500 text-sm">
-                <CalendarClock size={32} className="mb-2 text-slate-600" />
-                <p>No deadline phrases detected in recent emails.</p>
-              </div>
-            )}
-
-            {deadlines.map(d => (
-              <div key={d.message_id} className="rounded-lg border border-white/10 bg-white/[0.02] p-3 flex items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-medium text-sm text-slate-100">{d.subject || '(no subject)'}</span>
-                    {d.keyword && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                        {d.keyword}
+                    {d.updated_at && (
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {formatDate(d.updated_at)}
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-slate-400">
-                    From: {d.from || 'unknown'} · {formatDate(d.date)} · ref: <code className="text-slate-500">{d.message_id}</code>
-                  </div>
-                  <p className="text-xs text-slate-300 bg-white/5 rounded px-2 py-1">{d.context}</p>
-                </div>
-                {d.thread_id && (
-                  <button
-                    onClick={() => loadThread(d.thread_id!)}
-                    className="flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200 border border-indigo-500/30 rounded-lg px-2.5 py-1.5 shrink-0"
-                  >
-                    <ExternalLink size={12} /> View thread
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* PANEL: LOCAL DRAFTS (SQLITE) vs GMAIL DRAFTS */}
-        {panel === 'drafts' && (
-          <div className="p-4 space-y-3">
-            <div className="border-b border-white/10 pb-3">
-              <h3 className="text-base font-semibold">Saved Drafts</h3>
-              <p className="text-xs text-slate-400">
-                <span className="text-amber-300 font-medium">Local Drafts</span> are stored privately in AEVRIT SQLite only.
-                Click <span className="text-indigo-300 font-medium">Push to Gmail Draft</span> to sync a copy into your Gmail Drafts folder.
-                Real email sending remains disabled.
-              </p>
-            </div>
-
-            {draftsLoading && drafts.length === 0 && (
-              <div className="flex items-center justify-center h-48">
-                <Loader2 size={24} className="animate-spin text-indigo-400" />
-              </div>
-            )}
-
-            {!draftsLoading && drafts.length === 0 && (
-              <div className="flex flex-col items-center justify-center h-48 text-slate-500 text-sm">
-                <FileText size={32} className="mb-2 text-slate-600" />
-                <p>No local drafts yet. Open any email thread and click “Prepare reply” to create one.</p>
-              </div>
-            )}
-
-            {drafts.map(d => {
-              const isEditing = editingDraftId === d.id
-              return (
-                <div key={d.id} className="rounded-lg border border-white/10 bg-white/[0.02] p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3 flex-wrap">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-sm text-slate-100">{d.subject || '(no subject)'}</span>
-                        {d.is_gmail_draft ? (
-                          <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                            Gmail Draft ({d.gmail_draft_id})
-                          </span>
-                        ) : (
-                          <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                            Local Draft (SQLite only)
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        To: {d.to} · Updated: {formatDate(d.updated_at || d.created_at)}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {!isEditing && (
-                        <button
-                          onClick={() => startEditDraft(d)}
-                          className="text-xs px-2.5 py-1.5 rounded-lg border border-white/15 text-slate-200 hover:bg-white/5"
-                        >
-                          Edit draft
-                        </button>
-                      )}
-                      {!d.is_gmail_draft && (
-                        <button
-                          onClick={() => handlePushToGmail(d.id)}
-                          disabled={pushingId === d.id}
-                          className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200"
-                        >
-                          {pushingId === d.id ? <Loader2 size={12} className="animate-spin" /> : <UploadCloud size={12} />}
-                          Push to Gmail Draft
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleDeleteDraft(d.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-500/10"
-                        title="Delete local draft"
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isEditing && (
+                      <Button variant="secondary" size="sm" onClick={() => startEditDraft(d)}>
+                        Edit
+                      </Button>
+                    )}
+                    {gmail?.connected && (
+                      <Button
+                        variant={d.is_gmail_draft ? 'secondary' : 'primary'}
+                        size="sm"
+                        onClick={() => void handlePushToGmail(d.id)}
+                        loading={pushingId === d.id}
                       >
-                        <Trash2 size={14} />
-                      </button>
+                        <UploadCloud size={13} />
+                        {d.is_gmail_draft ? 'In Gmail Drafts' : 'Push to Gmail Drafts'}
+                      </Button>
+                    )}
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => void handleDeleteDraft(d.id)}
+                      aria-label={`Delete draft ${d.id}`}
+                    >
+                      <Trash2 size={13} />
+                    </Button>
+                  </div>
+                </div>
+
+                {isEditing ? (
+                  <div className="space-y-2.5">
+                    <input
+                      value={editTo}
+                      onChange={(e) => setEditTo(e.target.value)}
+                      placeholder="To"
+                      aria-label="Draft recipient"
+                      className={inputClass}
+                    />
+                    <input
+                      value={editSubject}
+                      onChange={(e) => setEditSubject(e.target.value)}
+                      placeholder="Subject"
+                      aria-label="Draft subject"
+                      className={inputClass}
+                    />
+                    <textarea
+                      value={editBody}
+                      onChange={(e) => setEditBody(e.target.value)}
+                      rows={5}
+                      aria-label="Draft body"
+                      className={inputClass}
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button variant="primary" size="sm" onClick={() => void handleUpdateDraft(d.id)}>
+                        <Save size={13} /> Save Changes
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setEditingDraftId(null)}>
+                        Cancel
+                      </Button>
                     </div>
                   </div>
-
-                  {isEditing ? (
-                    <div className="space-y-2 border-t border-white/10 pt-3">
-                      <input
-                        value={editTo}
-                        onChange={e => setEditTo(e.target.value)}
-                        placeholder="To"
-                        className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-sm outline-none focus:border-indigo-400"
-                      />
-                      <input
-                        value={editSubject}
-                        onChange={e => setEditSubject(e.target.value)}
-                        placeholder="Subject"
-                        className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-sm outline-none focus:border-indigo-400"
-                      />
-                      <textarea
-                        rows={5}
-                        value={editBody}
-                        onChange={e => setEditBody(e.target.value)}
-                        className="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm font-mono outline-none focus:border-indigo-400"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          onClick={() => setEditingDraftId(null)}
-                          className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-slate-300"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => handleUpdateDraft(d.id)}
-                          className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white"
-                        >
-                          <Save size={12} /> Save changes
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <pre className="text-xs text-slate-300 whitespace-pre-wrap break-words bg-white/5 rounded-lg p-3 font-mono">
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="text-sm font-medium text-slate-100">{d.subject}</div>
+                    <div className="text-xs text-slate-400">To: {d.to}</div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-300">
                       {d.body}
-                    </pre>
+                    </p>
+                  </div>
+                )}
+              </Panel>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+
+  if (statusLoading) {
+    return <LoadingState label="Checking Gmail connection…" />
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Smart Inbox"
+        subtitle={
+          gmail?.connected
+            ? `Connected as ${gmail.email}. Search, read threads, extract deadlines, and prepare local drafts.`
+            : 'Gmail is not connected yet. Local drafts remain accessible.'
+        }
+        meta={
+          gmail?.connected ? (
+            <StatusBadge tone="ok" dot>
+              Gmail connected
+            </StatusBadge>
+          ) : (
+            <StatusBadge tone="warn" dot>
+              Disconnected
+            </StatusBadge>
+          )
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-400/15 bg-[#0b1019] p-0.5">
+              {(
+                [
+                  { id: 'inbox', label: 'Inbox', icon: Mail },
+                  { id: 'deadlines', label: 'Deadlines', icon: CalendarClock },
+                  { id: 'drafts', label: `Local Drafts (${drafts.length})`, icon: FileText },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPanel(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    panel === id
+                      ? 'bg-sky-500/15 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon size={13} />
+                  {label}
+                </button>
+              ))}
+            </div>
+            {!gmail?.connected && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const r = await api.post<{ authorization_url: string }>('/gmail/auth/start')
+                    window.open(r.authorization_url, '_blank')
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : String(e))
+                  }
+                }}
+              >
+                Connect Gmail
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {err && (
+        <Banner tone="error" onDismiss={() => setErr(null)}>
+          {err}
+        </Banner>
+      )}
+      {notice && (
+        <Banner tone="success" onDismiss={() => setNotice(null)}>
+          {notice}
+        </Banner>
+      )}
+
+      {panel === 'drafts' && renderDraftsPanel()}
+
+      {panel === 'deadlines' && (
+        <div className="space-y-4">
+          {!gmail?.connected ? (
+            <EmptyState
+              icon={<CalendarClock size={24} />}
+              title="Connect Gmail to scan for deadlines"
+              description="Deadline extraction reads recent messages locally once Gmail is connected."
+            />
+          ) : deadlinesLoading ? (
+            <LoadingState label="Scanning recent emails for deadlines…" />
+          ) : deadlines.length === 0 ? (
+            <EmptyState
+              icon={<CheckCircle2 size={24} />}
+              title="No upcoming deadlines found"
+              description="No deadline keywords or due dates were detected in recent messages."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {deadlines.map((dl, idx) => (
+                <Panel key={`${dl.message_id}-${idx}`} className="p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-slate-100">
+                          {dl.subject || '(No subject)'}
+                        </span>
+                        {dl.keyword && <StatusBadge tone="warn">{dl.keyword}</StatusBadge>}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-400">
+                        {dl.from} · {formatDate(dl.date)}
+                      </div>
+                      <p className="mt-2 text-sm text-slate-300 leading-relaxed">{dl.context}</p>
+                    </div>
+                    {dl.thread_id && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void loadThread(dl.thread_id!)}
+                      >
+                        Open thread <ExternalLink size={12} />
+                      </Button>
+                    )}
+                  </div>
+                </Panel>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {panel === 'inbox' && (
+        <>
+          {!gmail?.connected ? (
+            <EmptyState
+              icon={<Mail size={28} />}
+              title="Gmail is not connected"
+              description="Connect your Google account to search messages, inspect threads, and prepare replies. You can still view and edit saved Local Drafts."
+              action={
+                <Button variant="secondary" size="sm" onClick={() => setPanel('drafts')}>
+                  Open Local Drafts ({drafts.length})
+                </Button>
+              }
+            />
+          ) : viewMode === 'thread' && selectedThreadId ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <Button variant="secondary" size="sm" onClick={backToList}>
+                  <ChevronLeft size={14} /> Back to Inbox
+                </Button>
+                <span className="font-mono-tech text-xs text-slate-500">Thread {selectedThreadId}</span>
+              </div>
+
+              {threadLoading ? (
+                <LoadingState label="Loading thread messages…" />
+              ) : (
+                <div className="space-y-4">
+                  {threadMessages.map((m) => (
+                    <Panel key={m.id} className="p-5">
+                      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-400/10 pb-3">
+                        <div className="min-w-0">
+                          <h3 className="text-base font-semibold text-slate-100">
+                            {m.subject || '(No subject)'}
+                          </h3>
+                          <div className="mt-1 text-xs text-slate-400">
+                            <span className="font-medium text-slate-300">{m.from_addr}</span>
+                            {m.to && <span> → {m.to}</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs text-slate-500 tabular-nums">
+                            {formatDate(m.date)}
+                          </span>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handlePrepareReply(m.id)}
+                            loading={replyLoadingId === m.id}
+                          >
+                            <Reply size={13} /> Prepare Reply
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="whitespace-pre-wrap text-[15px] leading-[1.7] text-slate-200 break-words">
+                        {m.body || m.snippet || '(Empty message body)'}
+                      </div>
+
+                      {m.attachments && m.attachments.length > 0 && (
+                        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-400/10 pt-3">
+                          {m.attachments.map((att) => (
+                            <span
+                              key={att.attachment_id}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-400/15 bg-[#0b1019] px-2.5 py-1 text-xs text-slate-300"
+                            >
+                              <Paperclip size={12} className="text-slate-400" />
+                              {att.filename}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </Panel>
+                  ))}
+
+                  {replyPrep && (
+                    <Panel elevated className="p-5">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-100">
+                            Prepare Local Reply Draft
+                          </h3>
+                          <p className="text-xs text-slate-400">
+                            Saved locally to SQLite first — never sent automatically.
+                          </p>
+                        </div>
+                        <StatusBadge tone="accent">Local Draft</StatusBadge>
+                      </div>
+                      <div className="space-y-3">
+                        <input
+                          value={draftTo}
+                          onChange={(e) => setDraftTo(e.target.value)}
+                          placeholder="To"
+                          aria-label="Reply recipient"
+                          className={inputClass}
+                        />
+                        <input
+                          value={draftSubject}
+                          onChange={(e) => setDraftSubject(e.target.value)}
+                          placeholder="Subject"
+                          aria-label="Reply subject"
+                          className={inputClass}
+                        />
+                        <textarea
+                          value={draftBody}
+                          onChange={(e) => setDraftBody(e.target.value)}
+                          rows={6}
+                          aria-label="Reply body"
+                          className={inputClass}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => void handleSaveLocalDraft()}
+                            loading={savingDraft}
+                          >
+                            <Save size={13} /> Save Local Draft
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={() => setReplyPrep(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    </Panel>
                   )}
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Search & filter bar — architectural hairline strip */}
+              <div className="space-y-3 border-b border-slate-200/8 pb-4">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <Search
+                      size={15}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                    />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search Gmail (e.g., from:recruiter, interview, internship)…"
+                      aria-label="Search Gmail messages"
+                      className={`${inputClass} pl-9`}
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => void loadInbox(true)}
+                    loading={loading}
+                  >
+                    {!loading && <RefreshCw size={14} />} Refresh
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      'all',
+                      'unread',
+                      'important',
+                      'recruiter',
+                      'interview',
+                      'deadline',
+                      'professor',
+                      'newsletter',
+                      'other',
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategory(cat)}
+                      className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors cursor-pointer ${
+                        category === cat
+                          ? 'bg-[#111722] text-sky-300 border border-sky-400/35'
+                          : 'bg-transparent text-slate-400 border border-slate-200/10 hover:text-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Message list */}
+              {loading && messages.length === 0 ? (
+                <LoadingState label="Loading messages…" />
+              ) : visibleMessages.length === 0 ? (
+                <EmptyState
+                  icon={<Mail size={24} />}
+                  title="No matching messages"
+                  description="Try clearing your search query or switching category filters."
+                />
+              ) : (
+                <Panel className="overflow-hidden">
+                  <ul className="divide-y divide-slate-400/10">
+                    {visibleMessages.map((m) => (
+                      <li key={m.id}>
+                        <button
+                          type="button"
+                          onClick={() => void loadThread(m.thread_id)}
+                          className="flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-400/5 cursor-pointer"
+                        >
+                          <div className="mt-1 shrink-0">
+                            {!m.is_read ? (
+                              <Circle size={9} className="fill-sky-400 text-sky-400" />
+                            ) : (
+                              <Circle size={9} className="text-slate-600" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                              <span
+                                className={`truncate text-sm ${
+                                  !m.is_read
+                                    ? 'font-semibold text-slate-100'
+                                    : 'font-medium text-slate-200'
+                                }`}
+                              >
+                                {m.subject || '(No subject)'}
+                              </span>
+                              <span className="shrink-0 text-xs text-slate-500 tabular-nums">
+                                {formatDate(m.date)}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                              <span className="truncate">{m.from_addr || 'Unknown sender'}</span>
+                              {m.is_important && (
+                                <Star size={11} className="fill-amber-400 text-amber-400 shrink-0" />
+                              )}
+                              {m.category && (
+                                <StatusBadge tone={CATEGORY_TONES[m.category] || 'neutral'}>
+                                  {m.category}
+                                </StatusBadge>
+                              )}
+                              {m.has_attachments && (
+                                <Flag size={11} className="text-slate-500 shrink-0" />
+                              )}
+                            </div>
+                            {m.snippet && (
+                              <p className="mt-1 line-clamp-1 text-xs text-slate-400">{m.snippet}</p>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {hasMore && (
+                    <div className="border-t border-slate-400/10 p-3 text-center">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void loadInbox(false)}
+                        loading={loading}
+                      >
+                        {loading ? <Loader2 size={13} className="animate-spin" /> : null}
+                        Load more messages
+                      </Button>
+                    </div>
+                  )}
+                </Panel>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }

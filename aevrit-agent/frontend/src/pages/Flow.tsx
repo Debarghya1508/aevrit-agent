@@ -1,7 +1,16 @@
 /** Aevrit Flow — Automation Centre (durable schedules, recovery, non-overlapping runs & history). */
 import { useCallback, useEffect, useState } from 'react'
 import { api, type FlowJob } from '../lib/api'
-import { Play, Power, Plus, Info, Ban } from 'lucide-react'
+import {
+  Banner,
+  Button,
+  PageHeader,
+  Panel,
+  PanelHeader,
+  StatusBadge,
+  inputClass,
+} from '../components/ui'
+import { Ban, Play, Plus, Power, RefreshCw } from 'lucide-react'
 
 interface FlowRun {
   id: number
@@ -45,33 +54,49 @@ export default function Flow() {
       setJobs(jRes.jobs || [])
       if (jRes.workflows) setWorkflows(jRes.workflows)
       setRuns(rRes.runs || [])
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   const toggle = async (name: string, enabled: boolean) => {
-    setErr(''); setNotice('')
+    setErr('')
+    setNotice('')
     try {
       await api.post(`/flow/jobs/${name}/toggle`, { enabled })
       setNotice(`Job '${name}' ${enabled ? 'resumed' : 'paused'}.`)
-      load()
-    } catch (e) { setErr(String(e)) }
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const cancelJob = async (name: string) => {
-    setErr(''); setNotice('')
+    setErr('')
+    setNotice('')
     try {
       await api.post(`/flow/jobs/${name}/cancel`)
       setNotice(`Cancelled job '${name}'.`)
-      load()
-    } catch (e) { setErr(String(e)) }
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const runNow = async (name: string) => {
-    setErr(''); setNotice('')
+    setErr('')
+    setNotice('')
     try {
-      const out = await api.post<{ ok?: boolean; skipped?: boolean; reason?: string; error?: string }>(`/flow/run/${name}`)
+      const out = await api.post<{
+        ok?: boolean
+        skipped?: boolean
+        reason?: string
+        error?: string
+      }>(`/flow/run/${name}`)
       if (out.skipped) {
         setNotice(`Job '${name}' skipped (${out.reason || 'overlap prevented'}).`)
       } else if (out.ok === false) {
@@ -79,14 +104,17 @@ export default function Flow() {
       } else {
         setNotice(`Job '${name}' completed cleanly.`)
       }
-      load()
-    } catch (e) { setErr(String(e)) }
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const createJob = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!jobName.trim()) return
-    setErr(''); setNotice('')
+    setErr('')
+    setNotice('')
     const schedule_spec =
       schedType === 'interval'
         ? { type: 'interval', minutes: Math.max(1, Number(minutes) || 30) }
@@ -104,182 +132,322 @@ export default function Flow() {
         enabled: true,
       })
       setNotice(`Saved scheduled job '${jobName.trim()}'.`)
-      setJobName(''); setShowCreate(false)
-      load()
-    } catch (e) { setErr(String(e)) }
+      setJobName('')
+      setShowCreate(false)
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
-  const statusBadge = (status: string | null, enabled: boolean) => {
-    if (!enabled) return 'bg-white/5 text-slate-400'
-    if (status === 'success') return 'bg-emerald-500/15 text-emerald-300'
-    if (status === 'failed' || status === 'interrupted') return 'bg-red-500/15 text-red-300'
-    return 'bg-indigo-500/15 text-indigo-300'
+  const statusTone = (status: string | null, enabled: boolean) => {
+    if (!enabled) return 'neutral' as const
+    if (status === 'success') return 'ok' as const
+    if (status === 'failed' || status === 'interrupted') return 'danger' as const
+    return 'accent' as const
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-semibold">Aevrit Flow (Automation Centre)</h2>
-          <p className="text-sm text-slate-400">
-            Durable APScheduler workflows with restart recovery, overlap prevention, bounded retries & missed-job policies.
-          </p>
-        </div>
-        <button onClick={() => setShowCreate(v => !v)}
-          className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2 flex items-center gap-1.5 shrink-0">
-          <Plus size={14} /> Schedule Job
-        </button>
-      </div>
+      <PageHeader
+        title="Aevrit Flow"
+        subtitle="Durable APScheduler workflows with restart recovery, overlap prevention, bounded retries, and missed-job policies."
+        meta={
+          <StatusBadge tone="accent" dot>
+            {jobs.filter((j) => j.enabled).length}/{jobs.length} active
+          </StatusBadge>
+        }
+        actions={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => void load()}>
+              <RefreshCw size={13} /> Refresh
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => setShowCreate((v) => !v)}>
+              <Plus size={14} /> Schedule Job
+            </Button>
+          </>
+        }
+      />
 
-      <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-200 flex items-start gap-2">
-        <Info size={15} className="shrink-0 mt-0.5 text-sky-300" />
-        <span>
-          <strong>Scheduling Authority:</strong> APScheduler (single authority; no duplicate Hermes cron jobs).
-          Local background jobs do <strong>not</strong> run while your laptop is powered off, asleep, or stopped; missed jobs follow each job&apos;s missed-job policy on restart.
+      <Banner tone="info">
+        <span className="text-xs">
+          <strong>Scheduling Authority:</strong> APScheduler runs locally on this device. Local
+          background jobs require AEVRIT and your laptop to be awake; missed jobs follow each job&apos;s
+          missed-job policy on restart.
         </span>
-      </div>
+      </Banner>
 
-      {err && <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm p-3">{err}</div>}
-      {notice && <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3">{notice}</div>}
+      {err && (
+        <Banner tone="error" onDismiss={() => setErr('')}>
+          {err}
+        </Banner>
+      )}
+      {notice && (
+        <Banner tone="success" onDismiss={() => setNotice('')}>
+          {notice}
+        </Banner>
+      )}
 
       {showCreate && (
-        <form onSubmit={createJob} className="rounded-xl border border-indigo-500/30 bg-[#111827] p-4 space-y-3">
-          <h3 className="text-sm font-semibold">Create Custom / One-Time Job</h3>
-          <div className="grid sm:grid-cols-3 gap-2">
-            <input required value={jobName} onChange={e => setJobName(e.target.value)} placeholder="Job name (e.g. evening_check)"
-              className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-xs" />
-            <select value={workflow} onChange={e => setWorkflow(e.target.value)}
-              className="rounded-lg bg-slate-900 border border-white/10 px-2.5 py-1.5 text-xs">
-              {(workflows.length ? workflows : ['daily_productivity_summary', 'morning_briefing', 'check_deadlines', 'check_important_emails', 'discover_opportunities', 'prepare_follow_up_drafts', 'weekly_career_report']).map(w => (
-                <option key={w} value={w}>{w}</option>
-              ))}
-            </select>
-            <select value={schedType} onChange={e => setSchedType(e.target.value as typeof schedType)}
-              className="rounded-lg bg-slate-900 border border-white/10 px-2.5 py-1.5 text-xs">
-              <option value="interval">Recurring Interval</option>
-              <option value="cron">Daily Cron Time</option>
-              <option value="once">One-Time Run</option>
-            </select>
-          </div>
-          <div className="grid sm:grid-cols-4 gap-2 text-xs">
-            {schedType === 'interval' && (
-              <input value={minutes} onChange={e => setMinutes(e.target.value)} placeholder="Every N minutes"
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5" />
-            )}
-            {schedType === 'cron' && (
-              <>
-                <input value={hour} onChange={e => setHour(e.target.value)} placeholder="Hour (0-23)"
-                  className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5" />
-                <input value={minute} onChange={e => setMinute(e.target.value)} placeholder="Minute (0-59)"
-                  className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5" />
-              </>
-            )}
-            {schedType === 'once' && (
-              <input required type="datetime-local" value={runAt} onChange={e => setRunAt(e.target.value)}
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5" />
-            )}
-            <select value={timezone} onChange={e => setTimezone(e.target.value)}
-              className="rounded-lg bg-slate-900 border border-white/10 px-2.5 py-1.5">
-              <option value="Asia/Kolkata">Asia/Kolkata</option>
-              <option value="UTC">UTC</option>
-              <option value="America/New_York">America/New_York</option>
-            </select>
-            <select value={missedPolicy} onChange={e => setMissedPolicy(e.target.value)}
-              className="rounded-lg bg-slate-900 border border-white/10 px-2.5 py-1.5">
-              <option value="run_once">Missed: run_once</option>
-              <option value="skip">Missed: skip</option>
-              <option value="catch_up">Missed: catch_up</option>
-            </select>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowCreate(false)} className="text-xs text-slate-400">Cancel</button>
-            <button type="submit" className="rounded-lg bg-indigo-500 text-white text-xs px-3 py-1.5">Save Job</button>
-          </div>
-        </form>
+        <Panel elevated>
+          <PanelHeader
+            title="Create Custom / One-Time Job"
+            actions={
+              <Button variant="ghost" size="sm" onClick={() => setShowCreate(false)}>
+                Cancel
+              </Button>
+            }
+          />
+          <form onSubmit={createJob} className="space-y-3 p-4">
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              <input
+                required
+                value={jobName}
+                onChange={(e) => setJobName(e.target.value)}
+                placeholder="Job name (e.g. evening_check)"
+                aria-label="Job name"
+                className={inputClass}
+              />
+              <select
+                value={workflow}
+                onChange={(e) => setWorkflow(e.target.value)}
+                aria-label="Workflow"
+                className={inputClass}
+              >
+                {(workflows.length
+                  ? workflows
+                  : [
+                      'daily_productivity_summary',
+                      'morning_briefing',
+                      'check_deadlines',
+                      'check_important_emails',
+                      'discover_opportunities',
+                      'prepare_follow_up_drafts',
+                      'weekly_career_report',
+                    ]
+                ).map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={schedType}
+                onChange={(e) => setSchedType(e.target.value as typeof schedType)}
+                aria-label="Schedule type"
+                className={inputClass}
+              >
+                <option value="interval">Recurring Interval</option>
+                <option value="cron">Daily Cron Time</option>
+                <option value="once">One-Time Run</option>
+              </select>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-4">
+              {schedType === 'interval' && (
+                <input
+                  value={minutes}
+                  onChange={(e) => setMinutes(e.target.value)}
+                  placeholder="Every N minutes"
+                  aria-label="Interval minutes"
+                  className={inputClass}
+                />
+              )}
+              {schedType === 'cron' && (
+                <>
+                  <input
+                    value={hour}
+                    onChange={(e) => setHour(e.target.value)}
+                    placeholder="Hour (0-23)"
+                    aria-label="Cron hour"
+                    className={inputClass}
+                  />
+                  <input
+                    value={minute}
+                    onChange={(e) => setMinute(e.target.value)}
+                    placeholder="Minute (0-59)"
+                    aria-label="Cron minute"
+                    className={inputClass}
+                  />
+                </>
+              )}
+              {schedType === 'once' && (
+                <input
+                  required
+                  type="datetime-local"
+                  value={runAt}
+                  onChange={(e) => setRunAt(e.target.value)}
+                  aria-label="One-time run timestamp"
+                  className={inputClass}
+                />
+              )}
+              <select
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+                aria-label="Job timezone"
+                className={inputClass}
+              >
+                <option value="Asia/Kolkata">Asia/Kolkata</option>
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">America/New_York</option>
+              </select>
+              <select
+                value={missedPolicy}
+                onChange={(e) => setMissedPolicy(e.target.value)}
+                aria-label="Missed job policy"
+                className={inputClass}
+              >
+                <option value="run_once">Missed: run_once</option>
+                <option value="skip">Missed: skip</option>
+                <option value="catch_up">Missed: catch_up</option>
+              </select>
+            </div>
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" size="sm">
+                Save Job
+              </Button>
+            </div>
+          </form>
+        </Panel>
       )}
 
       {/* Jobs Table */}
-      <div className="rounded-xl border border-white/10 bg-[#111827] p-5 overflow-x-auto">
-        <h3 className="font-medium mb-3 text-sm">Scheduled Jobs ({jobs.length})</h3>
-        <table className="w-full text-sm min-w-[720px]">
-          <thead>
-            <tr className="text-left text-xs text-slate-500 border-b border-white/10">
-              <th className="pb-2">Job</th>
-              <th className="pb-2">Schedule & TZ</th>
-              <th className="pb-2">Missed Policy</th>
-              <th className="pb-2">Next Run</th>
-              <th className="pb-2">Last Run</th>
-              <th className="pb-2">Status</th>
-              <th className="pb-2 text-right">Controls</th>
-            </tr>
-          </thead>
-          <tbody>
-            {jobs.map((j) => (
-              <tr key={j.id} className="border-b border-white/5 align-top">
-                <td className="py-2.5">
-                  <div className="font-medium text-slate-100">{j.name}</div>
-                  {j.last_error && <div className="text-[11px] text-red-300 mt-0.5 max-w-xs truncate" title={j.last_error}>{j.last_error}</div>}
-                </td>
-                <td className="py-2.5 text-slate-300 text-xs">
-                  <div>{j.schedule}</div>
-                  <div className="text-slate-500">{j.timezone || 'Asia/Kolkata'}</div>
-                </td>
-                <td className="py-2.5 text-xs text-slate-400">{j.missed_policy || 'run_once'}</td>
-                <td className="py-2.5 text-xs text-slate-400">
-                  {j.next_run_at ? new Date(j.next_run_at).toLocaleString() : '—'}
-                </td>
-                <td className="py-2.5 text-xs text-slate-400">
-                  {j.last_run_at ? new Date(j.last_run_at).toLocaleString() : 'never'}
-                </td>
-                <td className="py-2.5">
-                  <span className={`text-xs rounded-full px-2 py-0.5 ${statusBadge(j.last_status, j.enabled)}`}>
-                    {j.enabled ? (j.last_status || 'pending') : 'paused'}
-                  </span>
-                </td>
-                <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                  <button onClick={() => runNow(j.name)} disabled={!j.enabled} title="Run now"
-                    className="rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 disabled:opacity-40 p-1.5 text-indigo-200 inline-block">
-                    <Play size={13} />
-                  </button>
-                  <button onClick={() => toggle(j.name, !j.enabled)} title={j.enabled ? 'Pause' : 'Resume'}
-                    className={`rounded-md p-1.5 inline-block ${j.enabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-slate-400'}`}>
-                    <Power size={13} />
-                  </button>
-                  <button onClick={() => cancelJob(j.name)} title="Cancel job"
-                    className="rounded-md bg-red-500/10 hover:bg-red-500/20 p-1.5 text-red-300 inline-block">
-                    <Ban size={13} />
-                  </button>
-                </td>
+      <Panel className="overflow-hidden">
+        <PanelHeader title={`Scheduled Jobs (${jobs.length})`} />
+        <div className="overflow-x-auto p-4">
+          <table className="w-full min-w-[740px] text-sm">
+            <thead>
+              <tr className="border-b border-slate-400/10 text-left text-xs text-slate-400">
+                <th className="pb-2.5 font-medium">Job</th>
+                <th className="pb-2.5 font-medium">Schedule & TZ</th>
+                <th className="pb-2.5 font-medium">Missed Policy</th>
+                <th className="pb-2.5 font-medium">Next Run</th>
+                <th className="pb-2.5 font-medium">Last Run</th>
+                <th className="pb-2.5 font-medium">Status</th>
+                <th className="pb-2.5 text-right font-medium">Controls</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-400/10">
+              {jobs.map((j) => (
+                <tr key={j.id} className="align-top">
+                  <td className="py-3 pr-3">
+                    <div className="font-medium text-slate-100">{j.name}</div>
+                    {j.last_error && (
+                      <div
+                        className="mt-0.5 max-w-xs truncate text-xs text-rose-300"
+                        title={j.last_error}
+                      >
+                        {j.last_error}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3 pr-3 text-xs text-slate-300">
+                    <div className="font-mono-tech">{j.schedule}</div>
+                    <div className="text-slate-500">{j.timezone || 'Asia/Kolkata'}</div>
+                  </td>
+                  <td className="py-3 pr-3 font-mono-tech text-xs text-slate-400">
+                    {j.missed_policy || 'run_once'}
+                  </td>
+                  <td className="py-3 pr-3 text-xs text-slate-400 tabular-nums">
+                    {j.next_run_at ? new Date(j.next_run_at).toLocaleString() : '—'}
+                  </td>
+                  <td className="py-3 pr-3 text-xs text-slate-400 tabular-nums">
+                    {j.last_run_at ? new Date(j.last_run_at).toLocaleString() : 'never'}
+                  </td>
+                  <td className="py-3 pr-3">
+                    <StatusBadge tone={statusTone(j.last_status, j.enabled)} dot>
+                      {j.enabled ? j.last_status || 'pending' : 'paused'}
+                    </StatusBadge>
+                  </td>
+                  <td className="py-3 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void runNow(j.name)}
+                        disabled={!j.enabled}
+                        title="Run now"
+                        aria-label={`Run ${j.name} now`}
+                      >
+                        <Play size={12} />
+                      </Button>
+                      <Button
+                        variant={j.enabled ? 'success' : 'secondary'}
+                        size="sm"
+                        onClick={() => void toggle(j.name, !j.enabled)}
+                        title={j.enabled ? 'Pause' : 'Resume'}
+                        aria-label={`${j.enabled ? 'Pause' : 'Resume'} ${j.name}`}
+                      >
+                        <Power size={12} />
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => void cancelJob(j.name)}
+                        title="Cancel job"
+                        aria-label={`Cancel ${j.name}`}
+                      >
+                        <Ban size={12} />
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
 
-      {/* Recent Runs */}
-      <div className="rounded-xl border border-white/10 bg-[#111827] p-5">
-        <h3 className="font-medium mb-3 text-sm">Recent Executions ({runs.length})</h3>
-        {runs.length === 0 && <p className="text-sm text-slate-500">No runs recorded yet.</p>}
-        <ul className="space-y-2">
-          {runs.map((r) => (
-            <li key={r.id} className="text-xs border-b border-white/5 pb-2 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`rounded-full px-2 py-0.5 ${statusBadge(r.status, true)}`}>{r.status}</span>
-                <span className="font-medium text-slate-200">{r.job_name || `job#${r.job_id}`}</span>
-                <span className="text-slate-500">({r.trigger_type || 'manual'} · attempt {r.attempt ?? 1})</span>
-                <span className="text-slate-500">{r.started_at ? new Date(r.started_at).toLocaleString() : ''}</span>
-                {r.error && <span className="text-red-300">{r.error}</span>}
-              </div>
-              {r.output && (
-                <details>
-                  <summary className="text-[11px] text-slate-400 cursor-pointer">Output</summary>
-                  <pre className="text-[11px] text-slate-300 bg-black/30 rounded p-2 mt-1 overflow-x-auto">{JSON.stringify(r.output, null, 2)}</pre>
-                </details>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
+      {/* Chronological Activity Timeline */}
+      <Panel>
+        <PanelHeader title={`Chronological Execution Timeline (${runs.length})`} />
+        <div className="p-5">
+          {runs.length === 0 ? (
+            <p className="text-sm text-[#A0AAB8]">No runs recorded yet.</p>
+          ) : (
+            <ol className="relative ml-2 space-y-4 border-l border-slate-200/12 pl-5">
+              {runs.map((r) => {
+                const dotColor =
+                  r.status === 'success'
+                    ? 'bg-[#54D6A0]'
+                    : r.status === 'failed' || r.status === 'interrupted'
+                      ? 'bg-[#FF646E]'
+                      : 'bg-[#71DFFF]'
+                return (
+                  <li key={r.id} className="relative space-y-1 text-xs">
+                    <span
+                      className={`absolute -left-[25px] top-1.5 h-2 w-2 rounded-full ${dotColor}`}
+                      aria-hidden="true"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge tone={statusTone(r.status, true)}>{r.status}</StatusBadge>
+                      <span className="font-medium text-[#F0F4F8]">
+                        {r.job_name || `job#${r.job_id}`}
+                      </span>
+                      <span className="text-[#647182]">
+                        {r.trigger_type || 'manual'} · attempt {r.attempt ?? 1}
+                      </span>
+                      <span className="font-mono-tech text-[#647182] tabular-nums ml-auto">
+                        {r.started_at ? new Date(r.started_at).toLocaleString() : ''}
+                      </span>
+                    </div>
+                    {r.error && <div className="text-[#FF646E]">{r.error}</div>}
+                    {r.output && (
+                      <details>
+                        <summary className="cursor-pointer text-[11px] text-[#A0AAB8] hover:text-[#F0F4F8]">
+                          Execution output
+                        </summary>
+                        <pre className="mt-1 overflow-x-auto rounded bg-[#050609] border border-slate-200/10 p-2.5 font-mono-tech text-[11px] text-[#A0AAB8]">
+                          {JSON.stringify(r.output, null, 2)}
+                        </pre>
+                      </details>
+                    )}
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </div>
+      </Panel>
     </div>
   )
 }

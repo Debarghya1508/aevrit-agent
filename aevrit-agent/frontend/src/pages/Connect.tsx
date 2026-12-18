@@ -1,8 +1,26 @@
-/** Aevrit Connect — Companion workflows for WhatsApp, LinkedIn, Instagram (local drafts only). */
+/** Aevrit Connect — Genuine integration statuses & companion workflows (local drafts only). */
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../lib/api'
+import { api, type GmailStatus } from '../lib/api'
 import {
-  MessageCircle, UserPlus, Image, Copy, Save, Trash2, Info, Sparkles, Calendar as CalIcon
+  Banner,
+  Button,
+  PageHeader,
+  Panel,
+  PanelHeader,
+  StatusBadge,
+  inputClass,
+} from '../components/ui'
+import {
+  Calendar as CalIcon,
+  Copy,
+  Image,
+  Mail,
+  MessageCircle,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+  UserPlus,
 } from 'lucide-react'
 
 interface PlatformStatus {
@@ -10,6 +28,12 @@ interface PlatformStatus {
   status: string
   blocker?: string
   account?: { username?: string; name?: string; account_type?: string }
+}
+
+interface CalendarStatus {
+  connected: boolean
+  account_email?: string
+  writes_enabled?: boolean
 }
 
 interface WhatsAppDraft {
@@ -36,9 +60,18 @@ interface InstagramEntry {
   status: string
 }
 
+function statusBadgeTone(connected: boolean, status?: string): 'ok' | 'warn' | 'accent' | 'neutral' {
+  if (connected) return 'ok'
+  if (status === 'authorization_required') return 'warn'
+  if (status === 'companion_only' || status === 'sandbox') return 'accent'
+  return 'neutral'
+}
+
 export default function Connect() {
   const [activeTab, setActiveTab] = useState<'whatsapp' | 'linkedin' | 'instagram'>('whatsapp')
   const [statuses, setStatuses] = useState<Record<string, PlatformStatus>>({})
+  const [gmail, setGmail] = useState<GmailStatus | null>(null)
+  const [calendar, setCalendar] = useState<CalendarStatus | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -46,7 +79,9 @@ export default function Connect() {
   const [waContact, setWaContact] = useState('')
   const [waIncoming, setWaIncoming] = useState('')
   const [waDraft, setWaDraft] = useState('')
-  const [waTone, setWaTone] = useState<'professional' | 'casual' | 'friendly' | 'concise'>('professional')
+  const [waTone, setWaTone] = useState<'professional' | 'casual' | 'friendly' | 'concise'>(
+    'professional'
+  )
   const [waDrafts, setWaDrafts] = useState<WhatsAppDraft[]>([])
 
   // LinkedIn companion state
@@ -72,20 +107,28 @@ export default function Connect() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [integ, wa, li, ig] = await Promise.all([
+      const [integ, wa, li, ig, gm, cal] = await Promise.all([
         api.get<Record<string, PlatformStatus>>('/integrations'),
         api.get<{ drafts: WhatsAppDraft[] }>('/connect/whatsapp/drafts'),
         api.get<{ history: LinkedInItem[] }>('/connect/linkedin/history'),
         api.get<{ calendar: InstagramEntry[] }>('/connect/instagram/calendar'),
+        api.get<GmailStatus>('/gmail/auth/status').catch(() => ({ connected: false })),
+        api.get<CalendarStatus>('/calendar/auth/status').catch(() => ({ connected: false })),
       ])
       setStatuses(integ)
       setWaDrafts(wa.drafts || [])
       setLiHistory(li.history || [])
       setIgCalendar(ig.calendar || [])
-    } catch (e) { setErr(String(e)) }
+      setGmail(gm)
+      setCalendar(cal)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }, [])
 
-  useEffect(() => { loadAll() }, [loadAll])
+  useEffect(() => {
+    void loadAll()
+  }, [loadAll])
 
   // --- WhatsApp Handlers ---
   const handleWaGenerate = () => {
@@ -106,7 +149,8 @@ export default function Connect() {
 
   const handleWaSave = async () => {
     if (!waDraft.trim()) return
-    setErr(null); setNotice(null)
+    setErr(null)
+    setNotice(null)
     const draft: WhatsAppDraft = {
       id: crypto.randomUUID(),
       contact: waContact.trim() || 'Manual Contact',
@@ -118,21 +162,26 @@ export default function Connect() {
       await api.post('/connect/whatsapp/drafts', draft)
       setNotice('Saved WhatsApp reply draft locally (not sent — copy & send manually).')
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleWaDelete = async (id: string) => {
     try {
       await api.del(`/connect/whatsapp/drafts/${id}`)
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   // --- LinkedIn Handlers ---
   const handleLiAnalyze = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!liTitle.trim() || !liDesc.trim()) return
-    setErr(null); setNotice(null)
+    setErr(null)
+    setNotice(null)
     try {
       const res = await api.post<{
         extracted_skills: string[]
@@ -151,12 +200,15 @@ export default function Connect() {
         missing_skills: res.missing_skills,
       })
       setLiOutreachDraft(res.outreach_draft)
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleLiSave = async () => {
     if (!liOutreachDraft.trim()) return
-    setErr(null); setNotice(null)
+    setErr(null)
+    setNotice(null)
     try {
       await api.post('/connect/linkedin/history', {
         jobTitle: liTitle.trim() || 'Role',
@@ -166,7 +218,9 @@ export default function Connect() {
       })
       setNotice('Saved LinkedIn outreach draft locally (no automated messaging).')
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleLiDelete = async (id?: number) => {
@@ -174,14 +228,18 @@ export default function Connect() {
     try {
       await api.del(`/connect/linkedin/history/${id}`)
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   // --- Instagram Handlers ---
   const handleIgIdeas = async () => {
     setErr(null)
     try {
-      const res = await api.get<{ profile: Record<string, Record<string, string>> }>('/profile/verified')
+      const res = await api.get<{ profile: Record<string, Record<string, string>> }>(
+        '/profile/verified'
+      )
       const skills = Object.values(res.profile?.skill || {}).slice(0, 3)
       const projects = Object.values(res.profile?.project || {}).slice(0, 2)
       setIgIdeas([
@@ -189,13 +247,19 @@ export default function Connect() {
         `3 practical workflows I automated using ${skills[1] || 'LLMs'} & ${skills[2] || 'Python'}`,
         `Behind the scenes: evaluating agentic AI systems safely in local environments`,
       ])
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleIgSaveCalendar = async () => {
     if (!igCaption.trim() || !igDate) return
-    setErr(null); setNotice(null)
-    const tags = igHashtagsText.split(/\s+/).map(t => t.trim()).filter(Boolean)
+    setErr(null)
+    setNotice(null)
+    const tags = igHashtagsText
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
     try {
       await api.post('/connect/instagram/calendar', {
         date: igDate,
@@ -205,7 +269,9 @@ export default function Connect() {
       })
       setNotice(`Scheduled local Instagram draft for ${igDate} (manual posting required).`)
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleIgToggleStatus = async (item: InstagramEntry) => {
@@ -214,7 +280,9 @@ export default function Connect() {
     try {
       await api.patch(`/connect/instagram/calendar/${item.id}`, { status: next })
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const handleIgDelete = async (id?: number) => {
@@ -222,315 +290,576 @@ export default function Connect() {
     try {
       await api.del(`/connect/instagram/calendar/${id}`)
       await loadAll()
-    } catch (e) { setErr(String(e)) }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const currentStatus = statuses[activeTab]
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-semibold">Aevrit Connect (Companion Mode)</h2>
-        <p className="text-sm text-slate-400">
-          Manual companion workflows for WhatsApp, LinkedIn, and Instagram. Drafts stay local in SQLite — never auto-sent or scraped.
-        </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="Integrations & Connect"
+        subtitle="Genuine connection states across Google and social platforms. Companion drafts stay local in SQLite and are never auto-sent."
+        actions={
+          <Button variant="secondary" size="sm" onClick={() => void loadAll()}>
+            <RefreshCw size={13} /> Refresh Status
+          </Button>
+        }
+      />
+
+      {/* Genuine Integration Overview Matrix */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="aevrit-panel p-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#F0F4F8] flex items-center gap-1.5 truncate">
+              <Mail size={13} className="text-[#71DFFF] shrink-0" /> Gmail
+            </span>
+            <StatusBadge tone={gmail?.connected ? 'ok' : 'warn'} dot className="shrink-0">
+              {gmail?.connected ? 'connected' : 'offline'}
+            </StatusBadge>
+          </div>
+          <div className="mt-2 truncate text-[11px] text-[#A0AAB8]">
+            {gmail?.connected ? gmail.email : 'OAuth required'}
+          </div>
+        </div>
+
+        <div className="aevrit-panel p-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#F0F4F8] flex items-center gap-1.5 truncate">
+              <CalIcon size={13} className="text-[#9CB8FF] shrink-0" /> Calendar
+            </span>
+            <StatusBadge tone={calendar?.connected ? 'ok' : 'warn'} dot className="shrink-0">
+              {calendar?.connected ? 'read-only' : 'offline'}
+            </StatusBadge>
+          </div>
+          <div className="mt-2 truncate text-[11px] text-[#A0AAB8]">
+            {calendar?.connected ? calendar.account_email || 'Read-only scope' : 'OAuth required'}
+          </div>
+        </div>
+
+        {(['whatsapp', 'linkedin', 'instagram'] as const).map((plat) => {
+          const st = statuses[plat]
+          return (
+            <button
+              key={plat}
+              type="button"
+              onClick={() => setActiveTab(plat)}
+              className={`aevrit-panel min-w-0 p-3.5 text-left transition-colors cursor-pointer ${
+                activeTab === plat ? 'border-[#71DFFF]/40 bg-[#10151D]' : 'hover:border-slate-200/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium capitalize text-[#F0F4F8] truncate">{plat}</span>
+                <StatusBadge tone={statusBadgeTone(!!st?.connected, st?.status)} dot className="shrink-0">
+                  {st?.connected ? 'connected' : st?.status === 'companion_only' ? 'companion' : st?.status || 'offline'}
+                </StatusBadge>
+              </div>
+              <div className="mt-2 truncate text-[11px] text-[#A0AAB8]">
+                {st?.connected
+                  ? st.account?.name || st.account?.username || 'Authorized'
+                  : 'Companion drafts active'}
+              </div>
+            </button>
+          )
+        })}
       </div>
 
-      {/* Tab Bar */}
-      <div className="flex gap-1 bg-white/5 border border-white/10 rounded-lg p-1 w-fit">
-        <button onClick={() => setActiveTab('whatsapp')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm ${activeTab === 'whatsapp' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'}`}>
-          <MessageCircle size={15} /> WhatsApp
-        </button>
-        <button onClick={() => setActiveTab('linkedin')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm ${activeTab === 'linkedin' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'}`}>
-          <UserPlus size={15} /> LinkedIn
-        </button>
-        <button onClick={() => setActiveTab('instagram')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm ${activeTab === 'instagram' ? 'bg-indigo-500/20 text-indigo-300' : 'text-slate-400 hover:text-slate-200'}`}>
-          <Image size={15} /> Instagram
-        </button>
+      {/* Platform Tabs */}
+      <div className="inline-flex rounded-lg border border-slate-400/15 bg-[#0b1019] p-1">
+        {(
+          [
+            { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+            { id: 'linkedin', label: 'LinkedIn', icon: UserPlus },
+            { id: 'instagram', label: 'Instagram', icon: Image },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveTab(id)}
+            className={`inline-flex items-center gap-2 rounded-md px-4 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === id
+                ? 'bg-sky-500/15 text-sky-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
       </div>
 
-      {/* Truthful Integration Status Banner */}
-      <div className={`rounded-lg border p-3 text-xs flex items-start gap-2 ${
-        currentStatus?.connected
-          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-          : currentStatus?.status === 'authorization_required'
-            ? 'border-orange-500/30 bg-orange-500/10 text-orange-200'
-            : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-      }`}>
-        <Info size={15} className="shrink-0 mt-0.5" />
-        <div>
-          <strong>
-            Status: {currentStatus?.connected ? `Connected (${currentStatus.status})` : (currentStatus?.status || 'disconnected')}
-          </strong>
-          {currentStatus?.blocker && <span> — {currentStatus.blocker}</span>}
+      {/* Truthful Status Banner */}
+      <Banner
+        tone={
+          currentStatus?.connected
+            ? 'success'
+            : currentStatus?.status === 'authorization_required'
+              ? 'warn'
+              : 'info'
+        }
+      >
+        <div className="space-y-1 text-xs">
+          <div>
+            <strong>
+              Status:{' '}
+              {currentStatus?.connected
+                ? `Connected (${currentStatus.status})`
+                : currentStatus?.status || 'disconnected'}
+            </strong>
+            {currentStatus?.blocker && <span> — {currentStatus.blocker}</span>}
+          </div>
           {currentStatus?.connected && activeTab === 'instagram' && currentStatus.account && (
-            <div className="mt-1 text-emerald-300">Connected as @{currentStatus.account.username} ({currentStatus.account.account_type})</div>
+            <div className="text-emerald-300">
+              Connected as @{currentStatus.account.username} ({currentStatus.account.account_type})
+            </div>
           )}
           {currentStatus?.connected && activeTab === 'linkedin' && currentStatus.account && (
-            <div className="mt-1 text-emerald-300">Connected as {currentStatus.account.name}</div>
+            <div className="text-emerald-300">Connected as {currentStatus.account.name}</div>
           )}
           {activeTab === 'whatsapp' && !currentStatus?.connected && (
-            <div className="mt-1">
-              Official Cloud API path requires: Meta Business Portfolio → WhatsApp Business Account → Phone Number ID →
-              System User token (whatsapp_business_messaging) → public HTTPS webhook. Set AEVRIT_WHATSAPP_PHONE_NUMBER_ID,
-              AEVRIT_WHATSAPP_ACCESS_TOKEN, AEVRIT_WHATSAPP_VERIFY_TOKEN in <code>.env</code> to connect (sandbox test
-              number is free; personal-account bridges violate WhatsApp ToS).
+            <div>
+              Official Cloud API requires Meta Business Portfolio → WhatsApp Business Account →
+              Phone Number ID → System User token + public HTTPS webhook. Set{' '}
+              <code className="font-mono-tech">AEVRIT_WHATSAPP_*</code> in{' '}
+              <code className="font-mono-tech">.env</code> to connect.
             </div>
           )}
           {activeTab === 'instagram' && !currentStatus?.connected && (
-            <div className="mt-1">
-              Official API path requires: Instagram Professional (Business/Creator) account + Meta app with
-              instagram_business_basic &amp; instagram_business_content_publish. Set AEVRIT_INSTAGRAM_CLIENT_ID /
-              AEVRIT_INSTAGRAM_CLIENT_SECRET, then click <em>Connect Instagram</em> (localhost redirect allowed in
-              Development Mode for app admins/testers).
+            <div>
+              Official API requires Instagram Professional account + Meta app with{' '}
+              <code className="font-mono-tech">instagram_business_basic</code> &amp;{' '}
+              <code className="font-mono-tech">instagram_business_content_publish</code>.
             </div>
           )}
           {activeTab === 'linkedin' && !currentStatus?.connected && (
-            <div className="mt-1">
-              Official API path requires: LinkedIn Developer App with self-serve 'Share on LinkedIn' (w_member_social)
-              + 'Sign In with LinkedIn using OpenID Connect'. Set AEVRIT_LINKEDIN_CLIENT_ID / AEVRIT_LINKEDIN_CLIENT_SECRET,
-              then click <em>Connect LinkedIn</em>. Job scraping, InMail and automated connection requests remain
-              unavailable via public API and are not implemented.
+            <div>
+              Official API requires LinkedIn Developer App with &ldquo;Share on LinkedIn&rdquo; (
+              <code className="font-mono-tech">w_member_social</code>) + OpenID Connect. Job
+              scraping, InMail, and automated connection requests are not implemented.
             </div>
           )}
         </div>
-      </div>
+      </Banner>
 
-      {/* OAuth Connect Buttons (Instagram / LinkedIn) */}
+      {/* OAuth Connect Controls (Instagram / LinkedIn) */}
       {activeTab !== 'whatsapp' && (
-        <div className="flex items-center gap-2">
-          <button
-            onClick={async () => {
-              setErr(null); setNotice(null)
-              try {
-                const r = await api.get<{ authorization_url: string }>(`/connect/${activeTab}/auth/start`)
-                window.open(r.authorization_url, '_blank')
-                setNotice(`Opened ${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} OAuth consent in a new tab. Complete consent, then paste the redirected localhost URL below.`)
-              } catch (e: any) { setErr(e?.message || String(e)) }
-            }}
-            className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2"
-          >
-            Connect {activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'}
-          </button>
-          <input value={oauthCallbackUrl} onChange={e => setOauthCallbackUrl(e.target.value)}
-            placeholder="Paste redirected http://localhost:8766/callback?code=…&state=… URL"
-            className="flex-1 rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-xs outline-none focus:border-indigo-400" />
-          <button
-            onClick={async () => {
-              setErr(null); setNotice(null)
-              try {
-                const u = new URL(oauthCallbackUrl.trim())
-                const code = u.searchParams.get('code')
-                const state = u.searchParams.get('state')
-                if (!code || !state) throw new Error('Redirect URL must contain code & state parameters')
-                await api.post(`/connect/${activeTab}/auth/callback`, { code, state })
-                setOauthCallbackUrl('')
-                setNotice(`${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} connected. Token stored locally (ACL-hardened).`)
-                await loadAll()
-              } catch (e: any) { setErr(e?.message || String(e)) }
-            }}
-            disabled={!oauthCallbackUrl.trim()}
-            className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-xs px-3 py-2 disabled:opacity-40"
-          >
-            Complete Connection
-          </button>
-          {currentStatus?.connected && (
-            <button
+        <Panel className="p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Button
+              variant="primary"
+              size="sm"
               onClick={async () => {
-                try { await api.del(`/connect/${activeTab}/auth`); await loadAll() } catch (e: any) { setErr(e?.message || String(e)) }
+                setErr(null)
+                setNotice(null)
+                try {
+                  const r = await api.get<{ authorization_url: string }>(
+                    `/connect/${activeTab}/auth/start`
+                  )
+                  window.open(r.authorization_url, '_blank')
+                  setNotice(
+                    `Opened ${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} OAuth consent in a new tab. Complete consent, then paste the redirected localhost URL.`
+                  )
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                }
               }}
-              className="rounded-lg border border-white/15 text-xs px-3 py-2 text-slate-300"
             >
-              Disconnect
-            </button>
-          )}
-        </div>
+              Connect {activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'}
+            </Button>
+            <input
+              value={oauthCallbackUrl}
+              onChange={(e) => setOauthCallbackUrl(e.target.value)}
+              placeholder="Paste redirected http://localhost:8766/callback?code=…&state=… URL"
+              aria-label="OAuth callback redirect URL"
+              className={`${inputClass} flex-1 text-xs`}
+            />
+            <Button
+              variant="success"
+              size="sm"
+              disabled={!oauthCallbackUrl.trim()}
+              onClick={async () => {
+                setErr(null)
+                setNotice(null)
+                try {
+                  const u = new URL(oauthCallbackUrl.trim())
+                  const code = u.searchParams.get('code')
+                  const state = u.searchParams.get('state')
+                  if (!code || !state) {
+                    throw new Error('Redirect URL must contain code & state parameters')
+                  }
+                  await api.post(`/connect/${activeTab}/auth/callback`, { code, state })
+                  setOauthCallbackUrl('')
+                  setNotice(
+                    `${activeTab === 'instagram' ? 'Instagram' : 'LinkedIn'} connected. Token stored locally (ACL-hardened).`
+                  )
+                  await loadAll()
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                }
+              }}
+            >
+              Complete Connection
+            </Button>
+            {currentStatus?.connected && (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await api.del(`/connect/${activeTab}/auth`)
+                    await loadAll()
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : String(e))
+                  }
+                }}
+              >
+                Disconnect
+              </Button>
+            )}
+          </div>
+        </Panel>
       )}
 
-      {err && <div className="rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm p-3">{err}</div>}
-      {notice && <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3">{notice}</div>}
+      {err && (
+        <Banner tone="error" onDismiss={() => setErr(null)}>
+          {err}
+        </Banner>
+      )}
+      {notice && (
+        <Banner tone="success" onDismiss={() => setNotice(null)}>
+          {notice}
+        </Banner>
+      )}
 
       {/* WHATSAPP */}
       {activeTab === 'whatsapp' && (
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <h3 className="font-medium text-sm">User-Provided Message & Reply Draft</h3>
-            <div className="grid sm:grid-cols-2 gap-2">
-              <input value={waContact} onChange={e => setWaContact(e.target.value)} placeholder="Contact name"
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
-              <select value={waTone} onChange={e => setWaTone(e.target.value as typeof waTone)}
-                className="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none">
-                <option value="professional">Tone: Professional</option>
-                <option value="friendly">Tone: Friendly</option>
-                <option value="casual">Tone: Casual</option>
-                <option value="concise">Tone: Concise</option>
-              </select>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Panel>
+            <PanelHeader title="User-Provided Message & Reply Draft" />
+            <div className="space-y-3 p-5">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input
+                  value={waContact}
+                  onChange={(e) => setWaContact(e.target.value)}
+                  placeholder="Contact name"
+                  aria-label="WhatsApp contact name"
+                  className={inputClass}
+                />
+                <select
+                  value={waTone}
+                  onChange={(e) => setWaTone(e.target.value as typeof waTone)}
+                  aria-label="WhatsApp reply tone"
+                  className={inputClass}
+                >
+                  <option value="professional">Tone: Professional</option>
+                  <option value="friendly">Tone: Friendly</option>
+                  <option value="casual">Tone: Casual</option>
+                  <option value="concise">Tone: Concise</option>
+                </select>
+              </div>
+              <textarea
+                rows={3}
+                value={waIncoming}
+                onChange={(e) => setWaIncoming(e.target.value)}
+                placeholder="Paste the message you received on WhatsApp…"
+                aria-label="Incoming WhatsApp message"
+                className={inputClass}
+              />
+              <Button variant="primary" size="sm" onClick={handleWaGenerate}>
+                Generate Reply Draft
+              </Button>
+              <textarea
+                rows={4}
+                value={waDraft}
+                onChange={(e) => setWaDraft(e.target.value)}
+                placeholder="Editable WhatsApp reply draft…"
+                aria-label="Editable WhatsApp reply draft"
+                className={inputClass}
+              />
+              <div className="flex gap-2">
+                <Button
+                  variant="success"
+                  size="sm"
+                  onClick={() => void handleWaSave()}
+                  disabled={!waDraft.trim()}
+                >
+                  <Save size={13} /> Save Local Draft
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void navigator.clipboard.writeText(waDraft)}
+                  disabled={!waDraft.trim()}
+                >
+                  <Copy size={13} /> Copy
+                </Button>
+              </div>
             </div>
-            <textarea rows={3} value={waIncoming} onChange={e => setWaIncoming(e.target.value)}
-              placeholder="Paste the message you received on WhatsApp…"
-              className="w-full rounded-lg bg-white/5 border border-white/10 p-3 text-sm outline-none focus:border-indigo-400" />
-            <button onClick={handleWaGenerate}
-              className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2">
-              Generate Reply Draft
-            </button>
-            <textarea rows={4} value={waDraft} onChange={e => setWaDraft(e.target.value)}
-              placeholder="Editable WhatsApp reply draft…"
-              className="w-full rounded-lg bg-black/30 border border-white/10 p-3 text-sm outline-none focus:border-indigo-400" />
-            <div className="flex gap-2">
-              <button onClick={handleWaSave} disabled={!waDraft.trim()}
-                className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-xs px-3 py-2 flex items-center gap-1 disabled:opacity-40">
-                <Save size={13} /> Save Local Draft
-              </button>
-              <button onClick={() => navigator.clipboard.writeText(waDraft)} disabled={!waDraft.trim()}
-                className="rounded-lg border border-white/15 text-xs px-3 py-2 text-slate-300 flex items-center gap-1 disabled:opacity-40">
-                <Copy size={13} /> Copy
-              </button>
-            </div>
-          </div>
+          </Panel>
 
-          <div className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <h3 className="font-medium text-sm">Saved WhatsApp Drafts ({waDrafts.length})</h3>
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {waDrafts.map(d => (
-                <div key={d.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-1">
+          <Panel>
+            <PanelHeader title={`Saved WhatsApp Drafts (${waDrafts.length})`} />
+            <div className="max-h-96 space-y-2 overflow-y-auto p-5">
+              {waDrafts.map((d) => (
+                <div
+                  key={d.id}
+                  className="space-y-1 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-100">{d.contact} · <span className="text-indigo-300">{d.tone}</span></span>
-                    <button onClick={() => handleWaDelete(d.id)} className="text-slate-400 hover:text-red-300"><Trash2 size={13} /></button>
+                    <span className="font-semibold text-slate-100">
+                      {d.contact} · <span className="text-sky-300">{d.tone}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleWaDelete(d.id)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                      aria-label={`Delete draft for ${d.contact}`}
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
-                  <p className="text-slate-300 whitespace-pre-wrap">{d.body}</p>
+                  <p className="whitespace-pre-wrap text-slate-300">{d.body}</p>
                 </div>
               ))}
-              {waDrafts.length === 0 && <p className="text-xs text-slate-500">No saved WhatsApp drafts yet.</p>}
+              {waDrafts.length === 0 && (
+                <p className="text-xs text-slate-400">No saved WhatsApp drafts yet.</p>
+              )}
             </div>
-          </div>
+          </Panel>
         </div>
       )}
 
       {/* LINKEDIN */}
       {activeTab === 'linkedin' && (
-        <div className="grid lg:grid-cols-2 gap-5">
-          <form onSubmit={handleLiAnalyze} className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <h3 className="font-medium text-sm">Pasted LinkedIn Job Analysis & Outreach Draft</h3>
-            <div className="grid sm:grid-cols-3 gap-2">
-              <input required value={liTitle} onChange={e => setLiTitle(e.target.value)} placeholder="Role Title *"
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm outline-none" />
-              <input value={liCompany} onChange={e => setLiCompany(e.target.value)} placeholder="Company"
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-sm outline-none" />
-              <select value={liTone} onChange={e => setLiTone(e.target.value as typeof liTone)}
-                className="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none">
-                <option value="professional">Professional</option>
-                <option value="warm">Warm</option>
-                <option value="direct">Direct</option>
-              </select>
-            </div>
-            <textarea required rows={4} value={liDesc} onChange={e => setLiDesc(e.target.value)}
-              placeholder="Paste the job description text here (never scraped automatically)…"
-              className="w-full rounded-lg bg-white/5 border border-white/10 p-3 text-sm outline-none focus:border-indigo-400" />
-            <button type="submit" className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2 flex items-center gap-1.5">
-              <Sparkles size={13} /> Analyze JD & Draft Outreach
-            </button>
-
-            {liAnalysis && (
-              <div className="rounded-lg border border-white/10 bg-black/20 p-3 text-xs space-y-1">
-                <div><span className="text-slate-400">Extracted skills:</span> {liAnalysis.extracted_skills.join(', ') || 'None detected'}</div>
-                <div className="text-emerald-300">Matching verified skills: {liAnalysis.matching_skills.join(', ') || 'None'}</div>
-                <div className="text-amber-300">Skill gaps: {liAnalysis.missing_skills.join(', ') || 'None'}</div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Panel>
+            <PanelHeader title="Pasted LinkedIn Job Analysis & Outreach Draft" />
+            <form onSubmit={handleLiAnalyze} className="space-y-3 p-5">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <input
+                  required
+                  value={liTitle}
+                  onChange={(e) => setLiTitle(e.target.value)}
+                  placeholder="Role Title *"
+                  aria-label="LinkedIn role title"
+                  className={inputClass}
+                />
+                <input
+                  value={liCompany}
+                  onChange={(e) => setLiCompany(e.target.value)}
+                  placeholder="Company"
+                  aria-label="LinkedIn company"
+                  className={inputClass}
+                />
+                <select
+                  value={liTone}
+                  onChange={(e) => setLiTone(e.target.value as typeof liTone)}
+                  aria-label="Outreach tone"
+                  className={inputClass}
+                >
+                  <option value="professional">Professional</option>
+                  <option value="warm">Warm</option>
+                  <option value="direct">Direct</option>
+                </select>
               </div>
-            )}
+              <textarea
+                required
+                rows={4}
+                value={liDesc}
+                onChange={(e) => setLiDesc(e.target.value)}
+                placeholder="Paste the job description text here (never scraped automatically)…"
+                aria-label="LinkedIn job description"
+                className={inputClass}
+              />
+              <Button type="submit" variant="primary" size="sm">
+                <Sparkles size={13} /> Analyze JD & Draft Outreach
+              </Button>
 
-            <textarea rows={5} value={liOutreachDraft} onChange={e => setLiOutreachDraft(e.target.value)}
-              placeholder="Editable recruiter/networking outreach draft…"
-              className="w-full rounded-lg bg-black/30 border border-white/10 p-3 text-sm outline-none focus:border-indigo-400" />
-            <div className="flex gap-2">
-              <button type="button" onClick={handleLiSave} disabled={!liOutreachDraft.trim()}
-                className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-xs px-3 py-2 flex items-center gap-1 disabled:opacity-40">
-                <Save size={13} /> Save Outreach Draft
-              </button>
-              <button type="button" onClick={() => navigator.clipboard.writeText(liOutreachDraft)} disabled={!liOutreachDraft.trim()}
-                className="rounded-lg border border-white/15 text-xs px-3 py-2 text-slate-300 flex items-center gap-1 disabled:opacity-40">
-                <Copy size={13} /> Copy
-              </button>
-            </div>
-          </form>
-
-          <div className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <h3 className="font-medium text-sm">Saved LinkedIn Outreach History ({liHistory.length})</h3>
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {liHistory.map((h, i) => (
-                <div key={h.id ?? i} className="rounded-lg border border-white/10 p-3 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-100">{h.jobTitle} · {h.company}</span>
-                    {h.id && <button onClick={() => handleLiDelete(h.id)} className="text-slate-400 hover:text-red-300"><Trash2 size={13} /></button>}
+              {liAnalysis && (
+                <div className="space-y-1 rounded-lg border border-slate-400/15 bg-[#0b1019] p-3 text-xs">
+                  <div>
+                    <span className="text-slate-400">Extracted skills:</span>{' '}
+                    {liAnalysis.extracted_skills.join(', ') || 'None detected'}
                   </div>
-                  <p className="text-slate-300 whitespace-pre-wrap">{h.draft}</p>
+                  <div className="text-emerald-300">
+                    Matching verified skills: {liAnalysis.matching_skills.join(', ') || 'None'}
+                  </div>
+                  <div className="text-amber-300">
+                    Skill gaps: {liAnalysis.missing_skills.join(', ') || 'None'}
+                  </div>
+                </div>
+              )}
+
+              <textarea
+                rows={5}
+                value={liOutreachDraft}
+                onChange={(e) => setLiOutreachDraft(e.target.value)}
+                placeholder="Editable recruiter/networking outreach draft…"
+                aria-label="Editable LinkedIn outreach draft"
+                className={inputClass}
+              />
+              <div className="flex gap-2">
+                <Button
+                  variant="success"
+                  size="sm"
+                  onClick={() => void handleLiSave()}
+                  disabled={!liOutreachDraft.trim()}
+                >
+                  <Save size={13} /> Save Outreach Draft
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void navigator.clipboard.writeText(liOutreachDraft)}
+                  disabled={!liOutreachDraft.trim()}
+                >
+                  <Copy size={13} /> Copy
+                </Button>
+              </div>
+            </form>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={`Saved LinkedIn Outreach History (${liHistory.length})`} />
+            <div className="max-h-96 space-y-2 overflow-y-auto p-5">
+              {liHistory.map((h, i) => (
+                <div
+                  key={h.id ?? i}
+                  className="space-y-1 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-100">
+                      {h.jobTitle} · {h.company}
+                    </span>
+                    {h.id && (
+                      <button
+                        type="button"
+                        onClick={() => void handleLiDelete(h.id)}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                        aria-label={`Delete outreach for ${h.jobTitle}`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <p className="whitespace-pre-wrap text-slate-300">{h.draft}</p>
                 </div>
               ))}
-              {liHistory.length === 0 && <p className="text-xs text-slate-500">No saved LinkedIn drafts yet.</p>}
+              {liHistory.length === 0 && (
+                <p className="text-xs text-slate-400">No saved LinkedIn drafts yet.</p>
+              )}
             </div>
-          </div>
+          </Panel>
         </div>
       )}
 
       {/* INSTAGRAM */}
       {activeTab === 'instagram' && (
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-sm">Caption Draft & Content Ideas</h3>
-              <button onClick={handleIgIdeas} className="text-xs px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30">
-                Suggest Ideas from Profile
-              </button>
-            </div>
-            {igIdeas.length > 0 && (
-              <div className="space-y-1.5">
-                {igIdeas.map((idea, idx) => (
-                  <button key={idx} onClick={() => setIgCaption(`${idea}\n\nSharing key takeaways from building in public.`)}
-                    className="block w-full text-left text-xs p-2 rounded border border-white/10 hover:bg-white/5 text-slate-300">
-                    {idea}
-                  </button>
-                ))}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Panel>
+            <PanelHeader
+              title="Caption Draft & Content Ideas"
+              actions={
+                <Button variant="secondary" size="sm" onClick={() => void handleIgIdeas()}>
+                  Suggest Ideas from Profile
+                </Button>
+              }
+            />
+            <div className="space-y-3 p-5">
+              {igIdeas.length > 0 && (
+                <div className="space-y-1.5">
+                  {igIdeas.map((idea, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() =>
+                        setIgCaption(`${idea}\n\nSharing key takeaways from building in public.`)
+                      }
+                      className="block w-full rounded-lg border border-slate-400/15 bg-[#0b1019] p-2.5 text-left text-xs text-slate-300 hover:border-sky-400/40 cursor-pointer"
+                    >
+                      {idea}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <textarea
+                rows={4}
+                value={igCaption}
+                onChange={(e) => setIgCaption(e.target.value)}
+                placeholder="Write or edit Instagram caption draft…"
+                aria-label="Instagram caption draft"
+                className={inputClass}
+              />
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input
+                  value={igHashtagsText}
+                  onChange={(e) => setIgHashtagsText(e.target.value)}
+                  placeholder="Hashtags (space separated)"
+                  aria-label="Instagram hashtags"
+                  className={inputClass}
+                />
+                <input
+                  type="date"
+                  value={igDate}
+                  onChange={(e) => setIgDate(e.target.value)}
+                  aria-label="Scheduled post date"
+                  className={inputClass}
+                />
               </div>
-            )}
-            <textarea rows={4} value={igCaption} onChange={e => setIgCaption(e.target.value)}
-              placeholder="Write or edit Instagram caption draft…"
-              className="w-full rounded-lg bg-white/5 border border-white/10 p-3 text-sm outline-none focus:border-indigo-400" />
-            <div className="grid sm:grid-cols-2 gap-2">
-              <input value={igHashtagsText} onChange={e => setIgHashtagsText(e.target.value)} placeholder="Hashtags (space separated)"
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-xs outline-none" />
-              <input type="date" value={igDate} onChange={e => setIgDate(e.target.value)}
-                className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-xs outline-none" />
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handleIgSaveCalendar()}
+                disabled={!igCaption.trim()}
+              >
+                <CalIcon size={13} /> Schedule in Content Calendar
+              </Button>
             </div>
-            <button onClick={handleIgSaveCalendar} disabled={!igCaption.trim()}
-              className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs px-3 py-2 flex items-center gap-1.5 disabled:opacity-40">
-              <CalIcon size={13} /> Schedule in Content Calendar
-            </button>
-          </div>
+          </Panel>
 
-          <div className="rounded-xl border border-white/10 bg-[#111827] p-5 space-y-3">
-            <h3 className="font-medium text-sm">Content Calendar ({igCalendar.length})</h3>
-            <div className="space-y-2 max-h-96 overflow-y-auto">
+          <Panel>
+            <PanelHeader title={`Content Calendar (${igCalendar.length})`} />
+            <div className="max-h-96 space-y-2 overflow-y-auto p-5">
               {igCalendar.map((c, idx) => (
-                <div key={c.id ?? idx} className="rounded-lg border border-white/10 p-3 text-xs space-y-1.5">
+                <div
+                  key={c.id ?? idx}
+                  className="space-y-1.5 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-100">{c.date}</span>
+                    <span className="font-mono-tech font-semibold text-slate-100">{c.date}</span>
                     <div className="flex items-center gap-2">
-                      <button onClick={() => handleIgToggleStatus(c)}
-                        className={`px-2 py-0.5 rounded ${c.status === 'posted_manually' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                        {c.status}
+                      <button
+                        type="button"
+                        onClick={() => void handleIgToggleStatus(c)}
+                        className="cursor-pointer"
+                      >
+                        <StatusBadge tone={c.status === 'posted_manually' ? 'ok' : 'warn'}>
+                          {c.status}
+                        </StatusBadge>
                       </button>
-                      {c.id && <button onClick={() => handleIgDelete(c.id)} className="text-slate-400 hover:text-red-300"><Trash2 size={13} /></button>}
+                      {c.id && (
+                        <button
+                          type="button"
+                          onClick={() => void handleIgDelete(c.id)}
+                          className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                          aria-label={`Delete scheduled post for ${c.date}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <p className="text-slate-300 whitespace-pre-wrap">{c.caption}</p>
-                  <div className="text-indigo-300">{(c.hashtags || []).join(' ')}</div>
+                  <p className="whitespace-pre-wrap text-slate-300">{c.caption}</p>
+                  <div className="text-sky-300">{(c.hashtags || []).join(' ')}</div>
                 </div>
               ))}
-              {igCalendar.length === 0 && <p className="text-xs text-slate-500">No scheduled Instagram posts yet.</p>}
+              {igCalendar.length === 0 && (
+                <p className="text-xs text-slate-400">No scheduled Instagram posts yet.</p>
+              )}
             </div>
-          </div>
+          </Panel>
         </div>
       )}
     </div>

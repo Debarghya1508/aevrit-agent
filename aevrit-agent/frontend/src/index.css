@@ -1,18 +1,133 @@
+@import "@fontsource/space-grotesk/400.css";
+@import "@fontsource/space-grotesk/500.css";
+@import "@fontsource/space-grotesk/600.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
 @import "tailwindcss";
 
+/* AEVRIT OBSIDIAN Design System Tokens */
 :root {
-  --aevrit-bg: #0a0e1a;
-  --aevrit-surface: #111827;
-  --aevrit-accent: #6366f1;
+  --obs-canvas: #050609;
+  --obs-canvas-2: #080B10;
+  --obs-nav: #090D13;
+  --obs-elevated: #10151D;
+  --obs-interactive: #151D27;
+
+  --obs-line-subtle: rgba(240, 244, 248, 0.07);
+  --obs-line: rgba(240, 244, 248, 0.12);
+  --obs-line-strong: rgba(240, 244, 248, 0.22);
+
+  --obs-text: #F0F4F8;
+  --obs-text-secondary: #A0AAB8;
+  --obs-text-muted: #647182;
+
+  --obs-cyan: #71DFFF;
+  --obs-cyan-active: #00BFFF;
+  --obs-cool: #9CB8FF;
+  --obs-ok: #54D6A0;
+  --obs-warn: #F2BC68;
+  --obs-critical: #FF646E;
+
+  --obs-radius-sm: 4px;
+  --obs-radius-md: 6px;
+  --obs-radius-lg: 8px;
+
+  --obs-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
 }
 
 body {
-  background: var(--aevrit-bg);
-  color: #e5e7eb;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--obs-canvas);
+  color: var(--obs-text);
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   margin: 0;
+}
+
+.font-display {
+  font-family: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--obs-cyan-active);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(160, 170, 184, 0.16);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(160, 170, 184, 0.3);
+}
+
+.aevrit-surface {
+  background: var(--obs-canvas-2);
+  border: 1px solid var(--obs-line-subtle);
+  border-radius: var(--obs-radius-md);
+}
+
+.aevrit-panel {
+  background: var(--obs-canvas-2);
+  border: 1px solid var(--obs-line-subtle);
+  border-radius: var(--obs-radius-md);
+}
+
+.aevrit-panel-elevated {
+  background: var(--obs-elevated);
+  border: 1px solid var(--obs-line);
+  border-radius: var(--obs-radius-md);
+}
+
+.aevrit-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--obs-text-muted);
+}
+
+/* Density modes */
+.density-compact main {
+  padding-top: 1.25rem;
+  padding-bottom: 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
