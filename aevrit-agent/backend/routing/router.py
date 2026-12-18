@@ -10,6 +10,7 @@ from backend.core import hermes_client
 from backend.core.configuration import get_settings
 from backend.database.models import ModelRouteLog
 from backend.database.session import session_scope
+from backend.routing.capabilities import CAPABILITY_REGISTRY, get_model_capabilities
 
 RTX_3050_VRAM_GB = 6.0
 SAFE_VRAM_BUDGET_GB = 5.0  # Reserve ~1GB for OS, browser & UI
@@ -126,16 +127,18 @@ def route_task(
     complexity: str = "lightweight",
     sensitivity: str = "private",
     requires_tools: bool = False,
+    requires_structured_json: bool = False,
     context_chars: int = 0,
     allow_cloud_override: bool | None = None,
     local_models_override: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Select an execution route enforcing deterministic-first, privacy-first, and safe-refusal rules."""
+    """Select an execution route enforcing deterministic-first, capability, privacy-first, and safe-refusal rules."""
     t0 = time.perf_counter()
     settings = get_settings()
     cloud_allowed = settings.allow_cloud_processing if allow_cloud_override is None else bool(allow_cloud_override)
     clean_comp = complexity if complexity in ("deterministic", "lightweight", "complex_reasoning") else "lightweight"
     clean_sens = sensitivity if sensitivity in ("public", "private", "restricted") else "private"
+    est_tokens = max(0, int(context_chars // 4))
 
     if clean_comp == "deterministic":
         decision = "deterministic"
@@ -149,7 +152,18 @@ def route_task(
         else:
             local_models = probe_local_ollama()["models"]
 
-        qualified_local = [m for m in local_models if m.get("fits_rtx3050_6gb", True)]
+        qualified_local = []
+        for m in local_models:
+            caps = get_model_capabilities(str(m.get("name") or ""), m.get("size_gb"))
+            if not m.get("fits_rtx3050_6gb", caps["fits_rtx3050_6gb"]):
+                continue
+            if requires_tools and not m.get("supports_tools", caps["supports_tools"]):
+                continue
+            if requires_structured_json and not m.get("supports_structured_json", caps["supports_structured_json"]):
+                continue
+            if est_tokens > int(m.get("max_context_tokens", caps["max_context_tokens"])):
+                continue
+            qualified_local.append(m)
 
         if clean_sens in ("private", "restricted"):
             if qualified_local:

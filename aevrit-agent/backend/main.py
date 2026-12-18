@@ -39,7 +39,7 @@ from backend.agents import registry as agent_registry, coordinator as agent_coor
 from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
-from backend.routing import router as model_router
+from backend.routing import capabilities as model_capabilities, router as model_router
 from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
@@ -1878,8 +1878,23 @@ class RouteEvaluateIn(BaseModel):
     complexity: str = "lightweight"   # deterministic | lightweight | complex_reasoning
     sensitivity: str = "private"      # public | private | restricted
     requires_tools: bool = False
+    requires_structured_json: bool = False
     context_chars: int = 0
     allow_cloud_override: bool | None = None
+
+
+class LocalBenchmarkIn(BaseModel):
+    model_name: str = "qwen2.5:3b-instruct-q4_K_M"
+
+
+@app.get("/api/routing/capabilities")
+def routing_capabilities() -> dict[str, Any]:
+    return {"registry": model_capabilities.CAPABILITY_REGISTRY}
+
+
+@app.post("/api/routing/benchmark")
+def routing_benchmark(req: LocalBenchmarkIn) -> dict[str, Any]:
+    return model_capabilities.benchmark_local_model(req.model_name)
 
 
 @app.get("/api/routing/providers")
