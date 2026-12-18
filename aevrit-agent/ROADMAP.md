@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Current handover sequence: preserve existing changes and address the isolated audit findings first; then assess SENTINEL, extend the existing NEXUS implementation, and scope VOICE. VISION, DEVELOPER, the mobile companion and Instagram are outside this development scope. See [handover audit](AEVRIT_CODEX_HANDOVER_AUDIT.md).
+
 **Product:** AEVRIT — Intelligence That Evolves  
 **Repository:** https://github.com/Debarghya1508/aevrit-agent  
 **Last Updated:** 2026-12-18

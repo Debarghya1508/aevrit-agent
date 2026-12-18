@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Codex handover baseline: see [AEVRIT_CODEX_HANDOVER_AUDIT.md](AEVRIT_CODEX_HANDOVER_AUDIT.md). The isolated suite recorded 181 passed, 2 sandbox-related desktop failures and 2 deselected; frontend build and lint passed. Existing user changes remain uncommitted. No new live qualification was performed.
+
 **Phase:** Phase 10 — Qualify Social Connections  
 **Date:** 2026-12-18  
 **Status:** ✅ Phase 10 Complete — WhatsApp webhook POST contract (signature + dedup) implemented & tested; IG/LinkedIn OAuth browser flow verified with mocks + loopback listener; **recommend connecting LinkedIn first**; sends & publishing stay disabled
