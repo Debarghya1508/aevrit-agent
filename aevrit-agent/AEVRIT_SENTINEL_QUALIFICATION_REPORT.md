@@ -1,0 +1,32 @@
+# AEVRIT SENTINEL qualification — screenshot import checkpoint
+
+## Screenshot intelligence update
+
+The workspace now analyzes reviewed OCR text with the existing loopback Ollama client (summarize, explain, action items, internship extraction), extracts date strings deterministically, and can compare literal source terms with verified profile skills. Local inference returns a blocked state when no local model is available and never calls a cloud provider. These are assistive outputs, not verified eligibility decisions. A user-confirmed action saves the reviewed text as a private Markdown document and indexes it through the existing Knowledge pipeline using local hashed embeddings; deleting temporary context does not delete the saved document. Local API access remains subject to the application's existing same-machine trust limitations.
+
+On the host, Ollama exposed `qwen2.5:1.5b`. In an isolated browser and database, a synthetic internship screenshot was imported, processed by real Windows OCR, and its deadline displayed. A real local Ollama summary was rendered, the reviewed synthetic text was saved after confirmation, and the temporary image was deleted; the resulting private document appeared in the Knowledge workspace. Profile matching was added afterward and has unit coverage, not a live profile demonstration.
+
+One separate synthetic warm local summary request reported **786 ms** model duration and **1,117 ms** end-to-end HTTP time. These are single observations, not performance guarantees. A subsequent GPU snapshot showed 0% utilization and 1,315 MiB used of 6,144 MiB; it was not measured during the request. OCR's prior single measurement was approximately 0.55 seconds. CPU and RAM utilization during the workflow were not captured.
+
+Remaining: the disconnected `ContextStore` is not integrated with the UI or agents, and has no session-isolated/expiring agent access; screenshots currently remain in the browser's temporary state. Native screen capture, exclusion enforcement at capture time, restricted desktop actions, global shortcut and their live qualification remain unimplemented. No personal screen was captured. The completed synthetic workflow must not be described as full SENTINEL qualification.
+
+The separately developed Windows metadata adapter remains uncommitted and unqualified for live use. The original desktop assets and LinkedIn callback server remain untracked.
+
+## Status and implemented controls
+
+SENTINEL now has a user-facing OBSIDIAN workspace for explicitly importing PNG, JPEG or BMP screenshots, previewing them, extracting text with Windows' local OCR, editing the result, deleting temporary context and preparing a chat draft. The browser holds the imported image in memory; it expires after ten minutes, on deletion or when leaving the workspace. OCR receives only the image explicitly submitted to the local API; it does not access the screen or clipboard. The OCR process uses Windows PowerShell with a process-scoped execution-policy override for the bundled script, and does not persist screenshots. Confidence is reported unavailable because Windows OCR does not provide it here.
+
+Attaching text prepares a draft and selects local mode; it does not send automatically. Explicitly sending creates persistent chat history, which is separate from deleting the Sentinel workspace context. The user may intentionally change model mode afterward. Local mode now fails closed if Ollama is unavailable, even if cloud processing is enabled. The attachment is labeled as untrusted source text. This is not an independently verified human-presence boundary, and same-machine access to local APIs is not prevented.
+
+## Evidence
+
+- On the actual Windows installation, English Windows OCR language packs were detected. A generated synthetic image containing an internship and deadline was recognized locally; a direct process measurement was approximately **0.55 seconds** for one warm-up-free invocation. This is a single observation, not a benchmark. CPU, RAM, GPU and summary latency were not measured.
+- In an isolated browser/backend with a synthetic image and scheduler disabled, verified navigation to Sentinel, screenshot selection and preview, local OCR output with the expected project, requirement and deadline, preparation of an unsent local-mode chat draft, and deletion of a separately selected temporary image. No personal desktop content was captured.
+- A later host-loopback test established local Ollama availability and completed the synthetic workflow described above. Live Windows screen capture and protected agent-context access were not qualified.
+- Latest isolated backend suite: **199 passed, 2 deselected, 26 warnings**. Frontend build and lint passed with warnings, using an output directory outside production `dist`. The ten-minute expiry has not been observed for ten minutes in a live browser.
+
+## Remaining scope and limitations
+
+This is **not complete SENTINEL qualification**. User-initiated active-window/display/region capture, capture-time exclusions and indicators, screen context identity/session isolation, OCR confidence or text-region coordinates, a trusted native consent mechanism, agent-scoped context access, the restricted action registry, global shortcut, and profile-matching live qualification remain unfinished. The separate `ContextStore` and Windows metadata adapter remain disconnected from the UI and are not an authorization boundary. Screen capture and unrestricted desktop actions are not exposed.
+
+No real personal desktop screenshot was used. The pre-existing untracked icons and LinkedIn callback server were preserved; the pre-SENTINEL Git checkpoint remains available. No production frontend build directory, credentials or database was intentionally modified. VISION, DEVELOPER, mobile CONNECT, NEXUS expansion and VOICE remain deferred.

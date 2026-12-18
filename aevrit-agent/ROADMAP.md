@@ -1,5 +1,11 @@
 # AEVRIT — Roadmap
 
+> Next SENTINEL work: integrate session-isolated expiring context and agent-scoped access; design native capture consent/exclusions and restricted actions; qualify the shortcut and remaining live workflow. Screenshot intelligence and approved Knowledge save have an isolated synthetic demonstration.
+
+> SENTINEL: screenshot import and local OCR are available; trusted capture authorization, screen capture, protected agent context, Knowledge save, restricted actions and live end-to-end qualification remain open.
+
+> SENTINEL is incomplete: establish trusted human consent and agent boundaries before implementing capture, local OCR, workspace and restricted actions. See [qualification report](AEVRIT_SENTINEL_QUALIFICATION_REPORT.md). The other requested modules remain deferred for this phase.
+
 > Stabilization precedes new modules. Complete the isolated browser interaction check and review remaining limitations in [the stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md), then assess SENTINEL, the existing NEXUS foundation and VOICE. VISION, DEVELOPER and the mobile companion remain deferred.
 
 > Current handover sequence: preserve existing changes and address the isolated audit findings first; then assess SENTINEL, extend the existing NEXUS implementation, and scope VOICE. VISION, DEVELOPER, the mobile companion and Instagram are outside this development scope. See [handover audit](AEVRIT_CODEX_HANDOVER_AUDIT.md).

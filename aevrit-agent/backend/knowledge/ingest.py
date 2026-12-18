@@ -178,6 +178,7 @@ def index_file(
     file_path: Path,
     source_id: int | None = None,
     sensitivity: str = "private",
+    embedding_mode: str = "auto",
 ) -> dict[str, Any]:
     """Incrementally index a single file. Skips if hash & mtime are unchanged."""
     resolved = str(file_path.resolve())
@@ -245,7 +246,7 @@ def index_file(
                 session.flush()
 
             chunk_texts = [f"{title} {heading or ''} {content}" for heading, content in chunks]
-            vecs, emb_model = embed_batch(chunk_texts, mode="auto")
+            vecs, emb_model = embed_batch(chunk_texts, mode=embedding_mode)
             for idx, (heading, content) in enumerate(chunks):
                 chunk = KnowledgeChunk(
                     doc_id=doc.id,

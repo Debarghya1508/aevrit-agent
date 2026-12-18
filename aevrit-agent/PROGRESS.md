@@ -1,5 +1,11 @@
 # AEVRIT — Progress Tracker
 
+> SENTINEL intelligence checkpoint: synthetic screenshot OCR, local Ollama summary, date extraction and user-confirmed Knowledge save exercised in the isolated interface; native capture, protected context sessions, desktop actions and shortcut remain incomplete.
+
+> SENTINEL screenshot-import checkpoint: explicit image preview and local Windows OCR now prepare an unsent local chat draft. Screen capture and remaining requested capabilities remain incomplete; see the qualification report.
+
+> SENTINEL: isolated context primitives only, no capture or application integration. The stabilization browser blocker was resolved and a synthetic Career rendering regression fixed. See [qualification report](AEVRIT_SENTINEL_QUALIFICATION_REPORT.md) for remaining work and evidence.
+
 > Stabilization checkpoint: career result honesty, follow-up serialization, OAuth callback lifecycle and isolated Windows desktop tests addressed; see [stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md) for evidence and outstanding browser qualification.
 
 > Codex handover baseline: see [AEVRIT_CODEX_HANDOVER_AUDIT.md](AEVRIT_CODEX_HANDOVER_AUDIT.md). The isolated suite recorded 181 passed, 2 sandbox-related desktop failures and 2 deselected; frontend build and lint passed. Existing user changes remain uncommitted. No new live qualification was performed.

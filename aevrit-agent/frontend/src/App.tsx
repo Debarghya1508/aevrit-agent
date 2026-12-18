@@ -20,10 +20,12 @@ import MissionBoard from './pages/MissionBoard'
 import BrowserIntel from './pages/BrowserIntel'
 import Flow from './pages/Flow'
 import Connect from './pages/Connect'
+import Sentinel from './pages/Sentinel'
 
 function StudioShell() {
   const [page, setPage] = useState<PageId>('overview')
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null)
+  const [sentinelDraft, setSentinelDraft] = useState<string | null>(null)
   const [startNewChatKey, setStartNewChatKey] = useState(0)
 
   const launchPrompt = (prompt: string) => {
@@ -46,6 +48,8 @@ function StudioShell() {
             key={startNewChatKey}
             initialPrompt={queuedPrompt}
             onClearInitialPrompt={() => setQueuedPrompt(null)}
+            initialDraft={sentinelDraft}
+            onClearInitialDraft={() => setSentinelDraft(null)}
           />
         )}
         {page === 'inbox' && <SmartInbox />}
@@ -60,6 +64,7 @@ function StudioShell() {
         {page === 'memory' && <Memory />}
         {page === 'knowledge' && <Knowledge />}
         {page === 'agents' && <Agents />}
+        {page === 'sentinel' && <Sentinel onAttach={(text) => { setSentinelDraft(text); setPage('chat') }} />}
         {page === 'missions' && <MissionBoard />}
         {page === 'browser' && <BrowserIntel />}
         {page === 'flow' && <Flow />}

@@ -134,9 +134,13 @@ function FormattedResponse({ content }: { content: string }) {
 export default function AgentChat({
   initialPrompt,
   onClearInitialPrompt,
+  initialDraft,
+  onClearInitialDraft,
 }: {
   initialPrompt?: string | null
   onClearInitialPrompt?: () => void
+  initialDraft?: string | null
+  onClearInitialDraft?: () => void
 }) {
   const { setCoreStatus } = useUI()
 
@@ -161,6 +165,14 @@ export default function AgentChat({
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [chatMode, setChatMode] = useState<'auto' | 'local' | 'hermes'>('auto')
   const [localModel, setLocalModel] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialDraft) {
+      setInput(initialDraft)
+      setChatMode('local')
+      onClearInitialDraft?.()
+    }
+  }, [initialDraft, onClearInitialDraft])
 
   useEffect(() => {
     void api
@@ -722,7 +734,7 @@ export default function AgentChat({
               <span className="font-mono-tech text-slate-400">
                 {localModel
                   ? `Local GPU ready: ${localModel}`
-                  : 'Local Ollama offline — using Hermes CLI'}
+                  : 'Local Ollama offline — local mode is blocked'}
               </span>
             </div>
             <div className="mx-auto flex max-w-3xl items-end gap-2">

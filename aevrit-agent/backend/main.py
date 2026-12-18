@@ -2840,6 +2840,49 @@ def agent_runtime_status() -> dict[str, Any]:
 # Desktop / Production Static Frontend Serving (Phase 18)
 # ---------------------------------------------------------------------------
 
+class SentinelOcrIn(BaseModel):
+    image_base64: str
+
+
+class SentinelTextIn(BaseModel):
+    text: str
+    task: str = "summarize"
+    source: str = "user-imported image"
+
+
+@app.post("/api/sentinel/analyze")
+def sentinel_analyze(req: SentinelTextIn) -> dict[str, Any]:
+    from backend.sentinel import intelligence
+    try:
+        if req.task == "dates":
+            return {"ok": True, **intelligence.dates(req.text)}
+        if req.task == "profile":
+            return {"ok": True, **intelligence.match_profile(req.text)}
+        return intelligence.analyze(req.text, req.task)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sentinel/save-note")
+def sentinel_save_note(req: SentinelTextIn) -> dict[str, Any]:
+    from backend.sentinel import intelligence
+    try:
+        return intelligence.save_note(req.text, req.source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sentinel/ocr")
+def sentinel_ocr(req: SentinelOcrIn) -> dict[str, Any]:
+    """Process only an explicitly supplied image; this endpoint cannot capture a screen."""
+    try:
+        from backend.sentinel.ocr import extract_image
+        return extract_image(req.image_base64)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, ImportError) as exc:
+        raise HTTPException(status_code=503, detail="Local OCR is unavailable") from exc
+
 def _mount_frontend_spa() -> None:
     from pathlib import Path
     from fastapi.responses import FileResponse
