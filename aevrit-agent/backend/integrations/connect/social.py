@@ -17,6 +17,8 @@ Truthful status model per platform:
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import secrets
 import time
@@ -29,6 +31,7 @@ from typing import Any
 import httpx
 
 from backend.core.configuration import get_settings
+from backend.database.session import session_scope
 
 WA_GRAPH_VERSION = "v23.0"
 IG_GRAPH_VERSION = "v23.0"
@@ -160,6 +163,123 @@ def whatsapp_verify_webhook(mode: str, token: str, challenge: str, verify_token:
     if mode == "subscribe" and secrets.compare_digest(token, verify_token):
         return challenge
     return None
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp webhook signature validation + inbound event handling (Phase 10)
+# ---------------------------------------------------------------------------
+
+def _whatsapp_app_secret() -> str:
+    return get_settings().whatsapp_app_secret
+
+
+def whatsapp_verify_signature(raw_body: bytes, header: str) -> bool:
+    """Validate Meta's ``X-Hub-Signature-256`` HMAC-SHA256 signature.
+
+    Format: ``sha256=<hex hmac of raw request body using app secret>``.
+    Fails closed when the app secret is unset (cannot verify -> reject).
+    """
+    app_secret = _whatsapp_app_secret()
+    if not app_secret:
+        return False
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return secrets.compare_digest(header[len("sha256="):], expected)
+
+
+def whatsapp_parse_inbound_event(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse a Meta WhatsApp webhook POST payload into normalized inbound messages.
+
+    Shape (Cloud API v23.0):
+        {"object": "whatsapp_business_account",
+         "entry": [{"id": WABA_ID, "changes": [{"field": "messages",
+                   "value": {"messaging_product": "whatsapp", "metadata": {...},
+                             "contacts": [{"profile": {"name": ...}, "wa_id": ...}],
+                             "messages": [{"from": "...", "id": "wamid....",
+                                           "timestamp": "...", "type": "text",
+                                           "text": {"body": "..."}}]}}]}]}
+
+    Returns a list of normalized dicts; empty when no messages present
+    (e.g. delivery-status-only payloads). Duplicate ``message.id`` values
+    are deduplicated by the caller using ``WhatsAppInboundStore``.
+    """
+    messages: list[dict[str, Any]] = []
+    if payload.get("object") != "whatsapp_business_account":
+        return messages
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+            contacts = {c.get("wa_id"): c.get("profile", {}).get("name") for c in value.get("contacts", [])}
+            for msg in value.get("messages", []):
+                messages.append({
+                    "message_id": msg.get("id"),
+                    "from": msg.get("from"),
+                    "profile_name": contacts.get(msg.get("from")),
+                    "timestamp": msg.get("timestamp"),
+                    "type": msg.get("type"),
+                    "text": (msg.get("text") or {}).get("body") if msg.get("type") == "text" else None,
+                })
+    return messages
+
+
+class WhatsAppInboundStore:
+    """Persistent, duplicate-resistant store for inbound WhatsApp messages (SQLite)."""
+
+    def _ensure_table(self) -> None:
+        from backend.database.session import init_db
+        from sqlalchemy import text
+
+        init_db()
+        with session_scope() as s:
+            s.execute(text(
+                "CREATE TABLE IF NOT EXISTS whatsapp_inbound ("
+                " message_id VARCHAR(128) PRIMARY KEY,"
+                " wa_from VARCHAR(64), profile_name VARCHAR(255),"
+                " msg_type VARCHAR(32), body TEXT, received_at DATETIME)"
+            ))
+
+    def save_dedup(self, m: dict[str, Any]) -> bool:
+        """Insert an inbound message; returns True when new, False when duplicate."""
+        from sqlalchemy import text
+        from datetime import datetime, timezone
+
+        self._ensure_table()
+        with session_scope() as s:
+            existing = s.execute(
+                text("SELECT 1 FROM whatsapp_inbound WHERE message_id = :mid"),
+                {"mid": m.get("message_id")},
+            ).first()
+            if existing:
+                return False
+            s.execute(
+                text("INSERT INTO whatsapp_inbound (message_id, wa_from, profile_name, msg_type, body, received_at)"
+                     " VALUES (:mid, :frm, :pname, :mtype, :body, :received_at)"),
+                {
+                    "mid": m.get("message_id"),
+                    "frm": m.get("from"),
+                    "pname": m.get("profile_name"),
+                    "mtype": m.get("type"),
+                    "body": m.get("text"),
+                    "received_at": datetime.now(timezone.utc),
+                },
+            )
+            return True
+
+    def recent(self, limit: int = 25) -> list[dict[str, Any]]:
+        from sqlalchemy import text
+
+        self._ensure_table()
+        with session_scope() as s:
+            rows = s.execute(
+                text("SELECT message_id, wa_from, profile_name, msg_type, body, received_at"
+                     " FROM whatsapp_inbound ORDER BY received_at DESC LIMIT :lim"),
+                {"lim": limit},
+            ).mappings().all()
+            return [dict(r) for r in rows]
+
+
+inbound_store = WhatsAppInboundStore()
 
 
 # ---------------------------------------------------------------------------

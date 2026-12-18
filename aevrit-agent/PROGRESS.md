@@ -1,20 +1,50 @@
 # AEVRIT — Progress Tracker
 
-**Phase:** Phase 9 — Live Social Integration Milestone (Authorized API Layers)  
+**Phase:** Phase 10 — Qualify Social Connections  
 **Date:** 2026-12-18  
-**Status:** ✅ Phase 9 Complete — authorized WhatsApp/Instagram/LinkedIn connection layers implemented (disconnected until user provides app credentials); companion drafting preserved; sends & publishing disabled
+**Status:** ✅ Phase 10 Complete — WhatsApp webhook POST contract (signature + dedup) implemented & tested; IG/LinkedIn OAuth browser flow verified with mocks + loopback listener; **recommend connecting LinkedIn first**; sends & publishing stay disabled
 
 ---
 
 ## Current State (Verified)
 
 ### Git & Runtime
-- **Branch:** `main` (building on Phase 7 checkpoint `eb0576b`)
+- **Branch:** `main` (building on Phase 9 checkpoint `b124126`)
 - **Hermes Runtime:** Hermes Agent v1.0.5 (2026.9.24) at `%LOCALAPPDATA%\hermes\bin\hermes.exe`
 - **Scheduling Authority:** APScheduler via Aevrit Flow (`backend/automation/scheduler.py`). `hermes cron list` verified empty (`0` jobs).
-- **External Writes:** `SENDS_ENABLED=False` and `CALENDAR_WRITES_ENABLED=False` enforced
+- **External Writes:** `SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False` and `CALENDAR_WRITES_ENABLED=False` enforced
 
 ---
+
+## Phase 10 Summary (Qualify Social Connections)
+
+### 1. WhatsApp Webhook POST Contract (`backend/integrations/connect/social.py`, `backend/main.py`) ✅
+- **Signature validation:** `whatsapp_verify_signature()` validates Meta's `X-Hub-Signature-256` (HMAC-SHA256 over the raw body, constant-time compare) and **fails closed** when `AEVRIT_WHATSAPP_APP_SECRET` is unset. `POST /api/connect/whatsapp/webhook` returns `403` on missing/wrong signatures or tampered bodies, `400` on malformed JSON, and always `200`-shapes valid events (Meta retries on non-200).
+- **Event parsing:** `whatsapp_parse_inbound_event()` handles Cloud API v23.0 shape (`object=whatsapp_business_account` → `entry[].changes[].value.messages[]`); status-only (delivery receipt) payloads are ignored.
+- **Deduplication:** `WhatsAppInboundStore` persists normalized messages to a new `whatsapp_inbound` SQLite table keyed by `message_id` (PK) — Meta's redelivered webhooks are stored exactly once; `GET /api/connect/whatsapp/inbound` lists recent messages.
+- **No localhost exposure:** the webhook URL requires a public HTTPS tunnel for Meta to reach it; nothing was exposed publicly during testing — all tests are recorded/synthetic provider-shaped requests.
+
+### 2. Instagram & LinkedIn OAuth Browser Flow (`scripts/oauth_callback_listener.py`) ✅ (mocked; live flow pending credentials)
+- **Loopback callback listener** on `127.0.0.1:8766` receives the provider redirect (`?code=…&state=…` or `?error=…`), forwards `code`/`state` to the backend exchange endpoint, renders a success/cancel page, and shuts down after the **first** callback (success or failure). This removes any need to paste authorization codes in chat.
+- **Verified with mocks:** redirect URI construction, single-use `state` validation (invalid → `400`), token exchange request shape, LinkedIn member URN resolution via `/v2/userinfo`, disconnect/reconnect, and the user-cancel path (`error=access_denied` → no exchange attempted).
+- **Redirect URI requirement:** `http://localhost:8766/callback` must be registered as an authorized redirect in the developer app (LinkedIn Auth settings / Meta Instagram product settings).
+
+### 3. Approval & Publish Boundaries ✅
+- `/api/connect/whatsapp/send`, `/api/connect/instagram/publish`, `/api/connect/linkedin/post` all return `403` while `SENDS_ENABLED=False` / `PUBLISHES_ENABLED=False`. A cookie session alone is **not** treated as qualified human approval; the boundary remains explicitly documented as unqualified.
+
+### 4. Verification Evidence ✅
+- `tests/unit/test_social_integrations.py` — **13/13 passed** (new: signature fail-closed, missing/wrong/tampered signature `403`, status-only payload ignored, dedup + inbound listing, OAuth listener success + cancel paths).
+- Full suite: **112 passed, 2 skipped, 2 deselected (`live_hermes`), 0 failed** (7.71 s) — clean-install isolation unaffected; no real email, message, post or publish was sent.
+- **Fixed en route:** stale `get_session_factory` import in `WhatsAppInboundStore` (would have crashed the webhook route at runtime); listener now exits on failure callbacks; tests hardened against `get_settings()` cache invalidation ordering.
+
+### 5. Which Platform To Connect FIRST: **LinkedIn** 🥇
+Only platform needing **no paid service, no public HTTPS endpoint, and no app review**:
+1. `developer.linkedin.com` → Create app (needs a LinkedIn Company Page — a bare page created in ~2 min qualifies) → **Products**: request **Share on LinkedIn** (`w_member_social`) + **Sign In with LinkedIn using OpenID Connect** (self-serve, instant).
+2. **Auth → Redirect URLs**: add exactly `http://localhost:8766/callback`.
+3. Put Client ID/Secret in `.env` as `AEVRIT_LINKEDIN_CLIENT_ID` / `AEVRIT_LINKEDIN_CLIENT_SECRET`, restart backend.
+4. Studio → **Connect → LinkedIn → Connect LinkedIn** (or run `python scripts/oauth_callback_listener.py linkedin`) — consent in browser, no codes pasted in chat.
+- Pre-approval testable: full connection, member URN, `Connected` status, gated post path (`403` until `PUBLISHES_ENABLED=True`).
+- Instagram next (Professional account + Meta app, Dev Mode OK for own account), WhatsApp last (Business Portfolio + WABA + public tunnel for webhooks; messaging costs beyond free tier).
 
 ## Phase 9 Summary (Live Social Integrations)
 

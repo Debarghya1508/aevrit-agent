@@ -1854,6 +1854,38 @@ def whatsapp_webhook_verify(
     return PlainTextResponse(challenge)
 
 
+@app.post("/api/connect/whatsapp/webhook")
+async def whatsapp_webhook_inbound(request: Request) -> Any:
+    """Receive WhatsApp webhook POST events.
+
+    - Validates Meta's ``X-Hub-Signature-256`` HMAC-SHA256 signature when
+      ``AEVRIT_WHATSAPP_APP_SECRET`` is configured (fails closed otherwise).
+    - Parses Cloud API v23.0 ``messages`` payloads and persists normalized
+      inbound messages with message-id deduplication.
+    - Always returns 200 quickly (Meta retries on non-200).
+    """
+    raw = await request.body()
+    signature = request.headers.get("x-hub-signature-256", "")
+    if not social_connect.whatsapp_verify_signature(raw, signature):
+        raise HTTPException(status_code=403, detail="Invalid or missing X-Hub-Signature-256")
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed JSON payload")
+    messages = social_connect.whatsapp_parse_inbound_event(payload)
+    saved = []
+    for m in messages:
+        if m.get("message_id") and social_connect.inbound_store.save_dedup(m):
+            saved.append(m["message_id"])
+    return {"received": len(messages), "saved": saved}
+
+
+@app.get("/api/connect/whatsapp/inbound")
+def whatsapp_inbound_list(limit: int = 25) -> dict[str, Any]:
+    """Recently received WhatsApp messages (deduplicated)."""
+    return {"messages": social_connect.inbound_store.recent(limit)}
+
+
 @app.post("/api/connect/whatsapp/send")
 def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
     """Send WhatsApp text — requires active human approval session + SENDS_ENABLED.
