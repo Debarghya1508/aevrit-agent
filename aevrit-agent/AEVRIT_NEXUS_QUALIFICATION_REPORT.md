@@ -1,5 +1,17 @@
 # AEVRIT NEXUS qualification — initial catalog, incomplete
 
+## Operational follow-up checkpoint
+
+The existing calculator and date/time tools now have SQLite-backed enable/disable state. Their fixed dispatcher checks state before execution; disabled attempts return 403 and produce a metadata-only denial record. A narrow PRIME coordinator routine recognizes multiplication and current-time requests and calls the same dispatcher under the existing PRIME allowlist; it does not accept a caller-provided agent identity. It is not an authenticated generic agent gateway. A lock coordinates tool state and execution inside one process; cross-process disable/execute races have not been qualified.
+
+In an isolated browser/database, PRIME selected `builtin.calculator` for `Calculate 125 multiplied by 24` and returned the actual result `3000`. Disabling it changed its UI status, and the same PRIME request returned `Tool is disabled`; re-enabling succeeded. The synthetic MCP stdio SDK test remains separate from this UI workflow.
+
+The latest isolated backend regression passed **208 tests, 2 deselected, 26 warnings**, including a separate-process check of persisted disabled state. Frontend build and lint passed; lint warnings remain. The test output directory was outside production `dist`.
+
+MCP server management, persistent plugin management, integration of private application tools, authenticated agent identity, generic execution limits/timeouts, Mission Board and Forge integrations, and the complete requested MCP/plugin demonstration remain unimplemented. The two public built-ins are the only tools on the new dispatcher. Existing integrations remain on their prior paths. No plugin or unreviewed server execution was added.
+
+The previously documented isolated Hermes version attempt failed because its dependency environment was not committed for that isolated home. Executable metadata did not expose a version; production Hermes state was not modified and no repair was attempted. This does not establish that production Hermes is broken or prove its MCP connectivity.
+
 ## Implemented and observed
 
 - A fixed NEXUS catalog contains bounded calculator and local/UTC time handlers, with schemas, provider, sensitivity, side-effect and approval metadata. The Studio `Nexus Tools` page can test these two handlers and show persistent, metadata-only activity. Invalid arguments and unknown tool IDs are rejected.
@@ -10,7 +22,7 @@
 
 ## Limitations and remaining work
 
-This is not full NEXUS qualification. A general unified registry and dispatch boundary, authenticated agent scope, MCP connection management/reconnection/HTTP, persistent plugin management, reviewed activation and process isolation, tool enable/disable, generalized timeout enforcement, execution of existing MCP/skills/workflows through the catalog, intelligent selection, PRIME/Mission/Forge integration and the requested end-to-end live demonstration remain unimplemented. No new external writes or agent-accessible shell execution were added.
+This is not full NEXUS qualification. A general unified registry and dispatch boundary, authenticated agent scope, MCP connection management/reconnection/HTTP, persistent plugin management, reviewed activation and process isolation, generalized timeout enforcement, execution of existing MCP/skills/workflows through the catalog, broader intelligent selection, Mission/Forge integration and the requested end-to-end live demonstration remain unimplemented. Tool enable/disable and a narrow PRIME routine exist only for the two public built-ins. No new external writes or agent-accessible shell execution were added.
 
 The current `hermes --version` attempt with an isolated Hermes home requested dependency-environment repair; no repair or change to Hermes state was made, so the installed Hermes version and production MCP connectivity were not independently confirmed. The existing agent and privacy boundaries are documented in `docs/NEXUS_ARCHITECTURE.md`; the catalog test endpoint is limited to public read-only built-ins and is not an authenticated agent gateway.
 

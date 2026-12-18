@@ -2848,6 +2848,10 @@ class NexusToolTestIn(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class NexusToolStateIn(BaseModel):
+    enabled: bool
+
+
 @app.get("/api/nexus/tools")
 def nexus_tools() -> dict[str, Any]:
     from backend.nexus.catalog import list_tools
@@ -2860,6 +2864,31 @@ def nexus_test_builtin(tool_id: str, req: NexusToolTestIn) -> dict[str, Any]:
     from backend.nexus.catalog import execute_builtin
     try:
         return execute_builtin(tool_id, req.arguments)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/nexus/tools/{tool_id}/state")
+def nexus_set_tool_state(tool_id: str, req: NexusToolStateIn) -> dict[str, Any]:
+    from backend.nexus.catalog import set_enabled
+    try:
+        return set_enabled(tool_id, req.enabled)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class NexusRoutineIn(BaseModel):
+    command: str = Field(max_length=200)
+
+
+@app.post("/api/nexus/prime/routine")
+def nexus_prime_routine(req: NexusRoutineIn) -> dict[str, Any]:
+    try:
+        return agent_coordinator.execute_nexus_routine(req.command)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

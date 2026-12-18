@@ -1,5 +1,6 @@
 """Supervisor-worker multi-agent coordinator with bounded parallel execution & safety guards."""
 import threading
+import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,6 +30,25 @@ from backend.memory import store as memory_store
 
 MAX_DELEGATION_DEPTH = 1
 MAX_WORKERS_PER_MISSION = 4
+
+
+def execute_nexus_routine(command: str) -> dict[str, Any]:
+    """PRIME selects only a fixed public tool for two narrowly recognized requests."""
+    from backend.nexus.catalog import execute_builtin
+    text = command.strip()
+    if len(text) > 200:
+        raise ValueError("Command is too long")
+    multiplication = re.fullmatch(r"(?:calculate\s+)?(\d{1,9})\s+(?:multiplied by|times)\s+(\d{1,9})[.?!]?", text, re.I)
+    if multiplication:
+        tool, arguments = "builtin.calculator", {"expression": f"{multiplication[1]} * {multiplication[2]}"}
+    elif re.fullmatch(r"(?:tell me |what(?:'s| is) )?(?:the )?current time[.?!]?", text, re.I):
+        tool, arguments = "builtin.datetime", {"zone": "local"}
+    else:
+        raise ValueError("No supported routine matched")
+    if not is_tool_permitted("prime", tool):
+        raise PermissionError("PRIME is not permitted to use this tool")
+    result = execute_builtin(tool, arguments)
+    return {"agent": "prime", "tool_id": tool, "arguments": arguments, "output": result["output"]}
 
 
 def select_specialists(objective: str) -> list[str]:

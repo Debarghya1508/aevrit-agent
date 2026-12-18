@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> NEXUS remaining operational work includes reviewed MCP connection management, plugin lifecycle, authenticated agent permissions, private tool routing, Mission Board and Forge integration, and full live qualification.
+
 > NEXUS: complete authenticated execution boundaries, reviewed plugin isolation, MCP management, selection and agent integrations before claiming full qualification. VOICE remains deferred.
 
 > SENTINEL desktop: implement and qualify a trustworthy native interaction and capture exclusion model, bind agent identities to context grants, then implement restricted actions and shortcut. Current session registry is disconnected and is not human authentication.

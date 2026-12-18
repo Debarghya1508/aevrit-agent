@@ -3,12 +3,13 @@ import ast
 from datetime import datetime, timezone
 import math
 import operator
+import threading
 import time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from backend.database.models import ActivityLog
+from backend.database.models import ActivityLog, NexusToolState
 from backend.database.session import session_scope
 
 
@@ -48,6 +49,7 @@ TOOLS = {
 
 _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 _UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_STATE_LOCK = threading.RLock()
 
 
 def calculate(expression: str) -> float:
@@ -80,11 +82,43 @@ def calculate(expression: str) -> float:
 
 
 def list_tools() -> list[dict]:
-    return [dict(tool) for tool in TOOLS.values()]
+    with _STATE_LOCK, session_scope() as session:
+        return [{**tool, "enabled": (row.enabled if (row := session.get(NexusToolState, tool_id)) else True)}
+                for tool_id, tool in TOOLS.items()]
+
+
+def set_enabled(tool_id: str, enabled: bool) -> dict:
+    if tool_id not in TOOLS:
+        raise ValueError("Unknown or unavailable tool")
+    with _STATE_LOCK, session_scope() as session:
+        state = session.get(NexusToolState, tool_id)
+        if state is None:
+            state = NexusToolState(tool_id=tool_id, enabled=enabled)
+            session.add(state)
+        else:
+            state.enabled = enabled
+        session.add(ActivityLog(module="nexus", event="tool_state", detail={"tool_id": tool_id, "enabled": enabled}))
+    return {"tool_id": tool_id, "enabled": enabled}
 
 
 def execute_builtin(tool_id: str, arguments: dict) -> dict:
     """Execute only the two fixed public read-only handlers; never trust a caller's agent ID."""
+    with _STATE_LOCK:
+        if tool_id not in TOOLS:
+            raise ValueError("Unknown or unavailable tool")
+        with session_scope() as session:
+            state = session.get(NexusToolState, tool_id)
+            enabled = state is None or state.enabled
+        if not enabled:
+            with session_scope() as session:
+                session.add(ActivityLog(module="nexus", event="tool_test", detail={
+                    "tool_id": tool_id, "status": "denied", "duration_ms": 0,
+                }))
+            raise PermissionError("Tool is disabled")
+        return _execute_enabled(tool_id, arguments)
+
+
+def _execute_enabled(tool_id: str, arguments: dict) -> dict:
     start = time.perf_counter()
     outcome = "failed"
     try:

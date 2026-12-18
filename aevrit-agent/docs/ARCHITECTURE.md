@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> NEXUS now persists enable/disable state for its two public built-ins and offers a narrow PRIME calculator/time routine. It is not a general authenticated tool execution boundary.
+
 > NEXUS initial catalog and its limitations are described in [NEXUS architecture](NEXUS_ARCHITECTURE.md). It is not yet a unified agent execution gateway.
 
 > Desktop integration checkpoint: tray initialization ordering was corrected; Sentinel's tested context registry remains disconnected from agent and UI transports. Native capture and desktop actions remain unqualified.

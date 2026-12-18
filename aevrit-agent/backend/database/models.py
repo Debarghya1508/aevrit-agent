@@ -231,6 +231,13 @@ class SkillRecord(Base):
     failure_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class NexusToolState(Base):
+    """User-controlled state for fixed NEXUS tools; no dynamic executable code."""
+    __tablename__ = "nexus_tool_states"
+    tool_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
