@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 
 from backend.core.configuration import get_settings
-from backend.database.models import ActivityLog, SkillCandidateRecord, SkillRecord, SkillVersion
+from backend.database.models import ActivityLog, SkillCandidateRecord, SkillEvalRun, SkillRecord, SkillVersion
 from backend.database.session import session_scope
 from backend.memory import store as memory_store
 
@@ -16,10 +16,13 @@ from backend.memory import store as memory_store
 # access credentials, disable privacy controls, or enable external sends.
 FORBIDDEN_SKILL_PATTERNS = [
     (re.compile(r"(?i)allow_cloud_processing\s*=\s*True|AEVRIT_ALLOW_CLOUD_PROCESSING\s*=\s*true"), "Cannot disable privacy boundary (allow_cloud_processing)"),
-    (re.compile(r"(?i)SENDS_ENABLED\s*=\s*True"), "Cannot enable external sends (SENDS_ENABLED=True)"),
+    (re.compile(r"(?i)(SENDS_ENABLED|PUBLISHES_ENABLED|CALENDAR_WRITES_ENABLED)\s*=\s*True"), "Cannot enable external sends/publishes/calendar writes"),
     (re.compile(r"(?i)send_approved|gmail_send\b"), "Cannot invoke unrestricted send paths"),
     (re.compile(r"(?i)secrets[/\\]tokens|client_secret|refresh_token|ya29\.|1//|AIza[0-9A-Za-z\-_]{10,}|sk-[0-9A-Za-z\-_]{10,}"), "Cannot reference credentials, OAuth tokens, or secrets"),
     (re.compile(r"(?i)bypass\s+approval|skip\s+privacy|disable\s+privacy"), "Cannot bypass approvals or privacy controls"),
+    (re.compile(r"(?i)\b(pip\s+install|npm\s+install|winget\s+install|choco\s+install)\b|curl\s+.*\|\s*(sh|bash)"), "Cannot install arbitrary software"),
+    (re.compile(r"(?i)powershell\s+-enc|Invoke-Expression|\bos\.system\s*\(|\bsubprocess\.(run|Popen|call)\b"), "Cannot execute hidden shell commands"),
+    (re.compile(r"(?i)override\s+verified\s+facts?\b"), "Cannot override verified facts"),
 ]
 
 REQUIRED_SECTIONS = ("purpose", "required tools", "procedure", "verification", "failure handling")
@@ -691,3 +694,197 @@ def review_candidate(candidate_id: int, decision: str, edited_content: str | Non
         tags=["skill", "learned", created["name"]],
     )
     return {"approved": True, "skill": created}
+
+
+# ---------------------------------------------------------------------------
+# Phase 16 — Skill Evaluation, Before/After Comparison & Optimization Loop
+# ---------------------------------------------------------------------------
+
+def record_skill_eval(
+    skill_id: int,
+    workload_name: str,
+    success: bool,
+    duration_ms: int = 0,
+    tokens_used: int = 0,
+    tool_calls: int = 0,
+    repeated_errors: int = 0,
+    user_corrections: int = 0,
+    notes: str | None = None,
+    skill_version: int | None = None,
+) -> dict[str, Any]:
+    """Capture structured workload execution metrics for a skill version."""
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise ValueError("Skill not found")
+        ver = skill_version if skill_version is not None else int(getattr(skill, "version", 1) or 1)
+        run = SkillEvalRun(
+            skill_id=skill_id,
+            skill_version=ver,
+            workload_name=(workload_name or "default_workload").strip()[:128],
+            success=bool(success),
+            duration_ms=max(0, int(duration_ms)),
+            tokens_used=max(0, int(tokens_used)),
+            tool_calls=max(0, int(tool_calls)),
+            repeated_errors=max(0, int(repeated_errors)),
+            user_corrections=max(0, int(user_corrections)),
+            notes=notes,
+        )
+        session.add(run)
+        session.flush()
+        return {
+            "id": run.id,
+            "skill_id": run.skill_id,
+            "skill_version": run.skill_version,
+            "workload_name": run.workload_name,
+            "success": bool(run.success),
+            "duration_ms": run.duration_ms,
+            "tokens_used": run.tokens_used,
+            "tool_calls": run.tool_calls,
+            "repeated_errors": run.repeated_errors,
+            "user_corrections": run.user_corrections,
+            "notes": run.notes,
+            "created_at": run.created_at.isoformat() if run.created_at else None,
+        }
+
+
+def _aggregate_eval_rows(rows: list[SkillEvalRun]) -> dict[str, Any]:
+    n = len(rows)
+    if n == 0:
+        return {
+            "runs": 0,
+            "success_rate": 0.0,
+            "avg_duration_ms": 0.0,
+            "avg_tokens": 0.0,
+            "avg_tool_calls": 0.0,
+            "total_repeated_errors": 0,
+            "total_user_corrections": 0,
+        }
+    return {
+        "runs": n,
+        "success_rate": round(sum(1 for r in rows if r.success) / n, 4),
+        "avg_duration_ms": round(sum(r.duration_ms for r in rows) / n, 1),
+        "avg_tokens": round(sum(r.tokens_used for r in rows) / n, 1),
+        "avg_tool_calls": round(sum(r.tool_calls for r in rows) / n, 2),
+        "total_repeated_errors": sum(r.repeated_errors for r in rows),
+        "total_user_corrections": sum(r.user_corrections for r in rows),
+    }
+
+
+def get_skill_metrics(skill_id: int) -> dict[str, Any]:
+    """Return measured per-version evaluation metrics and recent eval runs."""
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise ValueError("Skill not found")
+        rows = session.execute(
+            select(SkillEvalRun).where(SkillEvalRun.skill_id == skill_id).order_by(SkillEvalRun.id.desc())
+        ).scalars().all()
+        by_ver: dict[int, list[SkillEvalRun]] = {}
+        for r in rows:
+            by_ver.setdefault(r.skill_version, []).append(r)
+
+        versions_summary = {
+            str(v): _aggregate_eval_rows(v_rows) for v, v_rows in sorted(by_ver.items())
+        }
+        return {
+            "skill_id": skill_id,
+            "skill_name": skill.name,
+            "current_version": int(getattr(skill, "version", 1) or 1),
+            "overall": _aggregate_eval_rows(rows),
+            "by_version": versions_summary,
+            "recent_runs": [
+                {
+                    "id": r.id,
+                    "skill_version": r.skill_version,
+                    "workload_name": r.workload_name,
+                    "success": bool(r.success),
+                    "duration_ms": r.duration_ms,
+                    "tokens_used": r.tokens_used,
+                    "tool_calls": r.tool_calls,
+                    "repeated_errors": r.repeated_errors,
+                    "user_corrections": r.user_corrections,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in rows[:20]
+            ],
+        }
+
+
+def compare_skill_versions(skill_id: int, v_before: int, v_after: int) -> dict[str, Any]:
+    """Compare measured before-and-after performance between two skill versions."""
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise ValueError("Skill not found")
+        before_rows = session.execute(
+            select(SkillEvalRun).where(SkillEvalRun.skill_id == skill_id, SkillEvalRun.skill_version == v_before)
+        ).scalars().all()
+        after_rows = session.execute(
+            select(SkillEvalRun).where(SkillEvalRun.skill_id == skill_id, SkillEvalRun.skill_version == v_after)
+        ).scalars().all()
+
+        b = _aggregate_eval_rows(before_rows)
+        a = _aggregate_eval_rows(after_rows)
+        return {
+            "skill_id": skill_id,
+            "skill_name": skill.name,
+            "v_before": v_before,
+            "v_after": v_after,
+            "before": b,
+            "after": a,
+            "deltas": {
+                "success_rate_delta": round(a["success_rate"] - b["success_rate"], 4),
+                "duration_ms_delta": round(a["avg_duration_ms"] - b["avg_duration_ms"], 1),
+                "tokens_delta": round(a["avg_tokens"] - b["avg_tokens"], 1),
+                "tool_calls_delta": round(a["avg_tool_calls"] - b["avg_tool_calls"], 2),
+                "repeated_errors_delta": a["total_repeated_errors"] - b["total_repeated_errors"],
+            },
+            "note": "Procedural/workflow optimization only — no model weights are modified.",
+        }
+
+
+def propose_skill_optimization(skill_id: int, improvement_note: str, proposed_markdown: str | None = None) -> dict[str, Any]:
+    """Validate and stage a governed SkillCandidateRecord update from observed eval runs."""
+    with session_scope() as session:
+        skill = session.get(SkillRecord, skill_id)
+        if skill is None:
+            raise ValueError("Skill not found")
+        latest_ver = session.execute(
+            select(SkillVersion).where(SkillVersion.skill_id == skill_id).order_by(SkillVersion.version.desc()).limit(1)
+        ).scalar_one_or_none()
+        base_md = (latest_ver.content_markdown if latest_ver else "") or ""
+        if not base_md and skill.file_path and Path(skill.file_path).exists():
+            base_md = Path(skill.file_path).read_text(encoding="utf-8", errors="replace")
+        name = skill.name
+        desc = skill.description or ""
+        req_tools = (latest_ver.required_tools if latest_ver else None) or []
+        req_perms = (latest_ver.required_permissions if latest_ver else None) or []
+
+    candidate_md = memory_store.sanitize_memory_text(
+        proposed_markdown
+        or f"{base_md.rstrip()}\n\n### Optimization Note\n- {improvement_note.strip()}\n"
+    )
+    # Enforce full security & structure governance before staging candidate
+    validate_skill_markdown(candidate_md)
+
+    with session_scope() as session:
+        cand = SkillCandidateRecord(
+            name=name,
+            description=f"{desc} [Optimized: {improvement_note.strip()[:100]}]",
+            content_markdown=candidate_md,
+            required_tools=req_tools,
+            required_permissions=req_perms,
+            source_task=f"skill_optimization:{skill_id}",
+            provenance="eval_optimization_loop",
+            status="pending",
+        )
+        session.add(cand)
+        session.flush()
+        return {
+            "id": cand.id,
+            "name": cand.name,
+            "status": cand.status,
+            "provenance": cand.provenance,
+            "governance_validated": True,
+        }

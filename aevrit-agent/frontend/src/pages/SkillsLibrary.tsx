@@ -116,6 +116,57 @@ export default function SkillsLibrary() {
   const [showCandidates, setShowCandidates] = useState(false)
   const [extractLoading, setExtractLoading] = useState(false)
 
+  // Phase 16: Evaluation metrics & optimization modal
+  const [metricsSkill, setMetricsSkill] = useState<Skill | null>(null)
+  const [metricsData, setMetricsData] = useState<{
+    overall: {
+      runs: number
+      success_rate: number
+      avg_duration_ms: number
+      avg_tokens: number
+      avg_tool_calls: number
+      total_repeated_errors: number
+      total_user_corrections: number
+    }
+    by_version: Record<
+      string,
+      {
+        runs: number
+        success_rate: number
+        avg_duration_ms: number
+        avg_tokens: number
+        avg_tool_calls: number
+      }
+    >
+  } | null>(null)
+  const [optNote, setOptNote] = useState('')
+
+  const openMetrics = async (skill: Skill) => {
+    setMetricsSkill(skill)
+    setErr(null)
+    try {
+      const res = await api.get<typeof metricsData>(`/skills/${skill.id}/metrics`)
+      setMetricsData(res)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const proposeOptimization = async () => {
+    if (!metricsSkill || !optNote.trim()) return
+    setErr(null)
+    setNotice(null)
+    try {
+      await api.post(`/skills/${metricsSkill.id}/optimize`, { improvement_note: optNote.trim() })
+      setOptNote('')
+      setNotice('Proposed optimization staged as a governance-validated candidate for review.')
+      await loadCandidates()
+      setMetricsSkill(null)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   const loadSkills = useCallback(async () => {
     setLoading(true)
     setErr(null)
@@ -468,6 +519,9 @@ export default function SkillsLibrary() {
                 <Button variant="ghost" size="sm" onClick={() => void openVersions(skill)}>
                   <History size={11} /> v{skill.version_count ?? 1}
                 </Button>
+                <Button variant="ghost" size="sm" onClick={() => void openMetrics(skill)}>
+                  Metrics
+                </Button>
                 <Button
                   variant="danger"
                   size="sm"
@@ -480,6 +534,72 @@ export default function SkillsLibrary() {
               </div>
             </Panel>
           ))}
+        </div>
+      )}
+
+      {/* Phase 16: Skill Evaluation Metrics & Optimization Modal */}
+      {metricsSkill && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setMetricsSkill(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-xl border border-slate-400/20 bg-[#101622] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-100">
+                Evaluation Metrics: {metricsSkill.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMetricsSkill(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-400/10 hover:text-slate-100"
+                aria-label="Close metrics modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {metricsData ? (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-3 gap-2 font-mono">
+                  <div className="p-2.5 rounded border border-slate-200/10 bg-[#090D13]">
+                    <div className="text-slate-400">Runs</div>
+                    <div className="text-sm text-slate-100">{metricsData.overall.runs}</div>
+                  </div>
+                  <div className="p-2.5 rounded border border-slate-200/10 bg-[#090D13]">
+                    <div className="text-slate-400">Success Rate</div>
+                    <div className="text-sm text-[#71DFFF]">
+                      {(metricsData.overall.success_rate * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded border border-slate-200/10 bg-[#090D13]">
+                    <div className="text-slate-400">Avg Duration</div>
+                    <div className="text-sm text-slate-100">{metricsData.overall.avg_duration_ms} ms</div>
+                  </div>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  Avg tokens: {metricsData.overall.avg_tokens} • Avg tool calls: {metricsData.overall.avg_tool_calls} • Repeated errors: {metricsData.overall.total_repeated_errors}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs font-mono text-slate-400">Loading evaluation metrics...</div>
+            )}
+            <div className="space-y-2 border-t border-slate-200/10 pt-3">
+              <div className="text-xs font-medium text-slate-200">Propose Governed Optimization</div>
+              <input
+                value={optNote}
+                onChange={(e) => setOptNote(e.target.value)}
+                placeholder="Describe procedural optimization (never modifies model weights)..."
+                className={inputClass}
+              />
+              <Button size="sm" onClick={() => void proposeOptimization()} disabled={!optNote.trim()}>
+                Stage Candidate for Review
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

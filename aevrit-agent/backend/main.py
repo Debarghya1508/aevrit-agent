@@ -1952,6 +1952,72 @@ def skills_execute(skill_id: int, req: SkillExecuteIn | None = None) -> dict[str
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class SkillEvalIn(BaseModel):
+    workload_name: str = "representative_workload"
+    success: bool = True
+    duration_ms: int = 0
+    tokens_used: int = 0
+    tool_calls: int = 0
+    repeated_errors: int = 0
+    user_corrections: int = 0
+    notes: str | None = None
+    skill_version: int | None = None
+
+
+class SkillOptimizeIn(BaseModel):
+    improvement_note: str
+    proposed_markdown: str | None = None
+
+
+@app.post("/api/skills/{skill_id}/eval")
+def skills_record_eval(skill_id: int, req: SkillEvalIn) -> dict[str, Any]:
+    try:
+        return skills_manager.record_skill_eval(
+            skill_id=skill_id,
+            workload_name=req.workload_name,
+            success=req.success,
+            duration_ms=req.duration_ms,
+            tokens_used=req.tokens_used,
+            tool_calls=req.tool_calls,
+            repeated_errors=req.repeated_errors,
+            user_corrections=req.user_corrections,
+            notes=req.notes,
+            skill_version=req.skill_version,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/skills/{skill_id}/metrics")
+def skills_get_metrics(skill_id: int) -> dict[str, Any]:
+    try:
+        return skills_manager.get_skill_metrics(skill_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/skills/{skill_id}/compare")
+def skills_compare_versions(skill_id: int, v_before: int = 1, v_after: int = 2) -> dict[str, Any]:
+    try:
+        return skills_manager.compare_skill_versions(skill_id, v_before=v_before, v_after=v_after)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/skills/{skill_id}/optimize")
+def skills_propose_optimization(skill_id: int, req: SkillOptimizeIn) -> dict[str, Any]:
+    try:
+        return skills_manager.propose_skill_optimization(
+            skill_id,
+            improvement_note=req.improvement_note,
+            proposed_markdown=req.proposed_markdown,
+        )
+    except skills_manager.SkillSecurityError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ---------------------------------------------------------------------------
 # Aevrit Connect — Companion workflow persistence
 # ---------------------------------------------------------------------------
