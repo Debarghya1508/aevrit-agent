@@ -1,4 +1,5 @@
 """Supervisor-worker multi-agent coordinator with bounded parallel execution & safety guards."""
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -66,11 +67,76 @@ def _run_tool_guarded(agent_id: str, tool_name: str, used_tools: list[str]) -> N
         used_tools.append(tool_name)
 
 
+def select_execution_mode(
+    objective: str,
+    allow_model: bool = True,
+    max_budget_ms: int | None = None,
+) -> dict[str, Any]:
+    """Select the simplest execution mode that reliably satisfies the objective."""
+    q = (objective or "").lower()
+    specialists = select_specialists(objective)
+    is_routine = any(k in q for k in ("list ", "status", "health", "check ", "show ")) and len(specialists) == 1
+    has_dependency = any(k in q for k in ("then ", "after ", "based on ", "prepare ", "draft ", "follow-up"))
+
+    if not allow_model or is_routine or (max_budget_ms is not None and max_budget_ms < 2000):
+        mode = "deterministic"
+        use_model = False
+        reason = "Routine single-domain lookup or tight budget/privacy constraint; deterministic handler sufficient."
+    elif len(specialists) == 1:
+        mode = "single_agent"
+        use_model = True
+        reason = f"Single specialist ({specialists[0]}) covers the objective without multi-agent overhead."
+    elif len(specialists) >= 3:
+        mode = "supervisor_multi_agent"
+        use_model = True
+        reason = f"Multi-domain objective ({', '.join(specialists)}) benefits from PRIME conflict resolution & synthesis."
+    elif has_dependency:
+        mode = "sequential_specialists"
+        use_model = True
+        reason = f"Dependent 2-agent pipeline ({' -> '.join(specialists)}) reuses upstream context sequentially."
+    else:
+        mode = "parallel_specialists"
+        use_model = True
+        reason = f"Independent 2-agent domains ({', '.join(specialists)}) can run in bounded parallel."
+
+    return {
+        "mode": mode,
+        "use_model": use_model,
+        "specialists": specialists,
+        "reason": reason,
+    }
+
+
+def _cached_call(
+    cache: dict[str, Any] | None,
+    lock: Any,
+    key: str,
+    fn,
+) -> tuple[Any, bool]:
+    if cache is None:
+        return fn(), False
+    if lock:
+        with lock:
+            if key in cache:
+                return cache[key], True
+    elif key in cache:
+        return cache[key], True
+    val = fn()
+    if lock:
+        with lock:
+            cache[key] = val
+    else:
+        cache[key] = val
+    return val, False
+
+
 def _execute_specialist(
     agent_id: str,
     objective: str,
     depth: int = 1,
     use_model: bool = False,
+    shared_cache: dict[str, Any] | None = None,
+    cache_lock: Any = None,
 ) -> dict[str, Any]:
     """Execute one specialist's bounded real-data workflow, optionally with Hermes model synthesis."""
     if depth > MAX_DELEGATION_DEPTH:
@@ -94,13 +160,17 @@ def _execute_specialist(
 
     t0 = time.perf_counter()
     tools_used: list[str] = []
+    cache_hits = 0
 
     try:
         if agent_id == "career":
             _run_tool_guarded("career", "documents_get_verified_profile", tools_used)
-            profile = career_profile.verified_profile()
+            profile, hit = _cached_call(shared_cache, cache_lock, "profile", career_profile.verified_profile)
+            cache_hits += int(hit)
             _run_tool_guarded("career", "career_rank_opportunities", tools_used)
-            ranked = career_ranking.rank_opportunities()[:5]
+            ranked, hit_r = _cached_call(shared_cache, cache_lock, "ranked_opps", career_ranking.rank_opportunities)
+            cache_hits += int(hit_r)
+            ranked = ranked[:5]
             shortlist = [
                 {
                     "id": item.get("id"),
@@ -121,9 +191,17 @@ def _execute_specialist(
 
         elif agent_id == "research":
             _run_tool_guarded("research", "knowledge_query", tools_used)
-            rag_res = kb_rag.grounded_query(objective, limit=4, synthesize_with_hermes=False)
+            rag_res, hit_k = _cached_call(
+                shared_cache, cache_lock, f"kb:{objective}",
+                lambda: kb_rag.grounded_query(objective, limit=4, synthesize_with_hermes=False),
+            )
+            cache_hits += int(hit_k)
             _run_tool_guarded("research", "memory_retrieve_relevant", tools_used)
-            mem_res = memory_store.retrieve_relevant(objective, limit=4, include_inferred=False)
+            mem_res, hit_m = _cached_call(
+                shared_cache, cache_lock, f"mem:{objective}",
+                lambda: memory_store.retrieve_relevant(objective, limit=4, include_inferred=False),
+            )
+            cache_hits += int(hit_m)
             output = {
                 "insufficient_evidence": rag_res.get("insufficient_evidence", True),
                 "citations": rag_res.get("citations", []),
@@ -133,7 +211,11 @@ def _execute_specialist(
 
         elif agent_id == "knowledge":
             _run_tool_guarded("knowledge", "knowledge_query", tools_used)
-            rag_res = kb_rag.grounded_query(objective, limit=5, synthesize_with_hermes=False)
+            rag_res, hit_k = _cached_call(
+                shared_cache, cache_lock, f"kb:{objective}",
+                lambda: kb_rag.grounded_query(objective, limit=5, synthesize_with_hermes=False),
+            )
+            cache_hits += int(hit_k)
             output = {
                 "insufficient_evidence": rag_res.get("insufficient_evidence", True),
                 "citations": rag_res.get("citations", []),
@@ -226,6 +308,8 @@ def _execute_specialist(
                     output["model_error"] = m_res.error
 
         dur = int((time.perf_counter() - t0) * 1000)
+        output["cache_hits"] = cache_hits
+        output["estimated_tokens"] = len(str(output)) // 4
         return {
             "status": "completed",
             "error": None,
@@ -285,6 +369,7 @@ def run_mission(
     objective: str,
     requested_agents: list[str] | None = None,
     use_model: bool = False,
+    execution_mode: str = "parallel_specialists",
 ) -> dict[str, Any]:
     """Run a supervisor-coordinated multi-agent mission with bounded parallel delegation."""
     clean_obj = (objective or "").strip()
@@ -325,13 +410,22 @@ def run_mission(
             session.flush()
             delegation_ids[aid] = d.id
 
-    # Execute independent specialists in bounded parallel
+    # Execute specialists with shared evidence cache (eliminating duplicate KB/memory/profile lookups)
+    shared_cache: dict[str, Any] = {}
+    cache_lock = threading.Lock()
     results_by_agent: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=max(1, min(3, len(selected)))) as pool:
-        future_map = {pool.submit(_execute_specialist, aid, clean_obj, 1, use_model): aid for aid in selected}
-        for fut in as_completed(future_map):
-            aid = future_map[fut]
-            results_by_agent[aid] = fut.result()
+    if execution_mode == "sequential_specialists" or len(selected) <= 1:
+        for aid in selected:
+            results_by_agent[aid] = _execute_specialist(aid, clean_obj, 1, use_model, shared_cache, cache_lock)
+    else:
+        with ThreadPoolExecutor(max_workers=max(1, min(3, len(selected)))) as pool:
+            future_map = {
+                pool.submit(_execute_specialist, aid, clean_obj, 1, use_model, shared_cache, cache_lock): aid
+                for aid in selected
+            }
+            for fut in as_completed(future_map):
+                aid = future_map[fut]
+                results_by_agent[aid] = fut.result()
 
     # Conflict resolution & synthesis
     conflicts: list[str] = []
@@ -351,7 +445,7 @@ def run_mission(
         r = results_by_agent[aid]
         summary_lines.append(f"- {AGENT_REGISTRY[aid].name}: {r['status']} ({r['duration_ms']} ms)")
 
-    if use_model and get_settings().allow_cloud_processing:
+    if use_model and execution_mode == "supervisor_multi_agent" and get_settings().allow_cloud_processing:
         prime_spec = AGENT_REGISTRY["prime"]
         specialist_digest = {
             aid: {
@@ -458,4 +552,41 @@ def benchmark_single_vs_multi(objective: str, use_model: bool = False) -> dict[s
             "conflicts_resolved": len(multi.get("conflicts_resolved", [])),
         },
         "domain_coverage_gain": len(multi.get("selected_agents", [])) - 1,
+    }
+
+
+def benchmark_adaptive_modes(objective: str, use_model: bool = False) -> dict[str, Any]:
+    """Benchmark all 5 adaptive execution modes on the same objective with cost & cache metrics."""
+    plan = select_execution_mode(objective, allow_model=use_model)
+    specialists = plan["specialists"]
+    modes_out: dict[str, Any] = {}
+
+    for mode in ("deterministic", "single_agent", "sequential_specialists", "parallel_specialists", "supervisor_multi_agent"):
+        m_use_model = use_model and mode != "deterministic"
+        req_agents = [specialists[0]] if mode in ("deterministic", "single_agent") else specialists
+        t0 = time.perf_counter()
+        res = run_mission(objective, requested_agents=req_agents, use_model=m_use_model, execution_mode=mode)
+        dur = round((time.perf_counter() - t0) * 1000, 2)
+        dels = res.get("delegations", [])
+        tools_total = sum(len(d.get("permitted_tools_used", [])) for d in dels)
+        cache_hits = sum(int(d.get("output", {}).get("cache_hits", 0)) for d in dels)
+        model_calls = sum(1 for d in dels if d.get("output", {}).get("model_invoked"))
+        if mode == "supervisor_multi_agent" and m_use_model and get_settings().allow_cloud_processing:
+            model_calls += 1
+        est_tokens = sum(int(d.get("output", {}).get("estimated_tokens", 0)) for d in dels)
+        modes_out[mode] = {
+            "status": res.get("status"),
+            "agents": res.get("selected_agents", []),
+            "duration_ms": dur,
+            "tool_calls": tools_total,
+            "cache_hits": cache_hits,
+            "model_calls": model_calls,
+            "estimated_tokens": est_tokens,
+        }
+
+    return {
+        "objective": objective,
+        "recommended_mode": plan["mode"],
+        "recommendation_reason": plan["reason"],
+        "modes": modes_out,
     }

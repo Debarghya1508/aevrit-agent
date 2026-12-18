@@ -515,6 +515,8 @@ class TaskPlan(Base):
     max_replans: Mapped[int] = mapped_column(Integer, default=2)
     replan_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
     artifacts_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    goal_contract_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    verification_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

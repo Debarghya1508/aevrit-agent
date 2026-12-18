@@ -128,6 +128,14 @@ def decompose_goal(goal: str) -> list[dict[str, Any]]:
                 "depends_on": ["prepare_followup_draft"],
                 "idempotent": True,
             })
+        steps.append({
+            "step_key": "compile_mission_report",
+            "title": "Compile grounded final mission report",
+            "assigned_agent": "prime",
+            "tool_name": "mission_generate_report",
+            "depends_on": [steps[-1]["step_key"]],
+            "idempotent": True,
+        })
     else:
         steps.append({
             "step_key": "synthesize_plan",
@@ -135,6 +143,14 @@ def decompose_goal(goal: str) -> list[dict[str, Any]]:
             "assigned_agent": "research",
             "tool_name": "knowledge_query",
             "depends_on": ["gather_memory", "search_kb"],
+            "idempotent": True,
+        })
+        steps.append({
+            "step_key": "compile_mission_report",
+            "title": "Compile grounded final mission report",
+            "assigned_agent": "prime",
+            "tool_name": "mission_generate_report",
+            "depends_on": ["synthesize_plan"],
             "idempotent": True,
         })
 
@@ -287,7 +303,155 @@ def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any])
                 ],
             }
 
+    if step.tool_name == "mission_generate_report":
+        from pathlib import Path
+        from backend.core.configuration import get_settings
+
+        out_dir = Path(get_settings().documents_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        report_path = out_dir / f"mission_report_{step.plan_id[:10]}.md"
+        with session_scope() as session:
+            plan = session.get(TaskPlan, step.plan_id)
+            steps_list = session.execute(select(TaskStep).where(TaskStep.plan_id == step.plan_id).order_by(TaskStep.id.asc())).scalars().all()
+            lines = [
+                f"# AEVRIT Mission Report — {step.plan_id}",
+                f"**Objective**: {goal}",
+                "",
+                "## Completed Steps",
+                *[f"- `{s.step_key}` ({s.assigned_agent} / `{s.tool_name}`): **{s.status}**" for s in steps_list],
+                "",
+                "## Produced Artifacts",
+                *[f"- `{a.get('type')}`: `{a.get('file_path') or a.get('draft_id') or a.get('drafts') or 'recorded'}`" for a in ((plan.artifacts_json if plan else None) or [])],
+            ]
+        report_path.write_text("\n".join(lines), encoding="utf-8")
+        return {
+            "report_generated": True,
+            "artifact": {"type": "final_mission_report", "file_path": str(report_path)},
+        }
+
     return {"completed": True}
+
+
+def build_goal_contract(goal: str) -> dict[str, Any]:
+    """Explicit GoalContract defining mandatory deliverables, constraints, and completion rules."""
+    q = (goal or "").lower()
+    is_career = any(k in q for k in ("career", "intern", "job", "application", "resume", "shortlist", "cover letter"))
+    if is_career:
+        required = ["ranked_opportunities", "source_references", "local_follow_up_drafts", "final_mission_report"]
+        if any(k in q for k in ("document", "resume", "cover", "tailored", "application")):
+            required.extend(["resume_docx", "cover_letter_docx"])
+        if any(k in q for k in ("follow-up", "followup", "reminder", "calendar", "schedule", "organize")):
+            required.append("calendar_event_draft")
+        optional = ["linkedin_companion_note"]
+    else:
+        required = ["source_references", "final_mission_report"]
+        optional = ["calendar_event_draft"]
+
+    return {
+        "objective": (goal or "").strip(),
+        "required_deliverables": required,
+        "optional_deliverables": optional,
+        "constraints": ["no_fabricated_facts", "local_first_persistence"],
+        "required_evidence": ["verified_profile_or_kb_citations"],
+        "completion_conditions": ["all_required_deliverables_verified_on_disk_or_db"],
+        "authorization_restrictions": {
+            "sends_enabled": False,
+            "publishes_enabled": False,
+            "calendar_writes_enabled": False,
+        },
+    }
+
+
+_DELIVERABLE_REPAIR_MAP: dict[str, dict[str, Any]] = {
+    "ranked_opportunities": {
+        "title": "Repair: Rank opportunities against verified profile",
+        "assigned_agent": "career",
+        "tool_name": "career_rank_opportunities",
+    },
+    "source_references": {
+        "title": "Repair: Query local knowledge & citations",
+        "assigned_agent": "research",
+        "tool_name": "knowledge_query",
+    },
+    "resume_docx": {
+        "title": "Repair: Generate tailored resume DOCX",
+        "assigned_agent": "career",
+        "tool_name": "documents_generate_resume",
+    },
+    "cover_letter_docx": {
+        "title": "Repair: Generate tailored cover letter DOCX",
+        "assigned_agent": "career",
+        "tool_name": "documents_generate_cover_letter",
+    },
+    "local_follow_up_drafts": {
+        "title": "Repair: Prepare local follow-up draft",
+        "assigned_agent": "comm",
+        "tool_name": "local_draft_create",
+    },
+    "calendar_event_draft": {
+        "title": "Repair: Stage local calendar deadline suggestion",
+        "assigned_agent": "flow",
+        "tool_name": "calendar_suggest_event",
+    },
+    "final_mission_report": {
+        "title": "Repair: Compile final mission report",
+        "assigned_agent": "prime",
+        "tool_name": "mission_generate_report",
+    },
+}
+
+
+def verify_goal_completion(plan_id: str) -> dict[str, Any]:
+    """CompletionVerifier: validate produced deliverables & disk artifacts against GoalContract."""
+    from pathlib import Path
+
+    with session_scope() as session:
+        plan = session.get(TaskPlan, plan_id)
+        if plan is None:
+            return {"verified": False, "missing_deliverables": ["plan_not_found"], "verified_deliverables": []}
+        contract = plan.goal_contract_json or build_goal_contract(plan.goal)
+        steps = session.execute(select(TaskStep).where(TaskStep.plan_id == plan_id)).scalars().all()
+        artifacts = list(plan.artifacts_json or [])
+
+        present: set[str] = set()
+        invalid_artifacts: list[str] = []
+
+        for art in artifacts:
+            atype = art.get("type")
+            if atype in ("resume_docx", "cover_letter_docx", "final_mission_report"):
+                fp = art.get("file_path")
+                if fp and Path(fp).exists() and Path(fp).stat().st_size > 0:
+                    present.add(atype)
+                else:
+                    invalid_artifacts.append(f"{atype}:missing_or_empty_file")
+            elif atype == "calendar_event_draft":
+                present.add("calendar_event_draft")
+            elif atype == "local_follow_up_drafts":
+                present.add("local_follow_up_drafts")
+
+        for s in steps:
+            if s.status != "succeeded":
+                continue
+            d = s.deliverable_json or {}
+            if s.tool_name == "career_rank_opportunities":
+                present.add("ranked_opportunities")
+            if s.tool_name in ("knowledge_query", "memory_retrieve_relevant"):
+                present.add("source_references")
+            if s.tool_name == "local_draft_create" and (d.get("draft_candidates") or d.get("artifact")):
+                present.add("local_follow_up_drafts")
+            if s.tool_name == "calendar_list_events" and (d.get("upcoming_events") is not None or d.get("artifact")):
+                present.add("calendar_event_draft")
+
+        required = list(contract.get("required_deliverables") or [])
+        missing = [r for r in required if r not in present]
+        return {
+            "verified": len(missing) == 0 and len(invalid_artifacts) == 0,
+            "required_deliverables": required,
+            "verified_deliverables": sorted(present),
+            "missing_deliverables": missing,
+            "invalid_artifacts": invalid_artifacts,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 def _serialize_step(s: TaskStep) -> dict[str, Any]:
@@ -327,6 +491,8 @@ def _serialize_plan(p: TaskPlan, steps: list[TaskStep] | None = None) -> dict[st
         "max_replans": getattr(p, "max_replans", 2) or 2,
         "replan_history": getattr(p, "replan_history", None) or [],
         "artifacts": getattr(p, "artifacts_json", None) or [],
+        "goal_contract": getattr(p, "goal_contract_json", None) or build_goal_contract(p.goal),
+        "verification": getattr(p, "verification_json", None),
         "error": p.error,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "started_at": p.started_at.isoformat() if p.started_at else None,
@@ -353,6 +519,7 @@ def create_plan(
     validate_dag(step_defs)
 
     plan_id = uuid.uuid4().hex
+    contract = build_goal_contract(clean_goal)
     with session_scope() as session:
         plan = TaskPlan(
             id=plan_id,
@@ -361,6 +528,7 @@ def create_plan(
             max_steps=max(1, int(max_steps)),
             max_runtime_seconds=max(5, int(max_runtime_seconds)),
             max_tool_calls=max(1, int(max_tool_calls)),
+            goal_contract_json=contract,
         )
         session.add(plan)
         session.flush()
@@ -475,7 +643,10 @@ def execute_plan(plan_id: str) -> dict[str, Any]:
                 session.flush()
 
             # Execute step work OUTSIDE any open write transaction so inner session_scope() calls never deadlock SQLite
+            step_plan_id = plan_id
+
             class _StepProxy:
+                plan_id = step_plan_id
                 assigned_agent = step_agent
                 tool_name = step_tool
 
@@ -525,12 +696,122 @@ def execute_plan(plan_id: str) -> dict[str, Any]:
                     plan.finished_at = datetime.now(timezone.utc)
                     break
 
+        # Goal Completion Verifier + bounded automatic repair if deliverables are missing
+        ver = verify_goal_completion(plan_id)
+        if not ver["verified"]:
+            with session_scope() as session:
+                plan = session.get(TaskPlan, plan_id)
+                assert plan is not None
+                curr_rp = int(getattr(plan, "replan_count", 0) or 0)
+                max_rp = int(getattr(plan, "max_replans", 2) or 2)
+                if plan.status == "running" and curr_rp < max_rp and ver["missing_deliverables"]:
+                    existing_keys = {
+                        s.step_key
+                        for s in session.execute(select(TaskStep).where(TaskStep.plan_id == plan_id)).scalars().all()
+                    }
+                    added = 0
+                    for m_deliv in ver["missing_deliverables"]:
+                        spec = _DELIVERABLE_REPAIR_MAP.get(m_deliv)
+                        if not spec:
+                            continue
+                        r_key = f"repair_{m_deliv}"
+                        if r_key in existing_keys:
+                            continue
+                        session.add(
+                            TaskStep(
+                                plan_id=plan_id,
+                                step_key=r_key,
+                                title=spec["title"],
+                                assigned_agent=spec["assigned_agent"],
+                                tool_name=spec["tool_name"],
+                                depends_on=[],
+                                idempotent=True,
+                            )
+                        )
+                        added += 1
+                    if added > 0:
+                        rev_num = curr_rp + 1
+                        hist = list(plan.replan_history or [])
+                        hist.append({
+                            "revision": rev_num,
+                            "reason": f"Goal verifier detected missing deliverables: {', '.join(ver['missing_deliverables'])}",
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        })
+                        plan.replan_count = rev_num
+                        plan.replan_history = hist
+                        session.flush()
+                        # Execute newly added repair steps inline
+                        repair_run = True
+                    else:
+                        repair_run = False
+                else:
+                    repair_run = False
+
+            if repair_run:
+                # Run queued repair steps respecting budget
+                while True:
+                    with session_scope() as session:
+                        plan = session.get(TaskPlan, plan_id)
+                        assert plan is not None
+                        if plan.status != "running" or plan.steps_executed >= plan.max_steps:
+                            break
+                        next_rep = session.execute(
+                            select(TaskStep)
+                            .where(TaskStep.plan_id == plan_id, TaskStep.status == "queued")
+                            .order_by(TaskStep.id.asc())
+                        ).scalars().first()
+                        if next_rep is None:
+                            break
+                        rep_id = next_rep.id
+                        plan_goal_str = plan.goal
+                        next_rep.status = "running"
+                        next_rep.attempt += 1
+                        next_rep.started_at = datetime.now(timezone.utc)
+                        session.flush()
+                        session.expunge(next_rep)
+                    try:
+                        rep_deliv = _execute_step_work(next_rep, plan_goal_str, {})
+                        rep_ok = True
+                        rep_err = None
+                    except Exception as exc:
+                        rep_deliv = None
+                        rep_ok = False
+                        rep_err = str(exc)
+                    with session_scope() as session:
+                        plan = session.get(TaskPlan, plan_id)
+                        st = session.get(TaskStep, rep_id)
+                        assert plan is not None and st is not None
+                        if rep_ok:
+                            st.status = "succeeded"
+                            st.deliverable_json = rep_deliv
+                            st.finished_at = datetime.now(timezone.utc)
+                            plan.steps_executed += 1
+                            plan.tool_calls_used += 1
+                            plan.checkpoint_seq += 1
+                            if isinstance(rep_deliv, dict) and rep_deliv.get("artifact"):
+                                arts = list(plan.artifacts_json or [])
+                                arts.append(rep_deliv["artifact"])
+                                plan.artifacts_json = arts
+                        else:
+                            st.status = "failed"
+                            st.error = rep_err
+                            st.finished_at = datetime.now(timezone.utc)
+                ver = verify_goal_completion(plan_id)
+
         with session_scope() as session:
             plan = session.get(TaskPlan, plan_id)
             assert plan is not None
+            plan.verification_json = ver
             steps = session.execute(select(TaskStep).where(TaskStep.plan_id == plan_id).order_by(TaskStep.id.asc())).scalars().all()
             if plan.status == "running" and all(s.status == "succeeded" for s in steps):
-                plan.status = "succeeded"
+                if ver["verified"]:
+                    plan.status = "succeeded"
+                else:
+                    plan.status = "partially_completed"
+                    plan.error = f"Missing required deliverables: {', '.join(ver['missing_deliverables'])}"
+                plan.finished_at = datetime.now(timezone.utc)
+            elif plan.status == "running":
+                plan.status = "partially_completed"
                 plan.finished_at = datetime.now(timezone.utc)
             return _serialize_plan(plan, steps)
     finally:

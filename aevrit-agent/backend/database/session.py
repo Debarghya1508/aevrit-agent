@@ -77,6 +77,8 @@ def init_db() -> None:
                 ("max_replans", "INTEGER DEFAULT 2"),
                 ("replan_history", "JSON NULL"),
                 ("artifacts_json", "JSON NULL"),
+                ("goal_contract_json", "JSON NULL"),
+                ("verification_json", "JSON NULL"),
             ],
         }
         for table, cols_to_add in migrations.items():
