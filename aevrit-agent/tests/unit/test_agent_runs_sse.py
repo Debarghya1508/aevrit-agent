@@ -78,7 +78,7 @@ def test_agent_run_sse_stream_and_replay(monkeypatch):
 
         run_res = client.post(
             f"/api/agent/sessions/{session_id}/runs",
-            json={"message": "Say hello"},
+            json={"message": "Say hello", "mode": "hermes"},
         )
         assert run_res.status_code == 200
         run_id = run_res.json()["id"]
@@ -149,7 +149,7 @@ def test_agent_run_cancellation(monkeypatch):
 
         run_res = client.post(
             f"/api/agent/sessions/{session_id}/runs",
-            json={"message": "Long running task"},
+            json={"message": "Long running task", "mode": "hermes"},
         )
         assert run_res.status_code == 200
         run_id = run_res.json()["id"]

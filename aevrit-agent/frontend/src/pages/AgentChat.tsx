@@ -159,6 +159,15 @@ export default function AgentChat({
   const [showInspector, setShowInspector] = useState(true)
   const [memoryRefs, setMemoryRefs] = useState<MemoryRef[]>([])
   const [skills, setSkills] = useState<SkillRef[]>([])
+  const [chatMode, setChatMode] = useState<'auto' | 'local' | 'hermes'>('auto')
+  const [localModel, setLocalModel] = useState<string | null>(null)
+
+  useEffect(() => {
+    void api
+      .get<{ ollama_available: boolean; default_local_model: string | null }>('/agent/engines')
+      .then((res) => setLocalModel(res.ollama_available ? res.default_local_model : null))
+      .catch(() => setLocalModel(null))
+  }, [])
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const consumedPromptRef = useRef<string | null>(null)
@@ -370,6 +379,7 @@ export default function AgentChat({
         const run = await api.post<AgentRun>(`/agent/sessions/${targetSessionId}/runs`, {
           message: text,
           timeout_seconds: 180,
+          mode: chatMode,
         })
         subscribeToRun(run.id, targetSessionId)
       } catch (e) {
@@ -379,7 +389,7 @@ export default function AgentChat({
         setCoreStatus('error', msg)
       }
     },
-    [activeId, input, sending, setCoreStatus, subscribeToRun]
+    [activeId, chatMode, input, sending, setCoreStatus, subscribeToRun]
   )
 
   const handleCancelRun = async () => {
@@ -692,6 +702,29 @@ export default function AgentChat({
 
           {/* Command Composer */}
           <div className="border-t border-slate-200/8 bg-[#080B10] px-4 py-3 sm:px-8">
+            <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-1 rounded border border-slate-200/10 bg-[#050609] p-0.5 font-mono-tech">
+                {(['auto', 'local', 'hermes'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setChatMode(m)}
+                    className={`rounded px-2 py-0.5 uppercase tracking-wider transition-colors ${
+                      chatMode === m
+                        ? 'bg-sky-500/20 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {m === 'local' ? 'Fast Local' : m === 'hermes' ? 'Hermes Tools' : 'Auto'}
+                  </button>
+                ))}
+              </div>
+              <span className="font-mono-tech text-slate-400">
+                {localModel
+                  ? `Local GPU ready: ${localModel}`
+                  : 'Local Ollama offline — using Hermes CLI'}
+              </span>
+            </div>
             <div className="mx-auto flex max-w-3xl items-end gap-2">
               <textarea
                 rows={2}

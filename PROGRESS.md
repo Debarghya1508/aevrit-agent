@@ -239,3 +239,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **Phase 2 (Security)**: Added `artifact_hashes` binding to `backend/security/approval_token.py`; replaced the 2 skipped tests in `tests/security/test_human_approval.py` with live fail-closed assertions (**`60 passed, 0 skipped, 0 failed`**).
 - **Live Bugs Caught & Fixed**: `DEF-07` (`JobRun.job_name` `HTTP 500` on live DB with failed runs), `DEF-08` (rapid backup filename collision), `DEF-09` (version alignment), `DEF-10` (restarted stale port-8000 backend to fresh `v3.3.0`).
 - **Verification**: Live `GET /api/diagnostics/summary` → **`HTTP 200` (`version: "3.3.0"`)**; `5/5` rapid verified backups + restore (`97.9 ms`); `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); full `pytest tests/ -q` → **`168 passed, 0 failed, 0 skipped, 2 deselected in 11.76s`**. Report: `AEVRIT_V3_3_FINAL_QUALIFICATION.md`.
+
+---
+
+## AEVRIT 3.3.1 — Live Local Ollama GPU Inference & Fast Streaming Chat (`main`, tag `v3.3.1`, Dec 18)
+- **Ollama `0.40.23` + `qwen2.5:1.5b` (RTX 3050 6GB)**: Installed and live-benchmarked (`1,348 MiB` VRAM used / `4,654 MiB` free): **`118.05 tok/s`** warm structured JSON (`253.9 ms` TTFT, `474 ms` total, `parsed_ok=True`) and **`111.28 tok/s`** live E2E Agent Chat SSE (`1,128.3 ms` TTFT, **`3,001 ms` total**, **`208` real token deltas** vs. previous `16.9 s–110.2 s` buffered Hermes CLI). Private routing now resolves to `local_ollama` (`allowed=True`).
+- **Fast Local Chat Integration (`backend/core/ollama_client.py`, `agent_service.py`, `main.py`, `AgentChat.tsx`)**: Added `Auto` / `Fast Local` / `Hermes Tools` engine toggle, `GET /api/agent/engines`, real loopback token-by-token streaming with `keep_alive: "10m"`, and `mode="hermes"` test isolation in `test_agent_runs_sse.py`.
+- **Secret Hygiene**: Restored `.env.example` to clean placeholders (verified LinkedIn credentials safely in gitignored `.env`).
+- **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`170 passed, 0 failed, 0 skipped, 2 deselected`**.

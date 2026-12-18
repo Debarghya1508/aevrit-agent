@@ -156,12 +156,29 @@ def recover_interrupted_runs() -> int:
     return count
 
 
-def start_run(session_id: str, message: str, timeout_seconds: int = 180) -> dict[str, Any]:
-    """Create a durable AgentRun and execute it asynchronously with stream-json events."""
+def start_run(
+    session_id: str,
+    message: str,
+    timeout_seconds: int = 180,
+    mode: str = "auto",
+) -> dict[str, Any]:
+    """Create a durable AgentRun and execute it asynchronously with real streaming events.
+
+    `mode`:
+      - 'auto': Fast local Ollama (token streaming) for everyday chat; Hermes for MCP/tool workflows.
+      - 'local': Direct local Ollama stream.
+      - 'hermes': Full Hermes CLI with MCP tools.
+    """
+    from backend.core import ollama_client
+
     settings = get_settings()
+    engine, ollama_model = ollama_client.choose_chat_engine(message, mode=mode)
+    active_model = ollama_model if engine == "ollama" and ollama_model else settings.hermes_default_model
+
     run_id = uuid.uuid4().hex
     now = datetime.now(timezone.utc)
     hermes_sid: str | None = None
+    history_msgs: list[dict[str, str]] = []
 
     with session_scope() as session:
         cs = session.get(ChatSession, session_id)
@@ -180,12 +197,29 @@ def start_run(session_id: str, message: str, timeout_seconds: int = 180) -> dict
         if cs.title == "New conversation":
             cs.title = message[:80]
 
+        if engine == "ollama":
+            recent = (
+                session.execute(
+                    select(ChatMessage)
+                    .where(ChatMessage.session_id == session_id)
+                    .order_by(ChatMessage.created_at.desc())
+                    .limit(10)
+                )
+                .scalars()
+                .all()
+            )
+            history_msgs = [
+                {"role": "assistant" if m.role == "assistant" else "user", "content": m.content}
+                for m in reversed(recent)
+                if m.content
+            ]
+
         run = AgentRun(
             id=run_id,
             session_id=session_id,
             user_message=message,
             status="queued",
-            model=settings.hermes_default_model,
+            model=active_model,
             hermes_session_id=hermes_sid,
             created_at=now,
         )
@@ -216,22 +250,38 @@ def start_run(session_id: str, message: str, timeout_seconds: int = 180) -> dict
                 run_id,
                 next_seq(),
                 "run_started",
-                {"run_id": run_id, "session_id": session_id, "model": settings.hermes_default_model},
+                {"run_id": run_id, "session_id": session_id, "model": active_model, "engine": engine},
             )
 
-            def _on_hermes_event(ev_type: str, payload: dict[str, Any]) -> None:
+            def _on_stream_event(ev_type: str, payload: dict[str, Any]) -> None:
                 if ev_type == "init":
                     return
                 _append_event(run_id, next_seq(), ev_type, payload)
 
-            result = hermes_client.run_prompt_stream(
-                message,
-                model=settings.hermes_default_model,
-                timeout_seconds=timeout_seconds,
-                hermes_session_id=hermes_sid,
-                on_event=_on_hermes_event,
-                cancel_event=cancel_ev,
-            )
+            if engine == "ollama" and ollama_model:
+                sys_prompt = {
+                    "role": "system",
+                    "content": (
+                        "You are AEVRIT, a concise, helpful, privacy-first personal AI assistant running locally. "
+                        "Do not fabricate facts or claim to have executed external actions."
+                    ),
+                }
+                result = ollama_client.run_chat_stream(
+                    [sys_prompt, *history_msgs],
+                    model=ollama_model,
+                    timeout_seconds=timeout_seconds,
+                    on_event=_on_stream_event,
+                    cancel_event=cancel_ev,
+                )
+            else:
+                result = hermes_client.run_prompt_stream(
+                    message,
+                    model=settings.hermes_default_model,
+                    timeout_seconds=timeout_seconds,
+                    hermes_session_id=hermes_sid,
+                    on_event=_on_stream_event,
+                    cancel_event=cancel_ev,
+                )
 
             finished = datetime.now(timezone.utc)
             with session_scope() as session:

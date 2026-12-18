@@ -2497,6 +2497,20 @@ from backend.core.hermes_client import HermesError  # noqa: E402
 class ChatSendIn(BaseModel):
     message: str
     timeout_seconds: int = 180
+    mode: str = "auto"
+
+
+@app.get("/api/agent/engines")
+def agent_engines() -> dict[str, Any]:
+    """Report available chat engines (fast local Ollama streaming vs Hermes MCP tools)."""
+    from backend.core import ollama_client
+    local_models = [str(m.get("name") or "") for m in ollama_client.list_models(use_cache=False) if m.get("name")]
+    return {
+        "ollama_available": len(local_models) > 0,
+        "ollama_models": local_models,
+        "default_local_model": ollama_client.select_fast_model(),
+        "hermes_model": get_settings().hermes_default_model,
+    }
 
 
 @app.post("/api/agent/sessions")
@@ -2559,7 +2573,7 @@ def agent_send_message(session_id: str, req: ChatSendIn) -> dict[str, Any]:
 @app.post("/api/agent/sessions/{session_id}/runs")
 def agent_start_run(session_id: str, req: ChatSendIn) -> dict[str, Any]:
     try:
-        return agent_svc.start_run(session_id, req.message, req.timeout_seconds)
+        return agent_svc.start_run(session_id, req.message, req.timeout_seconds, mode=req.mode)
     except agent_svc.AgentServiceError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except HermesError as e:

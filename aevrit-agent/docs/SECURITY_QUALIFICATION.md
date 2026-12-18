@@ -2,8 +2,8 @@
 
 ## 1. External Action Authorization Boundary
 - **Default Gates**: `SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False` remain strictly enforced across all code paths.
-- **Same-Machine Threat Model**: As documented in `tests/security/test_human_approval.py`, `/api/human/login` uses an `HttpOnly` cookie which a same-machine script could obtain without an out-of-band human factor (WebAuthn/TOTP). Therefore, the 2 human-channel tests in `tests/security/test_human_approval.py` remain intentionally skipped and real sends/publishes remain disabled.
-- **Hardening Added (`backend/security/approval_token.py`)**: Implemented HMAC-SHA256 payload-bound, destination-bound, actor-bound, expiring, single-use execution tokens blocking agent self-approval (`agent:*` / `aevrit*`), payload tampering, expiry, and replay/concurrent double-execution (`test_approval_token_binding_replay_and_self_approval`).
+- **Same-Machine Threat Model**: As documented in `tests/security/test_human_approval.py`, `/api/human/session/init` uses an `HttpOnly` cookie which a same-machine script could obtain without an out-of-band human factor (WebAuthn/Windows Hello/TOTP). Therefore, real sends/publishes/calendar writes remain strictly disabled (`SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False`).
+- **Hardening Added (`backend/security/approval_token.py`)**: Implemented HMAC-SHA256 payload-bound, destination-bound, **artifact-hash-bound**, actor-bound, expiring, single-use execution tokens blocking agent self-approval (`agent:*` / `aevrit*` / `system`), payload/artifact tampering, expiry, and concurrent double-execution (`tests/security/`: **`60 passed, 0 skipped, 0 failed`**).
 
 ## 2. Social & Workspace Integration Audit (Live State)
 | Integration | Credential / OAuth Status | Read | Write | Platform / Policy Restrictions |
