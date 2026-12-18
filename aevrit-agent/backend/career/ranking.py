@@ -195,20 +195,63 @@ def score_opportunity(opportunity: dict[str, Any], profile: dict[str, Any],
         if not val or (isinstance(val, list) and len(val) == 0):
             missing_fields.append(label)
 
+    is_expired = days_left is not None and days_left < 0
+    loc_text = f"{opportunity.get('location') or ''} {opportunity.get('title') or ''} {opportunity.get('description') or ''}".lower()
+    is_remote = "remote" in loc_text or "work from home" in loc_text
+    app_url = str(opportunity.get("application_url") or opportunity.get("url") or "").strip()
+    is_tech_doc = any(d in app_url.lower() for d in ("docs.python.org", "fastapi.tiangolo.com", "react.dev", "readthedocs")) and not any(
+        k in loc_text for k in ("intern", "internship", "fellowship", "researcher")
+    )
+    availability_status = (
+        "expired"
+        if is_expired
+        else ("non_internship_doc" if is_tech_doc else ("active_verified" if app_url else "unverified_availability"))
+    )
+
+    freshness = "unverified"
+    posted_raw = opportunity.get("posted_at") or opportunity.get("created_at")
+    if posted_raw:
+        try:
+            posted_dt = posted_raw if isinstance(posted_raw, datetime) else datetime.fromisoformat(str(posted_raw))
+            if posted_dt.tzinfo is None:
+                posted_dt = posted_dt.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - posted_dt).days
+            freshness = "fresh" if age_days <= 14 else ("recent" if age_days <= 45 else "stale")
+        except Exception:
+            freshness = "unverified"
+
     concerns: list[str] = []
+    if is_expired:
+        concerns.append("Application deadline has expired")
+    if is_tech_doc:
+        concerns.append("Potential non-internship/documentation link — verify actual opening")
     if missing:
         concerns.append(f"Missing skills: {', '.join(missing[:8])}")
     if el["eligible"] is None:
         concerns.append("Eligibility uncertain — verify requirements before applying")
     concerns.extend(el["blockers"])
 
-    suggested = "Shortlist and prepare application" if total >= 0.55 and el["eligible"] is not False else (
-        "Review eligibility & uncertainties" if el["eligible"] is not False else "Likely ineligible — reject or archive"
+    suggested = (
+        "Expired — archive unless reopened"
+        if is_expired
+        else (
+            "Exclude non-internship documentation"
+            if is_tech_doc
+            else (
+                "Shortlist and prepare application"
+                if total >= 0.55 and el["eligible"] is not False
+                else ("Review eligibility & uncertainties" if el["eligible"] is not False else "Likely ineligible — reject or archive")
+            )
+        )
     )
 
     return {
         "total": round(total, 4),
         "eligible": el["eligible"],
+        "is_expired": is_expired,
+        "is_remote": is_remote,
+        "availability_status": availability_status,
+        "freshness": freshness,
         "eligibility_reasons": el["reasons"],
         "eligibility_blockers": el["blockers"],
         "uncertainties": uncertainties,

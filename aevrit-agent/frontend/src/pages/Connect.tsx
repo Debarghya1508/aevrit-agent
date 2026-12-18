@@ -119,8 +119,8 @@ export default function Connect() {
       setWaDrafts(wa.drafts || [])
       setLiHistory(li.history || [])
       setIgCalendar(ig.calendar || [])
-      setGmail(gm)
-      setCalendar(cal)
+      setGmail(gm?.connected ? gm : ((integ.gmail as unknown as GmailStatus) || gm))
+      setCalendar(cal?.connected ? cal : ((integ.calendar as unknown as CalendarStatus) || cal))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }

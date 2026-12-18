@@ -78,7 +78,7 @@ def get_providers_status() -> dict[str, Any]:
             "configured": True,
             "available": True,
             "allow_cloud_processing": bool(settings.allow_cloud_processing),
-            "models": [hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite"],
+            "models": [settings.hermes_default_model or "gemini-3.5-flash-lite"],
         },
         {
             "id": "ollama",

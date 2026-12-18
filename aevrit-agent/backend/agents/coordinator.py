@@ -284,10 +284,12 @@ def _execute_specialist(
         # Optional model-driven specialist reasoning using distinct system_instructions
         output["execution_mode"] = "deterministic"
         output["model_invoked"] = False
+        output["model_status"] = "deterministic_only"
         if use_model and spec.model_policy != "deterministic":
             settings = get_settings()
             if not settings.allow_cloud_processing and agent_id in ("career", "comm", "knowledge", "research"):
                 output["privacy_guarded"] = True
+                output["model_status"] = "skipped_privacy"
                 output["model_note"] = "Skipped cloud model call (allow_cloud_processing=False); returned grounded local output."
             else:
                 scoped = str(output)[: spec.context_limit_chars]
@@ -297,14 +299,17 @@ def _execute_specialist(
                     f"Scoped Tool Evidence:\n{scoped}\n\n"
                     "Provide a concise, evidence-grounded specialist synthesis (no invented facts)."
                 )
-                model_name = str(hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite")
+                model_name = str(settings.hermes_default_model or "gemini-3.5-flash-lite")
                 m_res = hermes_client.run_prompt(prompt, model=model_name, timeout_seconds=spec.timeout_seconds)
                 if m_res.ok and m_res.output:
                     output["execution_mode"] = "model_driven"
                     output["model_invoked"] = True
+                    output["model_status"] = "succeeded"
                     output["model_analysis"] = m_res.output
                     output["model_duration_ms"] = m_res.duration_ms
                 else:
+                    is_timeout = "timed out" in str(m_res.error or "").lower() or "timeout" in str(m_res.error or "").lower()
+                    output["model_status"] = "timed_out" if is_timeout else "fallback"
                     output["model_error"] = m_res.error
 
         dur = int((time.perf_counter() - t0) * 1000)

@@ -352,7 +352,7 @@ export default function MissionBoard() {
                     {selected.artifacts.map((art, idx) => (
                       <pre
                         key={idx}
-                        className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-elevated)] p-2 rounded border border-[var(--border-subtle)] overflow-x-auto"
+                        className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-elevated)] p-2 rounded border border-[var(--border-subtle)] whitespace-pre-wrap break-all"
                       >
                         {JSON.stringify(art, null, 2)}
                       </pre>
