@@ -264,3 +264,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **52-Task Live Local Eval (`qwen2.5:1.5b`)**: **`47/52 (90.4%)`** overall (`100%` summarization, extraction, structured JSON, planning, multi-turn; `85.7%` classification; `71.4%` grounded RAG; `66.7%` tool selection).
 - **Guided Setup & Release**: Created `docs/USER_SETUP_GUIDE.md` & `AEVRIT_V3_3_3_FINAL_VALIDATION.md`; aligned versions to **`3.3.3`**; `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`172 passed, 0 failed, 0 skipped, 2 deselected in 14.55s`**.
 - **End-to-End Privacy Boundary Audit**: Audited **every** `hermes_client.run_prompt` / `run_prompt_stream` caller across the backend and closed **3 confirmed `allow_cloud_processing=False` bypasses** (`backend/core/agent_service.py:send_message`, `backend/cognition/planner.py:generate_cognitive_plan`, `backend/skills/manager.py:execute_skill`). Added `tests/security/test_e2e_privacy_audit.py` (`5` canary tests). Full `pytest tests/ -q` → **`177 passed, 0 failed, 0 skipped, 2 deselected`**.
+
+---
+
+## AEVRIT 3.4 — Live Communication & Social Intelligence (`main`, tag `v3.4.0`, Dec 18)
+- **Unified Capability Registry & Hub** (`backend/integrations/connect/registry.py`, `GET /api/connect/capabilities`, `GET /api/connect/hub/summary`): Truthful capability taxonomy across Gmail, Calendar, LinkedIn, WhatsApp, and Instagram with zero fake counters.
+- **WhatsApp Cloud API Enhancement**: Multi-type webhook parsing (`text`/`image`/`audio`/`document`/`statuses`), deduplicated conversation grouping, and `/api/connect/whatsapp/conversations*` endpoints.
+- **Instagram & LinkedIn Hardening**: Added `GET /api/connect/instagram/media` (official `graph.instagram.com/v23.0/me/media`) and LinkedIn `member_urn`/`scopes`/`has_publish_scope` reporting without exposing tokens.
+- **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`180 passed, 0 failed, 0 skipped, 2 deselected in 13.19s`**. Report: `AEVRIT_V3_4_LIVE_INTEGRATION_REPORT.md`.

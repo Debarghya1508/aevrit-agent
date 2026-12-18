@@ -212,15 +212,47 @@ def whatsapp_parse_inbound_event(payload: dict[str, Any]) -> list[dict[str, Any]
             value = change.get("value", {})
             contacts = {c.get("wa_id"): c.get("profile", {}).get("name") for c in value.get("contacts", [])}
             for msg in value.get("messages", []):
+                mtype = msg.get("type")
+                body_text = None
+                attachment = None
+                if mtype == "text":
+                    body_text = (msg.get("text") or {}).get("body")
+                elif mtype in ("image", "audio", "document", "video"):
+                    media = msg.get(mtype) or {}
+                    body_text = media.get("caption") or f"[{mtype}]"
+                    attachment = {
+                        "media_id": media.get("id"),
+                        "mime_type": media.get("mime_type"),
+                        "filename": media.get("filename"),
+                    }
                 messages.append({
                     "message_id": msg.get("id"),
                     "from": msg.get("from"),
                     "profile_name": contacts.get(msg.get("from")),
                     "timestamp": msg.get("timestamp"),
-                    "type": msg.get("type"),
-                    "text": (msg.get("text") or {}).get("body") if msg.get("type") == "text" else None,
+                    "type": mtype,
+                    "text": body_text,
+                    "attachment": attachment,
                 })
     return messages
+
+
+def whatsapp_parse_status_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse Meta WhatsApp delivery/read status callbacks (sent, delivered, read, failed)."""
+    statuses: list[dict[str, Any]] = []
+    if payload.get("object") != "whatsapp_business_account":
+        return statuses
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+            for st in value.get("statuses", []):
+                statuses.append({
+                    "message_id": st.get("id"),
+                    "recipient_id": st.get("recipient_id"),
+                    "status": st.get("status"),
+                    "timestamp": st.get("timestamp"),
+                })
+    return statuses
 
 
 class WhatsAppInboundStore:
@@ -275,6 +307,36 @@ class WhatsAppInboundStore:
                 text("SELECT message_id, wa_from, profile_name, msg_type, body, received_at"
                      " FROM whatsapp_inbound ORDER BY received_at DESC LIMIT :lim"),
                 {"lim": limit},
+            ).mappings().all()
+            return [dict(r) for r in rows]
+
+    def list_conversations(self, limit: int = 25) -> list[dict[str, Any]]:
+        """Group real received inbound WhatsApp messages by sender (never fabricates history)."""
+        from sqlalchemy import text
+
+        self._ensure_table()
+        with session_scope() as s:
+            rows = s.execute(
+                text(
+                    "SELECT wa_from, MAX(profile_name) AS profile_name, COUNT(*) AS message_count,"
+                    " MAX(received_at) AS last_received_at"
+                    " FROM whatsapp_inbound GROUP BY wa_from ORDER BY last_received_at DESC LIMIT :lim"
+                ),
+                {"lim": limit},
+            ).mappings().all()
+            return [dict(r) for r in rows]
+
+    def get_messages(self, wa_from: str, limit: int = 50) -> list[dict[str, Any]]:
+        from sqlalchemy import text
+
+        self._ensure_table()
+        with session_scope() as s:
+            rows = s.execute(
+                text(
+                    "SELECT message_id, wa_from, profile_name, msg_type, body, received_at"
+                    " FROM whatsapp_inbound WHERE wa_from = :frm ORDER BY received_at ASC LIMIT :lim"
+                ),
+                {"frm": wa_from, "lim": limit},
             ).mappings().all()
             return [dict(r) for r in rows]
 
@@ -369,6 +431,25 @@ def instagram_connection_status() -> dict[str, Any]:
             "status": "authorization_required",
             "blocker": f"Instagram credentials stored but verification failed: {exc}",
         }
+
+
+def instagram_list_media(limit: int = 20) -> dict[str, Any]:
+    """Retrieve published media via Instagram Graph API with Instagram Login."""
+    tok = _load("instagram")
+    if not tok or not tok.get("access_token"):
+        return {"authorized": False, "media": [], "reason": "Instagram not authorized"}
+    resp = httpx.get(
+        f"https://graph.instagram.com/{IG_GRAPH_VERSION}/me/media",
+        params={
+            "fields": "id,caption,media_type,media_url,permalink,timestamp",
+            "limit": max(1, min(int(limit), 50)),
+            "access_token": tok["access_token"],
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return {"authorized": True, "media": data.get("data") or [], "paging": data.get("paging")}
 
 
 def instagram_publish(user_id: str, image_url: str, caption: str) -> dict[str, Any]:
@@ -481,10 +562,16 @@ def linkedin_connection_status() -> dict[str, Any]:
         )
         resp.raise_for_status()
         me = resp.json()
+        raw_scopes = tok.get("scope", "")
+        scopes = [s for s in str(raw_scopes).split(" ") if s] if raw_scopes else []
         return {
             "connected": True,
             "status": "connected",
             "account": {"name": me.get("name"), "email": me.get("email")},
+            "member_urn": tok.get("member_urn"),
+            "scopes": scopes,
+            "has_publish_scope": "w_member_social" in scopes,
+            "api_version": LINKEDIN_API_VERSION,
         }
     except Exception as exc:
         return {

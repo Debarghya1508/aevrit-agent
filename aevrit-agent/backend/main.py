@@ -2036,7 +2036,7 @@ def diagnostics_summary() -> dict[str, Any]:
 
     return {
         "correlation_id": cid,
-        "backend_health": {"ok": True, "version": "3.3.3"},
+        "backend_health": {"ok": True, "version": "3.4.0"},
         "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
         "integrations": {
             "gmail_connected": gmail_auth.get_credentials() is not None,
@@ -2722,6 +2722,57 @@ async def whatsapp_webhook_inbound(request: Request) -> Any:
 def whatsapp_inbound_list(limit: int = 25) -> dict[str, Any]:
     """Recently received WhatsApp messages (deduplicated)."""
     return {"messages": social_connect.inbound_store.recent(limit)}
+
+
+@app.get("/api/connect/whatsapp/conversations")
+def whatsapp_conversations(limit: int = 25) -> dict[str, Any]:
+    """Grouped inbound WhatsApp conversations (real received data only)."""
+    return {"conversations": social_connect.inbound_store.list_conversations(limit)}
+
+
+@app.get("/api/connect/whatsapp/conversations/{wa_from}/messages")
+def whatsapp_conversation_messages(wa_from: str, limit: int = 50) -> dict[str, Any]:
+    return {"wa_from": wa_from, "messages": social_connect.inbound_store.get_messages(wa_from, limit)}
+
+
+@app.get("/api/connect/instagram/media")
+def instagram_media(limit: int = 20) -> dict[str, Any]:
+    """Retrieve published media from Instagram Login API when authorized."""
+    return social_connect.instagram_list_media(limit)
+
+
+@app.get("/api/connect/capabilities")
+def connect_capabilities() -> dict[str, Any]:
+    """Unified Communication & Social Platform Capability Registry (AEVRIT 3.4)."""
+    from backend.integrations.connect import registry as connect_registry
+    return connect_registry.build_capability_registry(
+        sends_enabled=SENDS_ENABLED,
+        publishes_enabled=PUBLISHES_ENABLED,
+    )
+
+
+@app.get("/api/connect/hub/summary")
+def connect_hub_summary() -> dict[str, Any]:
+    """Unified Communication Centre summary (real API & local draft counts only)."""
+    from backend.integrations.connect import registry as connect_registry
+    caps = connect_registry.build_capability_registry(
+        sends_enabled=SENDS_ENABLED,
+        publishes_enabled=PUBLISHES_ENABLED,
+    )
+    wa_convos = social_connect.inbound_store.list_conversations(limit=50)
+    with session_scope() as session:
+        wa_drafts = session.execute(select(ConnectDraft).where(ConnectDraft.platform == "whatsapp")).scalars().all()
+        ig_items = session.execute(select(ConnectCalendar)).scalars().all()
+        li_hist = session.execute(select(ConnectHistory).where(ConnectHistory.platform == "linkedin")).scalars().all()
+    return {
+        "capabilities": caps,
+        "counts": {
+            "whatsapp_conversations": len(wa_convos),
+            "whatsapp_drafts": len(wa_drafts),
+            "instagram_calendar_items": len(ig_items),
+            "linkedin_history_items": len(li_hist),
+        },
+    }
 
 
 @app.post("/api/connect/whatsapp/send")
