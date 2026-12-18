@@ -1569,6 +1569,7 @@ def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
 class MultiAgentMissionIn(BaseModel):
     objective: str
     agents: list[str] | None = None
+    use_model: bool = False
 
 
 @app.get("/api/agents")
@@ -1584,7 +1585,17 @@ def agents_list_missions(limit: int = 20) -> dict[str, Any]:
 @app.post("/api/agents/missions")
 def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
     try:
-        return agent_coordinator.run_mission(req.objective, requested_agents=req.agents)
+        return agent_coordinator.run_mission(
+            req.objective, requested_agents=req.agents, use_model=req.use_model
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/agents/benchmark")
+def agents_benchmark(req: MultiAgentMissionIn) -> dict[str, Any]:
+    try:
+        return agent_coordinator.benchmark_single_vs_multi(req.objective, use_model=req.use_model)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

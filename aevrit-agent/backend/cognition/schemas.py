@@ -14,7 +14,7 @@ class CognitiveTask(BaseModel):
     title: str = Field(min_length=3, max_length=255)
     description: str = Field(min_length=3, max_length=1000)
     depends_on: list[str] = Field(default_factory=list)
-    assigned_agent: Literal["prime", "career", "comm", "research", "flow", "watch"] = "research"
+    assigned_agent: Literal["prime", "career", "comm", "research", "flow", "watch", "knowledge"] = "research"
     required_tools: list[str] = Field(min_length=1, max_length=5)
     expected_artifacts: list[str] = Field(default_factory=list)
     completion_criteria: str = Field(min_length=3, max_length=500)

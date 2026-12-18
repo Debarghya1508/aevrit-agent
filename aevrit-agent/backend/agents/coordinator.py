@@ -10,6 +10,8 @@ from sqlalchemy import select
 from backend.agents.registry import AGENT_REGISTRY, get_agent, is_tool_permitted
 from backend.career import profile as career_profile
 from backend.career import ranking as career_ranking
+from backend.core import hermes_client
+from backend.core.configuration import get_settings
 from backend.database.models import (
     AgentDelegation,
     AgentRun,
@@ -35,7 +37,9 @@ def select_specialists(objective: str) -> list[str]:
 
     if any(k in q for k in ("career", "intern", "job", "role", "shortlist", "resume", "cover letter", "application", "ai/ml", "ml")):
         selected.append("career")
-    if any(k in q for k in ("research", "evaluate", "compare", "knowledge", "document", "find", "evidence", "report", "ai/ml", "intern")):
+    if any(k in q for k in ("knowledge", "document", "pdf", "notes", "kb", "cite", "citation")):
+        selected.append("knowledge")
+    if any(k in q for k in ("research", "evaluate", "compare", "find", "evidence", "report", "ai/ml", "intern")):
         selected.append("research")
     if any(k in q for k in ("draft", "email", "comm", "outreach", "reply", "follow-up", "followup", "message", "application")):
         selected.append("comm")
@@ -62,8 +66,13 @@ def _run_tool_guarded(agent_id: str, tool_name: str, used_tools: list[str]) -> N
         used_tools.append(tool_name)
 
 
-def _execute_specialist(agent_id: str, objective: str, depth: int = 1) -> dict[str, Any]:
-    """Execute one specialist's bounded real-data workflow."""
+def _execute_specialist(
+    agent_id: str,
+    objective: str,
+    depth: int = 1,
+    use_model: bool = False,
+) -> dict[str, Any]:
+    """Execute one specialist's bounded real-data workflow, optionally with Hermes model synthesis."""
     if depth > MAX_DELEGATION_DEPTH:
         return {
             "status": "blocked",
@@ -122,6 +131,15 @@ def _execute_specialist(agent_id: str, objective: str, depth: int = 1) -> dict[s
                 "summary": rag_res.get("answer", ""),
             }
 
+        elif agent_id == "knowledge":
+            _run_tool_guarded("knowledge", "knowledge_query", tools_used)
+            rag_res = kb_rag.grounded_query(objective, limit=5, synthesize_with_hermes=False)
+            output = {
+                "insufficient_evidence": rag_res.get("insufficient_evidence", True),
+                "citations": rag_res.get("citations", []),
+                "summary": rag_res.get("answer", ""),
+            }
+
         elif agent_id == "comm":
             _run_tool_guarded("comm", "gmail_connection_status", tools_used)
             g_creds = gmail_auth.get_credentials()
@@ -176,6 +194,32 @@ def _execute_specialist(agent_id: str, objective: str, depth: int = 1) -> dict[s
                 }
         else:
             output = {}
+
+        # Optional model-driven specialist reasoning using distinct system_instructions
+        output["execution_mode"] = "deterministic"
+        output["model_invoked"] = False
+        if use_model and spec.model_policy != "deterministic":
+            settings = get_settings()
+            if not settings.allow_cloud_processing and agent_id in ("career", "comm", "knowledge", "research"):
+                output["privacy_guarded"] = True
+                output["model_note"] = "Skipped cloud model call (allow_cloud_processing=False); returned grounded local output."
+            else:
+                scoped = str(output)[: spec.context_limit_chars]
+                prompt = (
+                    f"{spec.system_instructions}\n\n"
+                    f"Objective: {objective}\n"
+                    f"Scoped Tool Evidence:\n{scoped}\n\n"
+                    "Provide a concise, evidence-grounded specialist synthesis (no invented facts)."
+                )
+                model_name = str(hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite")
+                m_res = hermes_client.run_prompt(prompt, model=model_name, timeout_seconds=spec.timeout_seconds)
+                if m_res.ok and m_res.output:
+                    output["execution_mode"] = "model_driven"
+                    output["model_invoked"] = True
+                    output["model_analysis"] = m_res.output
+                    output["model_duration_ms"] = m_res.duration_ms
+                else:
+                    output["model_error"] = m_res.error
 
         dur = int((time.perf_counter() - t0) * 1000)
         return {
@@ -233,7 +277,11 @@ def _serialize_mission(m: MultiAgentMission, delegations: list[AgentDelegation] 
     return out
 
 
-def run_mission(objective: str, requested_agents: list[str] | None = None) -> dict[str, Any]:
+def run_mission(
+    objective: str,
+    requested_agents: list[str] | None = None,
+    use_model: bool = False,
+) -> dict[str, Any]:
     """Run a supervisor-coordinated multi-agent mission with bounded parallel delegation."""
     clean_obj = (objective or "").strip()
     if not clean_obj:
@@ -276,7 +324,7 @@ def run_mission(objective: str, requested_agents: list[str] | None = None) -> di
     # Execute independent specialists in bounded parallel
     results_by_agent: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(3, len(selected)))) as pool:
-        future_map = {pool.submit(_execute_specialist, aid, clean_obj, 1): aid for aid in selected}
+        future_map = {pool.submit(_execute_specialist, aid, clean_obj, 1, use_model): aid for aid in selected}
         for fut in as_completed(future_map):
             aid = future_map[fut]
             results_by_agent[aid] = fut.result()
@@ -354,3 +402,33 @@ def get_mission(mission_id: str) -> dict[str, Any] | None:
             select(AgentDelegation).where(AgentDelegation.mission_id == mission_id).order_by(AgentDelegation.id.asc())
         ).scalars().all()
         return _serialize_mission(m, dels)
+
+
+def benchmark_single_vs_multi(objective: str, use_model: bool = False) -> dict[str, Any]:
+    """Compare single-agent baseline vs multi-agent NEXUS execution on the same objective."""
+    t_single = time.perf_counter()
+    single = _execute_specialist("research", objective, depth=1, use_model=use_model)
+    single_ms = round((time.perf_counter() - t_single) * 1000, 2)
+
+    multi = run_mission(objective, use_model=use_model)
+    multi_tools = sum(len(d.get("permitted_tools_used", [])) for d in multi.get("delegations", []))
+    single_tools = len(single.get("tools_used", []))
+
+    return {
+        "objective": objective,
+        "use_model": use_model,
+        "single_agent": {
+            "agent": "research",
+            "duration_ms": single_ms,
+            "tools_used": single_tools,
+            "status": single["status"],
+        },
+        "multi_agent": {
+            "agents": multi.get("selected_agents", []),
+            "duration_ms": multi.get("duration_ms"),
+            "tools_used": multi_tools,
+            "status": multi.get("status"),
+            "conflicts_resolved": len(multi.get("conflicts_resolved", [])),
+        },
+        "domain_coverage_gain": len(multi.get("selected_agents", [])) - 1,
+    }
