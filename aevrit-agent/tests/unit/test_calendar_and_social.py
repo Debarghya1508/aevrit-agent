@@ -199,6 +199,8 @@ def test_memory_unapproval_sync_and_skill_execution_modes(monkeypatch):
     r_load = client.post(f"/api/skills/{sid}/execute", json={"use_hermes": False}).json()
     assert r_load["execution_mode"] == "procedure_loaded"
 
+    from backend.core.configuration import get_settings
+    monkeypatch.setattr(get_settings(), "allow_cloud_processing", True)
     monkeypatch.setattr(
         hermes_client,
         "run_prompt",

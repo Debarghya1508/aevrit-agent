@@ -447,6 +447,11 @@ def execute_skill(skill_id: int, context: dict[str, Any] | None = None,
     err_msg = None
     try:
         if use_hermes:
+            from backend.core.configuration import get_settings
+            if not get_settings().allow_cloud_processing:
+                raise PermissionError(
+                    "Blocked by privacy policy: allow_cloud_processing=False prevents Hermes cloud skill execution."
+                )
             from backend.core import hermes_client
             execution_mode = "hermes_session_executed"
             task_input = str(ctx.get("prompt") or f"Follow skill '{skill_name}' step by step on synthetic input and summarize the outcome.")

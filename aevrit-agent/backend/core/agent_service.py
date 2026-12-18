@@ -76,12 +76,34 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
         if cs.title == "New conversation":
             cs.title = message[:80]
 
-    # Use Hermes session ID for true multi-turn context continuity
-    result = hermes_client.run_prompt(
-        message, 
-        timeout_seconds=timeout_seconds,
-        hermes_session_id=cs.hermes_session_id
-    )
+    # Privacy-first engine selection (never leak private messages to cloud when allow_cloud_processing=False)
+    from backend.core import ollama_client
+    engine, ollama_model = ollama_client.choose_chat_engine(message, mode="auto")
+    if engine == "blocked_privacy":
+        result = hermes_client.HermesResult(
+            ok=False,
+            error=(
+                "Blocked by privacy policy: allow_cloud_processing=False and no compliant "
+                "local Ollama model is currently available."
+            ),
+            duration_ms=0,
+        )
+    elif engine == "ollama" and ollama_model:
+        result = ollama_client.run_chat_stream(
+            [
+                {"role": "system", "content": "You are AEVRIT, a concise, helpful, privacy-first personal AI assistant running locally."},
+                {"role": "user", "content": message},
+            ],
+            model=ollama_model,
+            timeout_seconds=timeout_seconds,
+        )
+    else:
+        # Use Hermes session ID for true multi-turn context continuity
+        result = hermes_client.run_prompt(
+            message,
+            timeout_seconds=timeout_seconds,
+            hermes_session_id=cs.hermes_session_id,
+        )
 
     with session_scope() as session:
         cs = session.get(ChatSession, session_id)

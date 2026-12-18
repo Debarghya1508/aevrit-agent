@@ -189,6 +189,16 @@ def generate_cognitive_plan(
             "fallback_reason": None,
         }
 
+    from backend.core.configuration import get_settings
+    if not get_settings().allow_cloud_processing:
+        plan = build_deterministic_cognitive_plan(clean_goal)
+        return {
+            "plan": plan.model_dump(),
+            "validated": True,
+            "planner_source": "deterministic_privacy_guarded",
+            "fallback_reason": "allow_cloud_processing=False; dynamic cloud planning blocked to protect private objective.",
+        }
+
     eff_model = model or str(hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite")
     last_err: str | None = None
 

@@ -110,6 +110,8 @@ def test_dynamic_planner_bounded_repair_and_fallback(monkeypatch):
         }
         return HermesResult(ok=True, output=f"```json\n{json.dumps(good)}\n```", duration_ms=120)
 
+    from backend.core.configuration import get_settings
+    monkeypatch.setattr(get_settings(), "allow_cloud_processing", True)
     monkeypatch.setattr(hermes_client, "run_prompt", fake_hermes)
     res = planner.generate_cognitive_plan("Audit system health", mode="dynamic")
     assert res["planner_source"] == "hermes_dynamic_llm"
