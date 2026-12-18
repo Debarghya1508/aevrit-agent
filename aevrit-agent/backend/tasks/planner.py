@@ -133,10 +133,19 @@ def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any])
 
     if step.tool_name == "knowledge_query":
         rag = kb_rag.grounded_query(goal, limit=4, synthesize_with_hermes=False)
+        ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
+        summary = rag.get("answer", "")
+        if ranked_matches:
+            top_lines = "\n".join(
+                f"- [Ranked #{i+1}] {m.get('title')} @ {m.get('company')} (score={m.get('score')})"
+                for i, m in enumerate(ranked_matches)
+            )
+            summary = f"{summary}\n\nTop Ranked Matches:\n{top_lines}"
         return {
-            "insufficient_evidence": rag.get("insufficient_evidence", True),
+            "insufficient_evidence": rag.get("insufficient_evidence", True) and not bool(ranked_matches),
             "citations_count": len(rag.get("citations", [])),
-            "summary": rag.get("answer", ""),
+            "ranked_matches_count": len(ranked_matches),
+            "summary": summary,
             "upstream_steps": list(prior_outputs.keys()),
         }
 
@@ -145,12 +154,31 @@ def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any])
         return {
             "evaluated_count": len(ranked),
             "top_matches": [
-                {"title": r.get("title"), "company": r.get("company"), "score": r.get("score")}
+                {
+                    "id": r.get("opportunity_id") or r.get("id"),
+                    "title": r.get("title"),
+                    "company": r.get("company"),
+                    "score": r.get("score"),
+                }
                 for r in ranked[:3]
             ],
         }
 
     if step.tool_name == "local_draft_create":
+        ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
+        if ranked_matches:
+            return {
+                "approval_gated": True,
+                "draft_candidates": [
+                    {
+                        "opportunity_id": m.get("id"),
+                        "title": m.get("title"),
+                        "company": m.get("company"),
+                        "status": "local_draft_prepared",
+                    }
+                    for m in ranked_matches[:2]
+                ],
+            }
         with session_scope() as session:
             opps = session.execute(select(Opportunity).order_by(Opportunity.id.desc()).limit(2)).scalars().all()
             return {
