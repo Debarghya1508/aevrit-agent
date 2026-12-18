@@ -1727,6 +1727,29 @@ def tasks_cancel_plan(plan_id: str) -> dict[str, Any]:
     return p
 
 
+class ReplanIn(BaseModel):
+    reason: str = "bounded_recovery"
+
+
+@app.post("/api/tasks/plans/{plan_id}/replan")
+def tasks_replan(plan_id: str, req: ReplanIn | None = None) -> dict[str, Any]:
+    try:
+        p = task_planner.replan_plan(plan_id, reason=req.reason if req else "bounded_recovery")
+        if p is None:
+            raise HTTPException(status_code=404, detail="Task plan not found")
+        return p
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/tasks/plans/{plan_id}/artifacts")
+def tasks_plan_artifacts(plan_id: str) -> dict[str, Any]:
+    arts = task_planner.get_plan_artifacts(plan_id)
+    if arts is None:
+        raise HTTPException(status_code=404, detail="Task plan not found")
+    return {"plan_id": plan_id, "artifacts": arts}
+
+
 # ---------------------------------------------------------------------------
 # Browser Intelligence — Authorized Read-Only Research (Phase 14)
 # ---------------------------------------------------------------------------

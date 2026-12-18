@@ -10,8 +10,9 @@ from sqlalchemy import select
 from backend.agents.registry import is_tool_permitted
 from backend.career import profile as career_profile
 from backend.career import ranking as career_ranking
-from backend.database.models import Opportunity, TaskPlan, TaskStep
+from backend.database.models import CalendarEventDraft, LocalDraft, Opportunity, TaskPlan, TaskStep
 from backend.database.session import session_scope
+from backend.documents import cover_letter_generator, resume_generator
 from backend.knowledge import rag as kb_rag
 from backend.memory import store as memory_store
 
@@ -93,6 +94,23 @@ def decompose_goal(goal: str) -> list[dict[str, Any]]:
             "depends_on": ["gather_memory", "search_kb", "rank_opportunities"],
             "idempotent": True,
         })
+        if any(k in q for k in ("document", "resume", "cover", "tailored", "application")):
+            steps.append({
+                "step_key": "prepare_resume",
+                "title": "Generate tailored resume (.docx) from verified facts",
+                "assigned_agent": "career",
+                "tool_name": "documents_generate_resume",
+                "depends_on": ["rank_opportunities"],
+                "idempotent": True,
+            })
+            steps.append({
+                "step_key": "prepare_cover_letter",
+                "title": "Generate tailored cover letter (.docx) from verified facts",
+                "assigned_agent": "career",
+                "tool_name": "documents_generate_cover_letter",
+                "depends_on": ["rank_opportunities"],
+                "idempotent": True,
+            })
         steps.append({
             "step_key": "prepare_followup_draft",
             "title": "Prepare approval-gated local application draft",
@@ -101,6 +119,15 @@ def decompose_goal(goal: str) -> list[dict[str, Any]]:
             "depends_on": ["synthesize_plan"],
             "idempotent": True,
         })
+        if any(k in q for k in ("follow-up", "followup", "reminder", "calendar", "schedule", "organize")):
+            steps.append({
+                "step_key": "schedule_followup_reminder",
+                "title": "Create local calendar follow-up draft",
+                "assigned_agent": "flow",
+                "tool_name": "calendar_suggest_event",
+                "depends_on": ["prepare_followup_draft"],
+                "idempotent": True,
+            })
     else:
         steps.append({
             "step_key": "synthesize_plan",
@@ -164,20 +191,91 @@ def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any])
             ],
         }
 
+    if step.tool_name == "documents_generate_resume":
+        ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
+        opp_id = next((m.get("id") for m in ranked_matches if m.get("id")), None)
+        if opp_id is None:
+            return {"skipped": True, "reason": "No ranked opportunity available for resume generation"}
+        doc_res = resume_generator.generate(int(opp_id))
+        return {
+            "artifact": {
+                "type": "resume_docx",
+                "document_id": doc_res.get("document_id"),
+                "file_path": doc_res.get("file_path"),
+                "opportunity_id": int(opp_id),
+            },
+            "verified_facts_only": True,
+        }
+
+    if step.tool_name == "documents_generate_cover_letter":
+        ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
+        opp_id = next((m.get("id") for m in ranked_matches if m.get("id")), None)
+        if opp_id is None:
+            return {"skipped": True, "reason": "No ranked opportunity available for cover letter generation"}
+        cl_res = cover_letter_generator.generate_cover_letter(int(opp_id))
+        return {
+            "artifact": {
+                "type": "cover_letter_docx",
+                "document_id": cl_res.get("document_id"),
+                "file_path": cl_res.get("file_path"),
+                "opportunity_id": int(opp_id),
+            },
+            "verified_facts_only": True,
+        }
+
+    if step.tool_name == "calendar_suggest_event":
+        ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
+        target = ranked_matches[0] if ranked_matches else {"title": "Application Follow-up", "company": "AEVRIT"}
+        from datetime import timedelta
+        due_date = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
+        with session_scope() as session:
+            ev = CalendarEventDraft(
+                title=f"Follow-up: {target.get('title', 'Application')} @ {target.get('company', '')}"[:250],
+                event_date=due_date,
+                start_time="10:00",
+                end_time="10:30",
+                notes="Created by AEVRIT Mission Board (local draft only; CALENDAR_WRITES_ENABLED=False).",
+                source_type="opportunity",
+                source_ref=str(target.get("id") or ""),
+                status="draft",
+            )
+            session.add(ev)
+            session.flush()
+            return {
+                "artifact": {
+                    "type": "calendar_event_draft",
+                    "draft_id": ev.id,
+                    "title": ev.title,
+                    "event_date": ev.event_date,
+                },
+                "calendar_writes_enabled": False,
+            }
+
     if step.tool_name == "local_draft_create":
         ranked_matches = prior_outputs.get("rank_opportunities", {}).get("top_matches", [])
         if ranked_matches:
-            return {
-                "approval_gated": True,
-                "draft_candidates": [
-                    {
+            saved_drafts = []
+            with session_scope() as session:
+                for m in ranked_matches[:2]:
+                    ld = LocalDraft(
+                        to="recruiter@pending-verification.local",
+                        subject=f"Application Inquiry — {m.get('title', 'Role')} @ {m.get('company', '')}"[:490],
+                        body=f"Prepared local follow-up draft for {m.get('title')} at {m.get('company')}. Approval required before sending.",
+                        is_gmail_draft=False,
+                    )
+                    session.add(ld)
+                    session.flush()
+                    saved_drafts.append({
+                        "draft_id": ld.id,
                         "opportunity_id": m.get("id"),
                         "title": m.get("title"),
                         "company": m.get("company"),
-                        "status": "local_draft_prepared",
-                    }
-                    for m in ranked_matches[:2]
-                ],
+                        "status": "local_draft_saved",
+                    })
+            return {
+                "approval_gated": True,
+                "artifact": {"type": "local_follow_up_drafts", "drafts": saved_drafts},
+                "draft_candidates": saved_drafts,
             }
         with session_scope() as session:
             opps = session.execute(select(Opportunity).order_by(Opportunity.id.desc()).limit(2)).scalars().all()
@@ -225,6 +323,10 @@ def _serialize_plan(p: TaskPlan, steps: list[TaskStep] | None = None) -> dict[st
         "steps_executed": p.steps_executed,
         "tool_calls_used": p.tool_calls_used,
         "checkpoint_seq": p.checkpoint_seq,
+        "replan_count": getattr(p, "replan_count", 0) or 0,
+        "max_replans": getattr(p, "max_replans", 2) or 2,
+        "replan_history": getattr(p, "replan_history", None) or [],
+        "artifacts": getattr(p, "artifacts_json", None) or [],
         "error": p.error,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "started_at": p.started_at.isoformat() if p.started_at else None,
@@ -368,11 +470,34 @@ def execute_plan(plan_id: str) -> dict[str, Any]:
                 step.status = "running"
                 step.attempt += 1
                 step.started_at = datetime.now(timezone.utc)
-                step_snapshot = step
+                step_agent = step.assigned_agent
+                step_tool = step.tool_name
                 session.flush()
 
-                try:
-                    deliverable = _execute_step_work(step_snapshot, goal, prior_outputs)
+            # Execute step work OUTSIDE any open write transaction so inner session_scope() calls never deadlock SQLite
+            class _StepProxy:
+                assigned_agent = step_agent
+                tool_name = step_tool
+
+            step_err: str | None = None
+            step_fail_class: str | None = None
+            deliverable: dict[str, Any] | None = None
+            try:
+                deliverable = _execute_step_work(_StepProxy(), goal, prior_outputs)  # type: ignore[arg-type]
+            except PermissionError as exc:
+                step_err = str(exc)
+                step_fail_class = "permission_denied"
+            except Exception as exc:
+                step_err = str(exc)
+                step_fail_class = "execution_error"
+
+            with session_scope() as session:
+                plan = session.get(TaskPlan, plan_id)
+                assert plan is not None
+                step = session.execute(
+                    select(TaskStep).where(TaskStep.plan_id == plan_id, TaskStep.step_key == key)
+                ).scalar_one()
+                if step_err is None and deliverable is not None:
                     prior_outputs[key] = deliverable
                     step.status = "succeeded"
                     step.deliverable_json = deliverable
@@ -382,26 +507,21 @@ def execute_plan(plan_id: str) -> dict[str, Any]:
                     plan.steps_executed += 1
                     plan.tool_calls_used += 1
                     plan.checkpoint_seq += 1
+                    if isinstance(deliverable, dict) and deliverable.get("artifact"):
+                        arts = list(plan.artifacts_json or [])
+                        arts.append(deliverable["artifact"])
+                        plan.artifacts_json = arts
                     step.checkpoint_json = {
                         "checkpoint_seq": plan.checkpoint_seq,
                         "saved_at": datetime.now(timezone.utc).isoformat(),
                     }
-                except PermissionError as exc:
+                else:
                     step.status = "failed"
-                    step.failure_class = "permission_denied"
-                    step.error = str(exc)
+                    step.failure_class = step_fail_class
+                    step.error = step_err
                     step.finished_at = datetime.now(timezone.utc)
                     plan.status = "failed"
-                    plan.error = str(exc)
-                    plan.finished_at = datetime.now(timezone.utc)
-                    break
-                except Exception as exc:
-                    step.status = "failed"
-                    step.failure_class = "execution_error"
-                    step.error = str(exc)
-                    step.finished_at = datetime.now(timezone.utc)
-                    plan.status = "failed"
-                    plan.error = str(exc)
+                    plan.error = step_err
                     plan.finished_at = datetime.now(timezone.utc)
                     break
 
@@ -518,3 +638,56 @@ def get_plan(plan_id: str) -> dict[str, Any] | None:
             return None
         steps = session.execute(select(TaskStep).where(TaskStep.plan_id == plan_id).order_by(TaskStep.id.asc())).scalars().all()
         return _serialize_plan(p, steps)
+
+
+def replan_plan(plan_id: str, reason: str = "step_failure_or_insufficient_evidence") -> dict[str, Any] | None:
+    """Bounded replanning: records revision and stages a safe recovery step up to max_replans."""
+    with session_scope() as session:
+        p = session.get(TaskPlan, plan_id)
+        if p is None:
+            return None
+        curr_count = int(getattr(p, "replan_count", 0) or 0)
+        max_rp = int(getattr(p, "max_replans", 2) or 2)
+        if curr_count >= max_rp:
+            raise ValueError(f"Bounded replan limit reached ({curr_count}/{max_rp})")
+
+        steps = session.execute(select(TaskStep).where(TaskStep.plan_id == plan_id).order_by(TaskStep.id.asc())).scalars().all()
+        for s in steps:
+            if s.status in ("failed", "interrupted") and s.idempotent:
+                s.status = "queued"
+                s.error = None
+
+        rev_num = curr_count + 1
+        fb_key = f"replan_fallback_{rev_num}"
+        if not any(s.step_key == fb_key for s in steps):
+            session.add(
+                TaskStep(
+                    plan_id=plan_id,
+                    step_key=fb_key,
+                    title=f"Replan #{rev_num}: fallback grounded check",
+                    assigned_agent="research",
+                    tool_name="memory_retrieve_relevant",
+                    depends_on=[],
+                    idempotent=True,
+                )
+            )
+        hist = list(p.replan_history or [])
+        hist.append({
+            "revision": rev_num,
+            "reason": reason[:300],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+        p.replan_count = rev_num
+        p.replan_history = hist
+        p.status = "waiting"
+        p.error = None
+        session.flush()
+    return execute_plan(plan_id)
+
+
+def get_plan_artifacts(plan_id: str) -> list[dict[str, Any]] | None:
+    with session_scope() as session:
+        p = session.get(TaskPlan, plan_id)
+        if p is None:
+            return None
+        return list(p.artifacts_json or [])

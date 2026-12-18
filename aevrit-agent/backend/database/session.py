@@ -72,6 +72,12 @@ def init_db() -> None:
             "knowledge_chunks": [
                 ("embedding_model", "VARCHAR(96) DEFAULT 'hashed-subword-128d'"),
             ],
+            "task_plans": [
+                ("replan_count", "INTEGER DEFAULT 0"),
+                ("max_replans", "INTEGER DEFAULT 2"),
+                ("replan_history", "JSON NULL"),
+                ("artifacts_json", "JSON NULL"),
+            ],
         }
         for table, cols_to_add in migrations.items():
             existing = {c[1] for c in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}

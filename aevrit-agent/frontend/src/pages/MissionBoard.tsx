@@ -48,6 +48,10 @@ interface TaskPlan {
   steps_executed: number
   tool_calls_used: number
   checkpoint_seq: number
+  replan_count?: number
+  max_replans?: number
+  replan_history?: { revision: number; reason: string; timestamp: string }[]
+  artifacts?: Record<string, unknown>[]
   error: string | null
   created_at: string | null
   steps?: TaskStep[]
@@ -315,6 +319,37 @@ export default function MissionBoard() {
               </div>
 
               {selected.error && <Banner tone="error">{selected.error}</Banner>}
+
+              {selected.artifacts && selected.artifacts.length > 0 && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-2">
+                  <div className="text-[11px] font-mono uppercase text-[var(--accent-cyan)]">
+                    Generated Mission Artifacts ({selected.artifacts.length})
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {selected.artifacts.map((art, idx) => (
+                      <pre
+                        key={idx}
+                        className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-elevated)] p-2 rounded border border-[var(--border-subtle)] overflow-x-auto"
+                      >
+                        {JSON.stringify(art, null, 2)}
+                      </pre>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selected.replan_history && selected.replan_history.length > 0 && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-1 text-xs font-mono">
+                  <div className="text-[var(--accent-cyan)]">
+                    Replan History ({selected.replan_count ?? 0}/{selected.max_replans ?? 2})
+                  </div>
+                  {selected.replan_history.map((rp) => (
+                    <div key={rp.revision} className="text-[var(--text-secondary)]">
+                      Rev #{rp.revision}: {rp.reason}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="space-y-3">
                 {(selected.steps || []).map((st) => (

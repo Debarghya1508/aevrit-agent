@@ -128,7 +128,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
             "You are AEVRIT FLOW. Coordinate schedules, deadlines, and automation jobs deterministically without "
             "enabling external calendar writes."
         ),
-        permitted_tools=("automation_list_jobs", "calendar_list_events", "calendar_get_reminders"),
+        permitted_tools=("automation_list_jobs", "calendar_list_events", "calendar_get_reminders", "calendar_suggest_event"),
         model_policy="deterministic",
         context_limit_chars=4000,
         memory_access_policy="read_task_outcomes",
