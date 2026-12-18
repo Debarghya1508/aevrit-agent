@@ -247,3 +247,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **Fast Local Chat Integration (`backend/core/ollama_client.py`, `agent_service.py`, `main.py`, `AgentChat.tsx`)**: Added `Auto` / `Fast Local` / `Hermes Tools` engine toggle, `GET /api/agent/engines`, real loopback token-by-token streaming with `keep_alive: "10m"`, and `mode="hermes"` test isolation in `test_agent_runs_sse.py`.
 - **Secret Hygiene**: Restored `.env.example` to clean placeholders (verified LinkedIn credentials safely in gitignored `.env`).
 - **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`170 passed, 0 failed, 0 skipped, 2 deselected`**.
+
+---
+
+## AEVRIT 3.3.2 — Final Optimization & Remaining Defects (`main`, tag `v3.3.2`, Dec 18)
+- **Ollama Lifecycle Optimization (`backend/core/ollama_client.py`)**: Added memory-aware `get_keep_alive()` (`"5m"` default / `"1m"` low-memory), `unload_model()`, `running_models()` (`/api/ps`), and `_INFERENCE_LOCK = Semaphore(1)` preventing GPU OOM/thrashing.
+- **9-Task Intelligence Eval (`qwen2.5:1.5b` Q4_K_M, `1.09 GiB` VRAM)**: **`7/9 (77.8%)`**, warm median **`467.8 ms`**, **`114–172 tok/s`** (passed factual QA, email classify, summarization, JSON, extraction, RAG grounded, planning; failed strict multi-turn codename & bare tool name — empirically confirming Hermes routing for tool/multi-turn workflows).
+- **Fail-Closed Routing & Version Alignment**: Verified Ollama-stopped private refusal, timeout lock release, and aligned `pyproject.toml`, `frontend/package.json`, and `backend/main.py` to **`3.3.2`**.
+- **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`171 passed, 0 failed, 0 skipped, 2 deselected`**. Report: `AEVRIT_V3_3_2_FINAL_OPTIMIZATION_REPORT.md`.

@@ -28,6 +28,39 @@ _TOOL_KEYWORDS = (
 )
 _MODELS_CACHE: dict[str, Any] = {"ts": 0.0, "models": []}
 _MODELS_TTL = 10.0
+_INFERENCE_LOCK = threading.Semaphore(1)  # Bound concurrent local GPU inference to prevent OOM/thrashing
+_DEFAULT_KEEP_ALIVE = "5m"
+_LOW_MEMORY_KEEP_ALIVE = "1m"
+
+
+def get_keep_alive(low_memory_mode: bool = False) -> str:
+    """Return memory-aware keep_alive duration ('1m' in low-memory mode, '5m' default)."""
+    return _LOW_MEMORY_KEEP_ALIVE if low_memory_mode else _DEFAULT_KEEP_ALIVE
+
+
+def unload_model(model: str, timeout_seconds: float = 5.0) -> bool:
+    """Explicitly unload an Ollama model from VRAM/RAM (keep_alive=0)."""
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            resp = client.post(
+                f"{OLLAMA_BASE_URL}/api/generate",
+                json={"model": model, "keep_alive": 0},
+            )
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def running_models(timeout_seconds: float = 1.0) -> list[dict[str, Any]]:
+    """Query /api/ps to inspect currently loaded Ollama models and VRAM allocation."""
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            resp = client.get(f"{OLLAMA_BASE_URL}/api/ps")
+            if resp.status_code != 200:
+                return []
+            return list(resp.json().get("models") or [])
+    except Exception:
+        return []
 
 
 def list_models(timeout_seconds: float = 0.6, use_cache: bool = True) -> list[dict[str, Any]]:
@@ -107,10 +140,17 @@ def run_chat_stream(
         "model": model,
         "messages": messages,
         "stream": True,
-        "keep_alive": "10m",
+        "keep_alive": get_keep_alive(),
         "options": {"num_ctx": 4096},
     }
 
+    acquired = _INFERENCE_LOCK.acquire(timeout=min(timeout_seconds, 15))
+    if not acquired:
+        return HermesResult(
+            ok=False,
+            error="Local GPU inference queue busy (concurrency limit = 1).",
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+        )
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout_seconds, connect=5.0)) as client:
             with client.stream("POST", f"{OLLAMA_BASE_URL}/api/chat", json=payload) as resp:
@@ -154,6 +194,8 @@ def run_chat_stream(
             error=f"Ollama stream error: {exc}",
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
+    finally:
+        _INFERENCE_LOCK.release()
 
     dur_ms = int((time.perf_counter() - t0) * 1000)
     tok_s = round(eval_count / (eval_duration_ns / 1e9), 2) if eval_duration_ns > 0 else 0.0
