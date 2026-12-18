@@ -464,4 +464,38 @@ class KnowledgeChunk(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class MultiAgentMission(Base):
+    """Supervisor-coordinated multi-agent objective execution record (Phase 12)."""
+    __tablename__ = "multi_agent_missions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    objective: Mapped[str] = mapped_column(Text)
+    supervisor_agent: Mapped[str] = mapped_column(String(32), default="prime")
+    status: Mapped[str] = mapped_column(String(24), default="running", index=True)  # running|completed|failed
+    selected_agents: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    final_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    conflicts_resolved: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentDelegation(Base):
+    """Recorded bounded delegation from supervisor to a specialist agent."""
+    __tablename__ = "agent_delegations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mission_id: Mapped[str] = mapped_column(ForeignKey("multi_agent_missions.id"), index=True)
+    agent_id: Mapped[str] = mapped_column(String(32), index=True)
+    parent_agent_id: Mapped[str] = mapped_column(String(32), default="prime")
+    depth: Mapped[int] = mapped_column(Integer, default=1)
+    task_description: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)  # queued|running|completed|failed|blocked
+    permitted_tools_used: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    output_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

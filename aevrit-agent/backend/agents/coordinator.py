@@ -1,0 +1,356 @@
+"""Supervisor-worker multi-agent coordinator with bounded parallel execution & safety guards."""
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import select
+
+from backend.agents.registry import AGENT_REGISTRY, get_agent, is_tool_permitted
+from backend.career import profile as career_profile
+from backend.career import ranking as career_ranking
+from backend.database.models import (
+    AgentDelegation,
+    AgentRun,
+    JobRun,
+    LocalDraft,
+    MultiAgentMission,
+    Opportunity,
+    ScheduledJob,
+)
+from backend.database.session import session_scope
+from backend.integrations.gmail import auth as gmail_auth
+from backend.knowledge import rag as kb_rag
+from backend.memory import store as memory_store
+
+MAX_DELEGATION_DEPTH = 1
+MAX_WORKERS_PER_MISSION = 4
+
+
+def select_specialists(objective: str) -> list[str]:
+    """Deterministically select bounded specialist agents relevant to the objective."""
+    q = (objective or "").lower()
+    selected: list[str] = []
+
+    if any(k in q for k in ("career", "intern", "job", "role", "shortlist", "resume", "cover letter", "application", "ai/ml", "ml")):
+        selected.append("career")
+    if any(k in q for k in ("research", "evaluate", "compare", "knowledge", "document", "find", "evidence", "report", "ai/ml", "intern")):
+        selected.append("research")
+    if any(k in q for k in ("draft", "email", "comm", "outreach", "reply", "follow-up", "followup", "message", "application")):
+        selected.append("comm")
+    if any(k in q for k in ("schedule", "calendar", "deadline", "reminder", "flow", "automation", "cron")):
+        selected.append("flow")
+    if any(k in q for k in ("health", "watch", "monitor", "fail", "error", "audit", "status")):
+        selected.append("watch")
+
+    if not selected:
+        selected = ["research"]
+
+    # Deduplicate preserving order and enforce worker budget
+    deduped: list[str] = []
+    for aid in selected:
+        if aid in AGENT_REGISTRY and aid != "prime" and aid not in deduped:
+            deduped.append(aid)
+    return deduped[:MAX_WORKERS_PER_MISSION]
+
+
+def _run_tool_guarded(agent_id: str, tool_name: str, used_tools: list[str]) -> None:
+    if not is_tool_permitted(agent_id, tool_name):
+        raise PermissionError(f"Agent '{agent_id}' is not permitted to invoke tool '{tool_name}'")
+    if tool_name not in used_tools:
+        used_tools.append(tool_name)
+
+
+def _execute_specialist(agent_id: str, objective: str, depth: int = 1) -> dict[str, Any]:
+    """Execute one specialist's bounded real-data workflow."""
+    if depth > MAX_DELEGATION_DEPTH:
+        return {
+            "status": "blocked",
+            "error": f"Delegation depth {depth} exceeds MAX_DELEGATION_DEPTH ({MAX_DELEGATION_DEPTH})",
+            "tools_used": [],
+            "output": {},
+            "duration_ms": 0,
+        }
+
+    spec = get_agent(agent_id)
+    if spec is None:
+        return {
+            "status": "failed",
+            "error": f"Unknown agent '{agent_id}'",
+            "tools_used": [],
+            "output": {},
+            "duration_ms": 0,
+        }
+
+    t0 = time.perf_counter()
+    tools_used: list[str] = []
+
+    try:
+        if agent_id == "career":
+            _run_tool_guarded("career", "documents_get_verified_profile", tools_used)
+            profile = career_profile.verified_profile()
+            _run_tool_guarded("career", "career_rank_opportunities", tools_used)
+            ranked = career_ranking.rank_opportunities()[:5]
+            shortlist = [
+                {
+                    "id": item.get("id"),
+                    "title": item.get("title"),
+                    "company": item.get("company"),
+                    "score": item.get("score"),
+                    "deadline": item.get("deadline"),
+                    "missing_skills": item.get("missing_skills", []),
+                }
+                for item in ranked[:3]
+            ]
+            output = {
+                "verified_name": profile.get("name"),
+                "verified_skills_count": len(profile.get("skills", [])),
+                "evaluated_count": len(ranked),
+                "shortlist": shortlist,
+            }
+
+        elif agent_id == "research":
+            _run_tool_guarded("research", "knowledge_query", tools_used)
+            rag_res = kb_rag.grounded_query(objective, limit=4, synthesize_with_hermes=False)
+            _run_tool_guarded("research", "memory_retrieve_relevant", tools_used)
+            mem_res = memory_store.retrieve_relevant(objective, limit=4, include_inferred=False)
+            output = {
+                "insufficient_evidence": rag_res.get("insufficient_evidence", True),
+                "citations": rag_res.get("citations", []),
+                "memory_hits": len(mem_res.get("verified_facts", [])) + len(mem_res.get("entries", [])),
+                "summary": rag_res.get("answer", ""),
+            }
+
+        elif agent_id == "comm":
+            _run_tool_guarded("comm", "gmail_connection_status", tools_used)
+            g_creds = gmail_auth.get_credentials()
+            _run_tool_guarded("comm", "local_draft_create", tools_used)
+            with session_scope() as session:
+                drafts_count = len(session.execute(select(LocalDraft)).scalars().all())
+                opps = session.execute(select(Opportunity).order_by(Opportunity.id.desc()).limit(2)).scalars().all()
+                draft_previews = [
+                    {
+                        "target": f"{o.title} @ {o.company}",
+                        "subject": f"Application Follow-up — {o.title}",
+                        "status": "local_draft_ready (approval_gated)",
+                    }
+                    for o in opps
+                ]
+            output = {
+                "gmail_connected": g_creds is not None,
+                "existing_local_drafts": drafts_count,
+                "prepared_drafts": draft_previews,
+                "approval_gated": True,
+            }
+
+        elif agent_id == "flow":
+            _run_tool_guarded("flow", "automation_list_jobs", tools_used)
+            with session_scope() as session:
+                jobs = session.execute(select(ScheduledJob)).scalars().all()
+                opps_with_deadlines = session.execute(
+                    select(Opportunity).where(Opportunity.deadline.is_not(None)).limit(5)
+                ).scalars().all()
+                output = {
+                    "scheduled_jobs": [{"id": j.id, "name": j.name, "enabled": bool(j.enabled)} for j in jobs],
+                    "upcoming_deadlines": [
+                        {"title": o.title, "company": o.company, "deadline": o.deadline}
+                        for o in opps_with_deadlines
+                    ],
+                }
+
+        elif agent_id == "watch":
+            _run_tool_guarded("watch", "agent_list_runs", tools_used)
+            _run_tool_guarded("watch", "automation_list_runs", tools_used)
+            with session_scope() as session:
+                failed_agent = session.execute(
+                    select(AgentRun).where(AgentRun.status.in_(["failed", "interrupted"])).limit(5)
+                ).scalars().all()
+                failed_jobs = session.execute(
+                    select(JobRun).where(JobRun.status == "failed").limit(5)
+                ).scalars().all()
+                output = {
+                    "health_ok": len(failed_agent) == 0 and len(failed_jobs) == 0,
+                    "failed_agent_runs": len(failed_agent),
+                    "failed_job_runs": len(failed_jobs),
+                }
+        else:
+            output = {}
+
+        dur = int((time.perf_counter() - t0) * 1000)
+        return {
+            "status": "completed",
+            "error": None,
+            "tools_used": tools_used,
+            "output": output,
+            "duration_ms": dur,
+        }
+    except Exception as exc:
+        dur = int((time.perf_counter() - t0) * 1000)
+        return {
+            "status": "failed",
+            "error": str(exc),
+            "tools_used": tools_used,
+            "output": {},
+            "duration_ms": dur,
+        }
+
+
+def _serialize_delegation(d: AgentDelegation) -> dict[str, Any]:
+    return {
+        "id": d.id,
+        "mission_id": d.mission_id,
+        "agent_id": d.agent_id,
+        "parent_agent_id": d.parent_agent_id,
+        "depth": d.depth,
+        "task_description": d.task_description,
+        "status": d.status,
+        "permitted_tools_used": d.permitted_tools_used or [],
+        "output": d.output_json or {},
+        "error": d.error,
+        "duration_ms": d.duration_ms,
+        "created_at": d.created_at.isoformat() if d.created_at else None,
+        "finished_at": d.finished_at.isoformat() if d.finished_at else None,
+    }
+
+
+def _serialize_mission(m: MultiAgentMission, delegations: list[AgentDelegation] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": m.id,
+        "objective": m.objective,
+        "supervisor_agent": m.supervisor_agent,
+        "status": m.status,
+        "selected_agents": m.selected_agents or [],
+        "final_summary": m.final_summary,
+        "conflicts_resolved": m.conflicts_resolved or [],
+        "error": m.error,
+        "duration_ms": m.duration_ms,
+        "created_at": m.created_at.isoformat() if m.created_at else None,
+        "finished_at": m.finished_at.isoformat() if m.finished_at else None,
+    }
+    if delegations is not None:
+        out["delegations"] = [_serialize_delegation(d) for d in delegations]
+    return out
+
+
+def run_mission(objective: str, requested_agents: list[str] | None = None) -> dict[str, Any]:
+    """Run a supervisor-coordinated multi-agent mission with bounded parallel delegation."""
+    clean_obj = (objective or "").strip()
+    if not clean_obj:
+        raise ValueError("Mission objective cannot be empty")
+
+    t0 = time.perf_counter()
+    mission_id = uuid.uuid4().hex
+    if requested_agents:
+        selected = [a for a in requested_agents if a in AGENT_REGISTRY and a != "prime"][:MAX_WORKERS_PER_MISSION]
+        if not selected:
+            selected = select_specialists(clean_obj)
+    else:
+        selected = select_specialists(clean_obj)
+
+    delegation_ids: dict[str, int] = {}
+    with session_scope() as session:
+        mission = MultiAgentMission(
+            id=mission_id,
+            objective=clean_obj,
+            supervisor_agent="prime",
+            status="running",
+            selected_agents=selected,
+        )
+        session.add(mission)
+        session.flush()
+        for aid in selected:
+            spec = AGENT_REGISTRY[aid]
+            d = AgentDelegation(
+                mission_id=mission_id,
+                agent_id=aid,
+                parent_agent_id="prime",
+                depth=1,
+                task_description=f"[{spec.name}] {clean_obj}",
+                status="running",
+            )
+            session.add(d)
+            session.flush()
+            delegation_ids[aid] = d.id
+
+    # Execute independent specialists in bounded parallel
+    results_by_agent: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=max(1, min(3, len(selected)))) as pool:
+        future_map = {pool.submit(_execute_specialist, aid, clean_obj, 1): aid for aid in selected}
+        for fut in as_completed(future_map):
+            aid = future_map[fut]
+            results_by_agent[aid] = fut.result()
+
+    # Conflict resolution & synthesis
+    conflicts: list[str] = []
+    career_out = results_by_agent.get("career", {}).get("output", {})
+    research_out = results_by_agent.get("research", {}).get("output", {})
+    comm_out = results_by_agent.get("comm", {}).get("output", {})
+
+    if career_out.get("evaluated_count", 0) == 0 and "career" in results_by_agent:
+        conflicts.append("Career specialist found 0 stored opportunities; shortlist deferred until inbox discovery runs.")
+    if research_out.get("insufficient_evidence") and "research" in results_by_agent:
+        conflicts.append("Research specialist flagged sparse local KB evidence; relied on verified profile & memory only.")
+    if comm_out and not comm_out.get("gmail_connected"):
+        conflicts.append("Comm specialist kept drafts strictly local because Gmail OAuth is disconnected or gated.")
+
+    summary_lines = [f"AEVRIT PRIME coordinated {len(selected)} specialist(s): {', '.join(selected)}."]
+    for aid in selected:
+        r = results_by_agent[aid]
+        summary_lines.append(f"- {AGENT_REGISTRY[aid].name}: {r['status']} ({r['duration_ms']} ms)")
+
+    total_ms = int((time.perf_counter() - t0) * 1000)
+    any_failed = any(r["status"] == "failed" for r in results_by_agent.values())
+    final_status = "failed" if all(r["status"] == "failed" for r in results_by_agent.values()) else "completed"
+
+    with session_scope() as session:
+        for aid, r in results_by_agent.items():
+            d = session.get(AgentDelegation, delegation_ids[aid])
+            if d:
+                d.status = r["status"]
+                d.permitted_tools_used = r["tools_used"]
+                d.output_json = r["output"]
+                d.error = r["error"]
+                d.duration_ms = r["duration_ms"]
+                d.finished_at = datetime.now(timezone.utc)
+
+        mission = session.get(MultiAgentMission, mission_id)
+        assert mission is not None
+        mission.status = final_status
+        mission.final_summary = "\n".join(summary_lines)
+        mission.conflicts_resolved = conflicts
+        mission.duration_ms = total_ms
+        mission.finished_at = datetime.now(timezone.utc)
+        if any_failed:
+            mission.error = "One or more specialist delegations reported an error."
+        session.flush()
+
+        dels = session.execute(
+            select(AgentDelegation).where(AgentDelegation.mission_id == mission_id).order_by(AgentDelegation.id.asc())
+        ).scalars().all()
+        return _serialize_mission(mission, dels)
+
+
+def list_missions(limit: int = 20) -> list[dict[str, Any]]:
+    with session_scope() as session:
+        missions = session.execute(
+            select(MultiAgentMission).order_by(MultiAgentMission.created_at.desc()).limit(limit)
+        ).scalars().all()
+        out: list[dict[str, Any]] = []
+        for m in missions:
+            dels = session.execute(
+                select(AgentDelegation).where(AgentDelegation.mission_id == m.id).order_by(AgentDelegation.id.asc())
+            ).scalars().all()
+            out.append(_serialize_mission(m, dels))
+        return out
+
+
+def get_mission(mission_id: str) -> dict[str, Any] | None:
+    with session_scope() as session:
+        m = session.get(MultiAgentMission, mission_id)
+        if m is None:
+            return None
+        dels = session.execute(
+            select(AgentDelegation).where(AgentDelegation.mission_id == mission_id).order_by(AgentDelegation.id.asc())
+        ).scalars().all()
+        return _serialize_mission(m, dels)

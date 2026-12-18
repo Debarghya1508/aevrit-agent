@@ -14,6 +14,7 @@ import SkillsLibrary from './pages/SkillsLibrary'
 import Settings from './pages/Settings'
 import Memory from './pages/Memory'
 import Knowledge from './pages/Knowledge'
+import Agents from './pages/Agents'
 import Flow from './pages/Flow'
 import Connect from './pages/Connect'
 
@@ -54,6 +55,7 @@ function StudioShell() {
         {page === 'approvals' && <Approvals />}
         {page === 'memory' && <Memory />}
         {page === 'knowledge' && <Knowledge />}
+        {page === 'agents' && <Agents />}
         {page === 'flow' && <Flow />}
         {page === 'connect' && <Connect />}
       </Layout>

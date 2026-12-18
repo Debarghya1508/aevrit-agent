@@ -35,6 +35,7 @@ from backend.integrations.connect import social as social_connect
 from backend.memory import store as memory_store
 from backend.skills import manager as skills_manager
 from backend.knowledge import ingest as kb_ingest, retriever as kb_retriever, rag as kb_rag
+from backend.agents import registry as agent_registry, coordinator as agent_coordinator
 
 SETTINGS = get_settings()
 
@@ -1571,6 +1572,41 @@ def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
     return kb_rag.grounded_query(
         req.query, limit=req.limit, synthesize_with_hermes=req.synthesize_with_hermes
     )
+
+
+# ---------------------------------------------------------------------------
+# Multi-Agent Intelligence (Phase 12)
+# ---------------------------------------------------------------------------
+
+class MultiAgentMissionIn(BaseModel):
+    objective: str
+    agents: list[str] | None = None
+
+
+@app.get("/api/agents")
+def agents_list() -> dict[str, Any]:
+    return {"agents": agent_registry.list_agents()}
+
+
+@app.get("/api/agents/missions")
+def agents_list_missions(limit: int = 20) -> dict[str, Any]:
+    return {"missions": agent_coordinator.list_missions(limit=limit)}
+
+
+@app.post("/api/agents/missions")
+def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
+    try:
+        return agent_coordinator.run_mission(req.objective, requested_agents=req.agents)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/agents/missions/{mission_id}")
+def agents_get_mission(mission_id: str) -> dict[str, Any]:
+    m = agent_coordinator.get_mission(mission_id)
+    if m is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    return m
 
 
 # ---------------------------------------------------------------------------
