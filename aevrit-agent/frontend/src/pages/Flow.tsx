@@ -10,7 +10,7 @@ import {
   StatusBadge,
   inputClass,
 } from '../components/ui'
-import { Ban, Play, Plus, Power, RefreshCw } from 'lucide-react'
+import { Ban, Play, Plus, Power, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
 
 interface FlowRun {
   id: number
@@ -45,6 +45,31 @@ export default function Flow() {
   const [err, setErr] = useState('')
   const [notice, setNotice] = useState('')
 
+  // Phase 27: AEVRIT FORGE NL Workflow Builder
+  const [forgePrompt, setForgePrompt] = useState('')
+  const [forgePreview, setForgePreview] = useState<{
+    spec: {
+      name: string
+      trigger_type: string
+      cron_spec: Record<string, unknown>
+      steps: { step_key: string; title: string; tool_name: string; depends_on: string[] }[]
+    }
+    dry_run: { dry_run: boolean; external_writes: boolean; step_count: number; trace: { step_key: string; simulated_status: string }[] }
+  } | null>(null)
+  const [forgeList, setForgeList] = useState<
+    { id: string; name: string; natural_language_prompt: string; version: number; status: string; scheduled_job_id: number | null }[]
+  >([])
+  const [forgeLoading, setForgeLoading] = useState(false)
+
+  const loadForge = useCallback(async () => {
+    try {
+      const res = await fetch('/api/forge/workflows').then((r) => r.json())
+      setForgeList(res.workflows || [])
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
   const load = useCallback(async () => {
     try {
       const [jRes, rRes] = await Promise.all([
@@ -61,7 +86,8 @@ export default function Flow() {
 
   useEffect(() => {
     void load()
-  }, [load])
+    void loadForge()
+  }, [load, loadForge])
 
   const toggle = async (name: string, enabled: boolean) => {
     setErr('')
@@ -445,6 +471,164 @@ export default function Flow() {
                 )
               })}
             </ol>
+          )}
+        </div>
+      </Panel>
+
+      {/* Phase 27: AEVRIT FORGE — Natural-Language Workflow Builder */}
+      <Panel>
+        <PanelHeader
+          title="AEVRIT FORGE — Natural-Language Workflow Builder"
+          subtitle="Compile natural-language instructions into validated, permission-checked workflows with dry-run, versioning & APScheduler registration"
+          actions={
+            <button
+              type="button"
+              onClick={() =>
+                setForgePrompt(
+                  'Every weekday morning, check recruiter emails, find relevant internships, update my shortlist, and prepare a summary.'
+                )
+              }
+              className="text-xs font-mono-tech text-[#71DFFF] hover:underline cursor-pointer"
+            >
+              Load weekday sample
+            </button>
+          }
+        />
+        <div className="p-5 space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <input
+              className={inputClass + ' flex-1 min-w-[260px]'}
+              value={forgePrompt}
+              onChange={(e) => setForgePrompt(e.target.value)}
+              placeholder="Describe a recurring workflow (e.g., Every weekday morning, check recruiter emails and prepare a summary)..."
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={forgeLoading || !forgePrompt.trim()}
+              onClick={async () => {
+                setForgeLoading(true)
+                setErr('')
+                try {
+                  const res = await fetch('/api/forge/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: forgePrompt.trim() }),
+                  })
+                  const data = await res.json()
+                  if (!res.ok) throw new Error(data.detail || 'Preview failed')
+                  setForgePreview(data)
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setForgeLoading(false)
+                }
+              }}
+            >
+              <Sparkles size={12} /> Preview & Dry-Run
+            </Button>
+            <Button
+              size="sm"
+              disabled={forgeLoading || !forgePrompt.trim()}
+              onClick={async () => {
+                setForgeLoading(true)
+                setErr('')
+                setNotice('')
+                try {
+                  const res = await fetch('/api/forge/workflows', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: forgePrompt.trim() }),
+                  })
+                  const data = await res.json()
+                  if (!res.ok) throw new Error(data.detail || 'Save failed')
+                  setNotice(`Saved Forge workflow '${data.name}' (v${data.version}).`)
+                  await loadForge()
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setForgeLoading(false)
+                }
+              }}
+            >
+              Save Workflow
+            </Button>
+          </div>
+
+          {forgePreview && (
+            <div className="p-3.5 rounded border border-slate-200/12 bg-[#050609] space-y-2 text-xs">
+              <div className="flex items-center justify-between font-mono-tech text-[#71DFFF]">
+                <span>
+                  PREVIEW: {forgePreview.spec.name} ({forgePreview.spec.trigger_type})
+                </span>
+                <span>
+                  Dry-Run: {forgePreview.dry_run.step_count} steps • external_writes=false
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {forgePreview.spec.steps.map((s) => (
+                  <div
+                    key={s.step_key}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#090D13] border border-slate-200/8"
+                  >
+                    <span className="text-[#F0F4F8]">
+                      <span className="font-mono-tech text-[#71DFFF] mr-2">{s.step_key}</span>
+                      {s.title}
+                    </span>
+                    <span className="font-mono-tech text-[11px] text-[#A0AAB8]">
+                      {s.tool_name} {s.depends_on.length > 0 ? `← ${s.depends_on.join(', ')}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {forgeList.length > 0 && (
+            <div className="divide-y divide-slate-200/8 border border-slate-200/10 rounded">
+              {forgeList.map((wf) => (
+                <div key={wf.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-[#F0F4F8]">{wf.name}</span>
+                      <StatusBadge tone={wf.status === 'scheduled' ? 'ok' : 'neutral'}>
+                        v{wf.version} · {wf.status}
+                      </StatusBadge>
+                    </div>
+                    <div className="text-[11px] text-[#647182] truncate">{wf.natural_language_prompt}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {wf.version > 1 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={async () => {
+                          await fetch(`/api/forge/workflows/${wf.id}/rollback`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ version: wf.version - 1 }),
+                          })
+                          await loadForge()
+                        }}
+                      >
+                        <RotateCcw size={11} /> Rollback
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={async () => {
+                        await fetch(`/api/forge/workflows/${wf.id}/schedule`, { method: 'POST' })
+                        setNotice(`Scheduled '${wf.name}' in Aevrit Flow.`)
+                        await Promise.all([load(), loadForge()])
+                      }}
+                    >
+                      Schedule in Flow
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </Panel>
