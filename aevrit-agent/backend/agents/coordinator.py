@@ -172,7 +172,11 @@ def _execute_specialist(
                 output = {
                     "scheduled_jobs": [{"id": j.id, "name": j.name, "enabled": bool(j.enabled)} for j in jobs],
                     "upcoming_deadlines": [
-                        {"title": o.title, "company": o.company, "deadline": o.deadline}
+                        {
+                            "title": o.title,
+                            "company": o.company,
+                            "deadline": o.deadline.isoformat() if hasattr(o.deadline, "isoformat") else o.deadline,
+                        }
                         for o in opps_with_deadlines
                     ],
                 }
@@ -346,6 +350,29 @@ def run_mission(
     for aid in selected:
         r = results_by_agent[aid]
         summary_lines.append(f"- {AGENT_REGISTRY[aid].name}: {r['status']} ({r['duration_ms']} ms)")
+
+    if use_model and get_settings().allow_cloud_processing:
+        prime_spec = AGENT_REGISTRY["prime"]
+        specialist_digest = {
+            aid: {
+                "status": results_by_agent[aid]["status"],
+                "tools_used": results_by_agent[aid]["tools_used"],
+                "model_invoked": results_by_agent[aid].get("output", {}).get("model_invoked", False),
+                "analysis": str(results_by_agent[aid].get("output", {}).get("model_analysis") or results_by_agent[aid].get("output", {}))[:900],
+            }
+            for aid in selected
+        }
+        prime_prompt = (
+            f"{prime_spec.system_instructions}\n\n"
+            f"Objective: {clean_obj}\n"
+            f"Specialist Outputs:\n{specialist_digest}\n"
+            f"Conflicts Detected: {conflicts}\n\n"
+            "Synthesize a concise, grounded executive summary combining specialist findings."
+        )
+        model_name = str(hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite")
+        p_res = hermes_client.run_prompt(prime_prompt, model=model_name, timeout_seconds=prime_spec.timeout_seconds)
+        if p_res.ok and p_res.output:
+            summary_lines.append(f"\n[AEVRIT PRIME Synthesis ({p_res.duration_ms} ms)]:\n{p_res.output}")
 
     total_ms = int((time.perf_counter() - t0) * 1000)
     any_failed = any(r["status"] == "failed" for r in results_by_agent.values())
