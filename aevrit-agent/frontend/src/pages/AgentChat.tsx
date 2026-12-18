@@ -1,4 +1,4 @@
-/** Agent Workspace — editorial conversational workspace with Context Inspector & Markdown formatting. */
+/** Agent Workspace — real-time SSE execution, Context Inspector & Markdown formatting. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useUI } from '../lib/uiStore'
@@ -13,9 +13,12 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  RotateCcw,
   Search,
   Send,
+  Square,
   Trash2,
+  Wrench,
 } from 'lucide-react'
 
 interface Session {
@@ -33,6 +36,29 @@ interface Message {
   error?: string | null
   duration_ms?: number | null
   created_at: string
+}
+
+interface AgentRun {
+  id: string
+  session_id: string
+  user_message: string
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  model?: string | null
+  hermes_session_id?: string | null
+  external_action_occurred?: boolean
+  tokens?: { input?: number; output?: number; total?: number } | null
+  duration_ms?: number | null
+  error?: string | null
+  created_at?: string | null
+}
+
+interface RunEvent {
+  id: number
+  run_id: string
+  seq: number
+  event_type: string
+  payload: Record<string, unknown>
+  created_at: string | null
 }
 
 interface MemoryRef {
@@ -79,7 +105,6 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   )
 }
 
-/** Lightweight, safe editorial Markdown renderer for agent responses. */
 function FormattedResponse({ content }: { content: string }) {
   const segments = content.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g)
   const nodes: React.ReactNode[] = []
@@ -91,7 +116,10 @@ function FormattedResponse({ content }: { content: string }) {
 
     if (textPart) {
       nodes.push(
-        <div key={`t-${i}`} className="whitespace-pre-wrap break-words text-[15px] leading-[1.7] text-[#F0F4F8]/95">
+        <div
+          key={`t-${i}`}
+          className="whitespace-pre-wrap break-words text-[15px] leading-[1.7] text-[#F0F4F8]/95"
+        >
           {textPart}
         </div>
       )
@@ -116,10 +144,16 @@ export default function AgentChat({
   const [sessionSearch, setSessionSearch] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [runs, setRuns] = useState<AgentRun[]>([])
+  const [activeRunId, setActiveRunId] = useState<string | null>(null)
+  const [streamText, setStreamText] = useState('')
+  const [runEvents, setRunEvents] = useState<RunEvent[]>([])
+  const [cancelling, setCancelling] = useState(false)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showSessionsMobile, setShowSessionsMobile] = useState(false)
   const [showInspector, setShowInspector] = useState(true)
@@ -128,6 +162,14 @@ export default function AgentChat({
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const consumedPromptRef = useRef<string | null>(null)
+  const esRef = useRef<EventSource | null>(null)
+
+  const closeStream = useCallback(() => {
+    if (esRef.current) {
+      esRef.current.close()
+      esRef.current = null
+    }
+  }, [])
 
   const loadSessions = useCallback(async () => {
     try {
@@ -148,6 +190,119 @@ export default function AgentChat({
     }
   }, [])
 
+  const subscribeToRun = useCallback(
+    (runId: string, sid: string) => {
+      closeStream()
+      setActiveRunId(runId)
+      setSending(true)
+      setStreamText('')
+      setRunEvents([])
+
+      const es = new EventSource(`/api/agent/runs/${runId}/stream`)
+      esRef.current = es
+
+      const handleEvent = (rawEv: MessageEvent) => {
+        try {
+          const ev = JSON.parse(rawEv.data) as RunEvent
+          setRunEvents((prev) => (prev.some((x) => x.seq === ev.seq) ? prev : [...prev, ev]))
+
+          if (ev.event_type === 'run_started') {
+            setCoreStatus('processing', `Run ${runId.slice(0, 8)} active`)
+          } else if (ev.event_type === 'response_delta') {
+            const delta = String(ev.payload.delta || '')
+            setStreamText((prev) => prev + delta)
+          } else if (ev.event_type === 'tool_started') {
+            const tName = String(ev.payload.name || 'tool')
+            setCoreStatus('tool_execution', `Running ${tName}`)
+          } else if (ev.event_type === 'tool_completed') {
+            setCoreStatus('processing', 'Synthesizing response…')
+          } else if (ev.event_type === 'approval_required') {
+            setCoreStatus('awaiting_approval', 'Approval required')
+          } else if (ev.event_type === 'run_completed') {
+            setCoreStatus('completed', 'Run completed')
+            closeStream()
+            setSending(false)
+            setActiveRunId(null)
+            setStreamText('')
+            void loadMessages(sid)
+            void loadSessions()
+            void api.get<{ runs: AgentRun[] }>(`/agent/sessions/${sid}/runs`).then((r) => setRuns(r.runs || []))
+          } else if (ev.event_type === 'run_failed' || ev.event_type === 'run_cancelled') {
+            const isCancel = ev.event_type === 'run_cancelled'
+            if (isCancel) {
+              const ext = Boolean(ev.payload.external_action_occurred)
+              setError(
+                ext
+                  ? 'Run cancelled. Note: an external action had already been triggered before cancellation.'
+                  : 'Run cancelled. No external actions were executed.'
+              )
+              setCoreStatus('standby', 'Run cancelled')
+            } else {
+              const errMsg = String(ev.payload.error || 'Execution failed')
+              setError(errMsg)
+              setCoreStatus('error', errMsg)
+            }
+            closeStream()
+            setSending(false)
+            setActiveRunId(null)
+            setStreamText('')
+            void loadMessages(sid)
+            void loadSessions()
+            void api.get<{ runs: AgentRun[] }>(`/agent/sessions/${sid}/runs`).then((r) => setRuns(r.runs || []))
+          }
+        } catch {
+          /* ignore malformed SSE payload */
+        }
+      }
+
+      ;[
+        'run_started',
+        'response_delta',
+        'tool_started',
+        'tool_completed',
+        'artifact_created',
+        'approval_required',
+        'run_completed',
+        'run_failed',
+        'run_cancelled',
+      ].forEach((t) => es.addEventListener(t, handleEvent))
+
+      es.onerror = () => {
+        // EventSource automatically reconnects unless closed; if run finished, close cleanly
+        void api
+          .get<AgentRun>(`/agent/runs/${runId}`)
+          .then((r) => {
+            if (['completed', 'failed', 'cancelled', 'interrupted'].includes(r.status)) {
+              closeStream()
+              setSending(false)
+              setActiveRunId(null)
+              setStreamText('')
+              void loadMessages(sid)
+            }
+          })
+          .catch(() => {})
+      }
+    },
+    [closeStream, loadMessages, loadSessions, setCoreStatus]
+  )
+
+  const loadSessionRuns = useCallback(
+    async (sid: string) => {
+      try {
+        const res = await api.get<{ runs: AgentRun[] }>(`/agent/sessions/${sid}/runs`)
+        const list = res.runs || []
+        setRuns(list)
+        const active = list.find((r) => r.status === 'queued' || r.status === 'running')
+        if (active && activeRunId !== active.id) {
+          subscribeToRun(active.id, sid)
+        }
+      } catch {
+        /* ignore */
+      }
+    },
+    [activeRunId, subscribeToRun]
+  )
+
   useEffect(() => {
     void loadSessions()
     Promise.allSettled([
@@ -157,15 +312,25 @@ export default function AgentChat({
       if (mRes.status === 'fulfilled') setMemoryRefs(mRes.value.entries || [])
       if (sRes.status === 'fulfilled') setSkills(sRes.value.skills || [])
     })
-  }, [loadSessions])
+    return () => closeStream()
+  }, [closeStream, loadSessions])
 
   useEffect(() => {
-    if (activeId) void loadMessages(activeId)
-  }, [activeId, loadMessages])
+    if (activeId) {
+      closeStream()
+      setSending(false)
+      setActiveRunId(null)
+      setStreamText('')
+      setRunEvents([])
+      void loadMessages(activeId)
+      void loadSessionRuns(activeId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, sending])
+  }, [messages, streamText, sending])
 
   const send = useCallback(
     async (overrideText?: string, forceNewSession = false) => {
@@ -186,9 +351,10 @@ export default function AgentChat({
       }
 
       if (!overrideText) setInput('')
-      setSending(true)
+      setLastPrompt(text)
       setError(null)
-      setCoreStatus('processing', 'Executing Hermes turn…')
+      setSending(true)
+      setCoreStatus('processing', 'Dispatching run…')
 
       setMessages((m) => [
         ...m,
@@ -201,24 +367,32 @@ export default function AgentChat({
       ])
 
       try {
-        await api.post(`/agent/sessions/${targetSessionId}/messages`, {
+        const run = await api.post<AgentRun>(`/agent/sessions/${targetSessionId}/runs`, {
           message: text,
           timeout_seconds: 180,
         })
-        await loadMessages(targetSessionId)
-        await loadSessions()
-        setCoreStatus('completed', 'Turn completed')
+        subscribeToRun(run.id, targetSessionId)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         setError(msg)
-        setCoreStatus('error', msg)
-        await loadMessages(targetSessionId)
-      } finally {
         setSending(false)
+        setCoreStatus('error', msg)
       }
     },
-    [activeId, input, loadMessages, loadSessions, sending, setCoreStatus]
+    [activeId, input, sending, setCoreStatus, subscribeToRun]
   )
+
+  const handleCancelRun = async () => {
+    if (!activeRunId || cancelling) return
+    setCancelling(true)
+    try {
+      await api.post(`/agent/runs/${activeRunId}/cancel`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setCancelling(false)
+    }
+  }
 
   useEffect(() => {
     if (initialPrompt && consumedPromptRef.current !== initialPrompt) {
@@ -249,6 +423,7 @@ export default function AgentChat({
       await api.del(`/agent/sessions/${sid}`)
       setConfirmDeleteId(null)
       if (activeId === sid) {
+        closeStream()
         setActiveId(null)
         setMessages([])
       }
@@ -265,6 +440,7 @@ export default function AgentChat({
   }, [sessionSearch, sessions])
 
   const activeSession = sessions.find((s) => s.id === activeId)
+  const latestRun = runs[0] || null
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
 
   const sessionIndex = (
@@ -349,12 +525,16 @@ export default function AgentChat({
           <h1 className="font-display text-xl font-medium tracking-tight text-[#F0F4F8]">
             Agent Workspace
           </h1>
-          {activeSession?.hermes_session_id ? (
+          {sending ? (
             <StatusBadge tone="accent" dot>
-              Hermes session
+              Streaming SSE
+            </StatusBadge>
+          ) : activeSession?.hermes_session_id ? (
+            <StatusBadge tone="ok" dot>
+              Hermes continuity
             </StatusBadge>
           ) : (
-            <StatusBadge tone="neutral">Synchronous turn</StatusBadge>
+            <StatusBadge tone="neutral">Ready</StatusBadge>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -406,8 +586,8 @@ export default function AgentChat({
                     {activeId ? 'What should AEVRIT work on?' : 'Start a new session'}
                   </h2>
                   <p className="mt-1.5 text-sm text-[#A0AAB8]">
-                    Turns execute through the local Hermes runtime with access to Gmail, Career,
-                    Memory, and Flow tools.
+                    Runs stream over Server-Sent Events from the local Hermes runtime with Gmail,
+                    Career, Memory, and Flow tools.
                   </p>
                   <div className="mt-5 flex flex-col gap-2">
                     {STARTER_PROMPTS.map((prompt) => (
@@ -465,9 +645,30 @@ export default function AgentChat({
               })}
 
               {sending && (
-                <div className="flex items-center gap-2.5 border-l-2 border-[#71DFFF]/50 pl-4 py-2 text-sm text-[#A0AAB8]">
-                  <Loader2 size={14} className="animate-spin text-[#71DFFF] shrink-0" />
-                  <span>Executing Hermes turn… Response will appear when tool calls complete.</span>
+                <div className="space-y-2 border-b border-slate-200/6 pb-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="aevrit-label flex items-center gap-2 text-[#71DFFF]">
+                      <Loader2 size={12} className="animate-spin" />
+                      AEVRIT · LIVE RUN
+                    </span>
+                    {runEvents.some((e) => e.event_type === 'tool_started') && (
+                      <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[#9CB8FF]">
+                        <Wrench size={10} />
+                        {String(
+                          [...runEvents]
+                            .reverse()
+                            .find((e) => e.event_type === 'tool_started')?.payload.name || 'tool'
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  {streamText ? (
+                    <FormattedResponse content={streamText} />
+                  ) : (
+                    <p className="text-sm text-[#A0AAB8]">
+                      Hermes runtime executing… streaming events as available.
+                    </p>
+                  )}
                 </div>
               )}
               <div ref={bottomRef} />
@@ -477,7 +678,14 @@ export default function AgentChat({
           {error && (
             <div className="mx-auto w-full max-w-3xl px-4 pb-2 sm:px-8">
               <Banner tone="error" onDismiss={() => setError(null)}>
-                {error}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{error}</span>
+                  {lastPrompt && !sending && (
+                    <Button variant="secondary" size="sm" onClick={() => void send(lastPrompt)}>
+                      <RotateCcw size={12} /> Retry
+                    </Button>
+                  )}
+                </div>
               </Banner>
             </div>
           )}
@@ -500,46 +708,85 @@ export default function AgentChat({
                 aria-label="Message AEVRIT agent"
                 className={`${inputClass} min-h-[54px] resize-none leading-snug`}
               />
-              <Button
-                variant="primary"
-                onClick={() => void send()}
-                disabled={sending || !input.trim()}
-                aria-label="Send message"
-                className="h-10 px-4 shrink-0"
-              >
-                <Send size={14} />
-                <span className="hidden sm:inline">Send</span>
-              </Button>
+              {sending && activeRunId ? (
+                <Button
+                  variant="danger"
+                  onClick={() => void handleCancelRun()}
+                  loading={cancelling}
+                  aria-label="Stop generation"
+                  className="h-10 px-4 shrink-0"
+                >
+                  <Square size={13} />
+                  <span className="hidden sm:inline">Stop</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  onClick={() => void send()}
+                  disabled={sending || !input.trim()}
+                  aria-label="Send message"
+                  className="h-10 px-4 shrink-0"
+                >
+                  <Send size={14} />
+                  <span className="hidden sm:inline">Send</span>
+                </Button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Right: Collapsible Context Inspector */}
+        {/* Right: Collapsible Context & Execution Inspector */}
         {showInspector && (
           <aside className="hidden w-64 shrink-0 border-l border-slate-200/8 bg-[#080B10] p-4 xl:flex xl:flex-col xl:gap-5 overflow-y-auto">
             <div>
-              <div className="aevrit-label mb-2">Session Context</div>
+              <div className="aevrit-label mb-2">Execution Telemetry</div>
               <dl className="space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#647182]">Turns</dt>
-                  <dd className="font-mono-tech text-[#F0F4F8] tabular-nums">{messages.length}</dd>
+                  <dt className="text-[#647182]">Run Status</dt>
+                  <dd className="font-mono-tech text-[#71DFFF]">
+                    {sending ? 'running' : latestRun?.status || 'idle'}
+                  </dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#647182]">Last Duration</dt>
                   <dd className="font-mono-tech text-[#F0F4F8] tabular-nums">
                     {lastAssistant?.duration_ms != null
                       ? `${(lastAssistant.duration_ms / 1000).toFixed(1)}s`
-                      : '—'}
+                      : latestRun?.duration_ms != null
+                        ? `${(latestRun.duration_ms / 1000).toFixed(1)}s`
+                        : '—'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#647182]">Tokens</dt>
+                  <dd className="font-mono-tech text-[#F0F4F8] tabular-nums">
+                    {latestRun?.tokens?.total ?? '—'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#647182]">Hermes ID</dt>
                   <dd className="truncate font-mono-tech text-[11px] text-[#A0AAB8]">
-                    {activeSession?.hermes_session_id ? activeSession.hermes_session_id.slice(0, 10) : 'unbound'}
+                    {activeSession?.hermes_session_id
+                      ? activeSession.hermes_session_id.slice(0, 10)
+                      : 'unbound'}
                   </dd>
                 </div>
               </dl>
             </div>
+
+            {runEvents.length > 0 && (
+              <div className="border-t border-slate-200/8 pt-4">
+                <div className="aevrit-label mb-2">Live Event Stream ({runEvents.length})</div>
+                <ul className="max-h-36 space-y-1 overflow-y-auto font-mono-tech text-[10px] text-[#A0AAB8]">
+                  {runEvents.slice(-10).map((ev) => (
+                    <li key={ev.seq} className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[#71DFFF]">{ev.event_type}</span>
+                      <span className="text-[#647182]">#{ev.seq}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="border-t border-slate-200/8 pt-4">
               <div className="aevrit-label mb-2">Approved Memory ({memoryRefs.length})</div>
@@ -557,7 +804,9 @@ export default function AgentChat({
             </div>
 
             <div className="border-t border-slate-200/8 pt-4">
-              <div className="aevrit-label mb-2">Active Skills ({skills.filter((s) => s.status === 'active').length})</div>
+              <div className="aevrit-label mb-2">
+                Active Skills ({skills.filter((s) => s.status === 'active').length})
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {skills
                   .filter((s) => s.status === 'active')
@@ -569,10 +818,6 @@ export default function AgentChat({
                   ))}
               </div>
             </div>
-
-            <div className="mt-auto border-t border-slate-200/8 pt-3 text-[11px] text-[#647182] leading-relaxed">
-              Live token streaming and intermediate tool traces are not emitted by the synchronous backend endpoint.
-            </div>
           </aside>
         )}
       </div>
@@ -580,7 +825,7 @@ export default function AgentChat({
       <ConfirmDialog
         open={confirmDeleteId !== null}
         title="Delete conversation?"
-        description="This permanently removes the conversation and its local message history."
+        description="This permanently removes the conversation, its runs, and its local message history."
         confirmLabel="Delete"
         onConfirm={() => {
           if (confirmDeleteId) void deleteSession(confirmDeleteId)

@@ -7,7 +7,9 @@ import json
 import logging
 import re
 import subprocess
+import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +33,8 @@ class HermesResult:
     duration_ms: int = 0
     session_id: str | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tokens: dict[str, Any] | None = None
+    cancelled: bool = False
 
 
 def _hermes_exe() -> Path:
@@ -177,6 +181,202 @@ def run_prompt(
     output = _extract_answer(proc.stdout)
     
     return HermesResult(ok=True, output=output, duration_ms=duration_ms, session_id=session_id)
+
+
+def run_prompt_stream(
+    prompt: str,
+    model: str = "gemini-3.5-flash-lite",
+    timeout_seconds: int = 180,
+    cwd: Path | None = None,
+    hermes_session_id: str | None = None,
+    on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> HermesResult:
+    """Run a Hermes prompt using `--format stream-json` and forward real JSONL events.
+
+    Supports immediate cooperative cancellation via `cancel_event` (terminates subprocess).
+    """
+    import queue
+
+    started = datetime.now(timezone.utc)
+    exe = _hermes_exe()
+    args = [
+        str(exe),
+        "chat",
+        "-q",
+        prompt,
+        "--format",
+        "stream-json",
+    ]
+    if hermes_session_id:
+        args.extend(["--resume", hermes_session_id])
+    if model:
+        args.extend(["-m", model])
+
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(cwd) if cwd else None,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except FileNotFoundError:
+        return HermesResult(ok=False, error="Hermes executable not found")
+
+    line_q: queue.Queue[str | None] = queue.Queue()
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for raw_line in proc.stdout:
+                line_q.put(raw_line)
+        finally:
+            line_q.put(None)
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+
+    collected_text: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    result_session_id = hermes_session_id
+    result_tokens: dict[str, Any] | None = None
+    result_duration_ms: int | None = None
+    result_text: str | None = None
+    result_exit_code: int | None = None
+
+    def _emit(ev_type: str, payload: dict[str, Any]) -> None:
+        if on_event:
+            on_event(ev_type, payload)
+
+    eof_reached = False
+    while not eof_reached:
+        if cancel_event and cancel_event.is_set():
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            dur = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
+            return HermesResult(
+                ok=False,
+                output="".join(collected_text),
+                error="Run cancelled by user",
+                duration_ms=dur,
+                session_id=result_session_id,
+                tool_calls=tool_calls,
+                tokens=result_tokens,
+                cancelled=True,
+            )
+
+        elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+        if elapsed > timeout_seconds:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            return HermesResult(
+                ok=False,
+                output="".join(collected_text),
+                error=f"Hermes timed out after {timeout_seconds}s",
+                duration_ms=int(elapsed * 1000),
+                session_id=result_session_id,
+                tool_calls=tool_calls,
+                tokens=result_tokens,
+            )
+
+        try:
+            raw = line_q.get(timeout=0.15)
+        except queue.Empty:
+            continue
+
+        if raw is None:
+            eof_reached = True
+            break
+
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        ev_type = str(ev.get("type", ""))
+        if ev_type == "system" and ev.get("subtype") == "init":
+            if ev.get("session_id"):
+                result_session_id = str(ev["session_id"])
+            _emit("init", {"model": ev.get("model", model), "session_id": result_session_id})
+        elif ev_type == "text":
+            chunk = str(ev.get("text", ""))
+            if chunk:
+                collected_text.append(chunk)
+                _emit("response_delta", {"delta": chunk})
+        elif ev_type in ("tool_use", "tool_call", "tool_start"):
+            t_info = {
+                "name": ev.get("name") or ev.get("tool") or "tool",
+                "id": ev.get("id"),
+                "status": "started",
+            }
+            tool_calls.append(t_info)
+            _emit("tool_started", t_info)
+        elif ev_type in ("tool_result", "tool_complete", "tool_end"):
+            t_done = {
+                "name": ev.get("name") or ev.get("tool") or "tool",
+                "id": ev.get("id"),
+                "ok": not bool(ev.get("is_error")),
+            }
+            _emit("tool_completed", t_done)
+        elif ev_type == "result":
+            if ev.get("session_id"):
+                result_session_id = str(ev["session_id"])
+            if ev.get("tokens") is not None:
+                result_tokens = ev.get("tokens")
+            if ev.get("duration_ms") is not None:
+                result_duration_ms = int(ev["duration_ms"])
+            if ev.get("text") is not None:
+                result_text = str(ev["text"])
+            if ev.get("exit_code") is not None:
+                result_exit_code = int(ev["exit_code"])
+
+    rc = proc.wait(timeout=5)
+    stderr_text = proc.stderr.read().strip() if proc.stderr else ""
+    if result_session_id is None and stderr_text:
+        for ln in stderr_text.splitlines():
+            ln = ln.strip()
+            if ln.startswith("Session:") or ln.startswith("session_id:"):
+                result_session_id = ln.split(":", 1)[1].strip()
+                break
+
+    duration_ms = result_duration_ms if result_duration_ms is not None else int(
+        (datetime.now(timezone.utc) - started).total_seconds() * 1000
+    )
+    final_output = result_text if result_text is not None else "".join(collected_text)
+    if (result_exit_code is not None and result_exit_code != 0) or rc != 0:
+        return HermesResult(
+            ok=False,
+            output=final_output,
+            error=stderr_text or f"exit {result_exit_code if result_exit_code is not None else rc}",
+            duration_ms=duration_ms,
+            session_id=result_session_id,
+            tool_calls=tool_calls,
+            tokens=result_tokens,
+        )
+
+    return HermesResult(
+        ok=True,
+        output=final_output,
+        duration_ms=duration_ms,
+        session_id=result_session_id,
+        tool_calls=tool_calls,
+        tokens=result_tokens,
+    )
 
 
 def runtime_status() -> dict[str, Any]:

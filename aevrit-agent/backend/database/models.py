@@ -381,4 +381,34 @@ class CalendarEventDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class AgentRun(Base):
+    """Durable execution record for an agent turn (supports SSE streaming, cancellation & recovery)."""
+    __tablename__ = "agent_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id"), index=True)
+    user_message: Mapped[str] = mapped_column(Text)
+    assistant_message_id: Mapped[int | None] = mapped_column(ForeignKey("chat_messages.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)  # queued|running|completed|failed|cancelled|interrupted
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hermes_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    external_action_occurred: Mapped[bool] = mapped_column(Boolean, default=False)
+    tokens: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentRunEvent(Base):
+    """Ordered, replayable event log for an AgentRun."""
+    __tablename__ = "agent_run_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, index=True)
+    event_type: Mapped[str] = mapped_column(String(32), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

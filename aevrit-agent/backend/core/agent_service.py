@@ -3,6 +3,7 @@
 Manages chat sessions in SQLite, invokes Hermes via the controlled
 subprocess adapter, persists messages and tracks status.
 """
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -10,12 +11,18 @@ from typing import Any
 from sqlalchemy import select
 
 from backend.core import hermes_client
-from backend.database.models import ChatSession, ChatMessage
+from backend.core.configuration import get_settings
+from backend.database.models import AgentRun, AgentRunEvent, ChatMessage, ChatSession
 from backend.database.session import session_scope
 
 
 class AgentServiceError(Exception):
     pass
+
+
+# In-memory registry of active run cancellation flags (keyed by run_id)
+_ACTIVE_RUNS_LOCK = threading.Lock()
+_ACTIVE_CANCELS: dict[str, threading.Event] = {}
 
 
 def create_session(title: str | None = None) -> dict[str, Any]:
@@ -100,6 +107,303 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
 
 def runtime_status() -> dict[str, Any]:
     return hermes_client.runtime_status()
+
+
+def _append_event(run_id: str, seq: int, event_type: str, payload: dict[str, Any]) -> None:
+    with session_scope() as session:
+        session.add(
+            AgentRunEvent(
+                run_id=run_id,
+                seq=seq,
+                event_type=event_type,
+                payload=payload,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+
+def recover_interrupted_runs() -> int:
+    """Mark any queued/running runs from a prior process as interrupted."""
+    now = datetime.now(timezone.utc)
+    count = 0
+    with session_scope() as session:
+        rows = session.execute(
+            select(AgentRun).where(AgentRun.status.in_(["queued", "running"]))
+        ).scalars().all()
+        for r in rows:
+            r.status = "interrupted"
+            r.error = "Backend restarted while run was in progress."
+            r.finished_at = now
+            max_seq = (
+                session.execute(
+                    select(AgentRunEvent.seq)
+                    .where(AgentRunEvent.run_id == r.id)
+                    .order_by(AgentRunEvent.seq.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+                or 0
+            )
+            session.add(
+                AgentRunEvent(
+                    run_id=r.id,
+                    seq=max_seq + 1,
+                    event_type="run_failed",
+                    payload={"error": r.error, "interrupted": True},
+                    created_at=now,
+                )
+            )
+            count += 1
+    return count
+
+
+def start_run(session_id: str, message: str, timeout_seconds: int = 180) -> dict[str, Any]:
+    """Create a durable AgentRun and execute it asynchronously with stream-json events."""
+    settings = get_settings()
+    run_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    hermes_sid: str | None = None
+
+    with session_scope() as session:
+        cs = session.get(ChatSession, session_id)
+        if cs is None:
+            raise AgentServiceError(f"Session {session_id} not found")
+        hermes_sid = cs.hermes_session_id
+        session.add(
+            ChatMessage(
+                session_id=session_id,
+                role="user",
+                content=message,
+                created_at=now,
+            )
+        )
+        cs.updated_at = now
+        if cs.title == "New conversation":
+            cs.title = message[:80]
+
+        run = AgentRun(
+            id=run_id,
+            session_id=session_id,
+            user_message=message,
+            status="queued",
+            model=settings.hermes_default_model,
+            hermes_session_id=hermes_sid,
+            created_at=now,
+        )
+        session.add(run)
+        session.flush()
+        run_dict = _run_dict(run)
+
+    cancel_ev = threading.Event()
+    with _ACTIVE_RUNS_LOCK:
+        _ACTIVE_CANCELS[run_id] = cancel_ev
+
+    def _worker() -> None:
+        seq = 0
+
+        def next_seq() -> int:
+            nonlocal seq
+            seq += 1
+            return seq
+
+        try:
+            with session_scope() as session:
+                r = session.get(AgentRun, run_id)
+                if r:
+                    r.status = "running"
+                    r.started_at = datetime.now(timezone.utc)
+
+            _append_event(
+                run_id,
+                next_seq(),
+                "run_started",
+                {"run_id": run_id, "session_id": session_id, "model": settings.hermes_default_model},
+            )
+
+            def _on_hermes_event(ev_type: str, payload: dict[str, Any]) -> None:
+                if ev_type == "init":
+                    return
+                _append_event(run_id, next_seq(), ev_type, payload)
+
+            result = hermes_client.run_prompt_stream(
+                message,
+                model=settings.hermes_default_model,
+                timeout_seconds=timeout_seconds,
+                hermes_session_id=hermes_sid,
+                on_event=_on_hermes_event,
+                cancel_event=cancel_ev,
+            )
+
+            finished = datetime.now(timezone.utc)
+            with session_scope() as session:
+                r = session.get(AgentRun, run_id)
+                cs = session.get(ChatSession, session_id)
+                if r is None or cs is None:
+                    return
+
+                reply = ChatMessage(
+                    session_id=session_id,
+                    role="assistant",
+                    content=result.output if (result.ok or result.cancelled) else "",
+                    error=result.error or None,
+                    duration_ms=result.duration_ms,
+                    created_at=finished,
+                )
+                session.add(reply)
+                session.flush()
+
+                r.assistant_message_id = reply.id
+                r.duration_ms = result.duration_ms
+                r.tokens = result.tokens
+                r.finished_at = finished
+                if result.session_id:
+                    r.hermes_session_id = result.session_id
+                    cs.hermes_session_id = result.session_id
+
+                if result.cancelled:
+                    r.status = "cancelled"
+                    r.error = result.error or "Run cancelled by user"
+                    cs.last_status = "cancelled"
+                elif result.ok:
+                    r.status = "completed"
+                    cs.last_status = "ok"
+                else:
+                    r.status = "failed"
+                    r.error = result.error or "Execution failed"
+                    cs.last_status = "error"
+                cs.updated_at = finished
+                ext_action = r.external_action_occurred
+
+            if result.cancelled:
+                _append_event(
+                    run_id,
+                    next_seq(),
+                    "run_cancelled",
+                    {
+                        "run_id": run_id,
+                        "external_action_occurred": ext_action,
+                        "duration_ms": result.duration_ms,
+                    },
+                )
+            elif result.ok:
+                _append_event(
+                    run_id,
+                    next_seq(),
+                    "run_completed",
+                    {
+                        "run_id": run_id,
+                        "duration_ms": result.duration_ms,
+                        "tokens": result.tokens,
+                        "session_id": result.session_id,
+                    },
+                )
+            else:
+                _append_event(
+                    run_id,
+                    next_seq(),
+                    "run_failed",
+                    {"run_id": run_id, "error": result.error or "Execution failed"},
+                )
+        except Exception as exc:
+            finished = datetime.now(timezone.utc)
+            with session_scope() as session:
+                r = session.get(AgentRun, run_id)
+                if r:
+                    r.status = "failed"
+                    r.error = str(exc)
+                    r.finished_at = finished
+            _append_event(run_id, next_seq(), "run_failed", {"run_id": run_id, "error": str(exc)})
+        finally:
+            with _ACTIVE_RUNS_LOCK:
+                _ACTIVE_CANCELS.pop(run_id, None)
+
+    threading.Thread(target=_worker, daemon=True, name=f"aevrit-run-{run_id[:8]}").start()
+    return run_dict
+
+
+def cancel_run(run_id: str) -> dict[str, Any]:
+    with _ACTIVE_RUNS_LOCK:
+        ev = _ACTIVE_CANCELS.get(run_id)
+        if ev:
+            ev.set()
+
+    with session_scope() as session:
+        r = session.get(AgentRun, run_id)
+        if r is None:
+            raise AgentServiceError(f"Run {run_id} not found")
+        if r.status == "queued" and ev is None:
+            r.status = "cancelled"
+            r.error = "Run cancelled before execution"
+            r.finished_at = datetime.now(timezone.utc)
+        return _run_dict(r)
+
+
+def get_run(run_id: str) -> dict[str, Any] | None:
+    with session_scope() as session:
+        r = session.get(AgentRun, run_id)
+        if r is None:
+            return None
+        events = session.execute(
+            select(AgentRunEvent)
+            .where(AgentRunEvent.run_id == run_id)
+            .order_by(AgentRunEvent.seq.asc())
+        ).scalars().all()
+        out = _run_dict(r)
+        out["events"] = [_event_dict(e) for e in events]
+        return out
+
+
+def list_session_runs(session_id: str, limit: int = 25) -> list[dict[str, Any]]:
+    with session_scope() as session:
+        rows = session.execute(
+            select(AgentRun)
+            .where(AgentRun.session_id == session_id)
+            .order_by(AgentRun.created_at.desc())
+            .limit(limit)
+        ).scalars().all()
+        return [_run_dict(r) for r in rows]
+
+
+def get_run_events(run_id: str, after_seq: int = 0) -> tuple[str | None, list[dict[str, Any]]]:
+    with session_scope() as session:
+        r = session.get(AgentRun, run_id)
+        if r is None:
+            return None, []
+        rows = session.execute(
+            select(AgentRunEvent)
+            .where(AgentRunEvent.run_id == run_id, AgentRunEvent.seq > after_seq)
+            .order_by(AgentRunEvent.seq.asc())
+        ).scalars().all()
+        return r.status, [_event_dict(e) for e in rows]
+
+
+def _run_dict(r: AgentRun) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "session_id": r.session_id,
+        "user_message": r.user_message,
+        "assistant_message_id": r.assistant_message_id,
+        "status": r.status,
+        "model": r.model,
+        "hermes_session_id": r.hermes_session_id,
+        "external_action_occurred": r.external_action_occurred,
+        "tokens": r.tokens,
+        "duration_ms": r.duration_ms,
+        "error": r.error,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "started_at": r.started_at.isoformat() if r.started_at else None,
+        "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+    }
+
+
+def _event_dict(e: AgentRunEvent) -> dict[str, Any]:
+    return {
+        "id": e.id,
+        "run_id": e.run_id,
+        "seq": e.seq,
+        "event_type": e.event_type,
+        "payload": e.payload,
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+    }
 
 
 def _session_dict(cs: ChatSession) -> dict[str, Any]:

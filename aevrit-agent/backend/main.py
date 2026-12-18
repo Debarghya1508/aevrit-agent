@@ -135,6 +135,7 @@ def _verify_human_auth_session(session_token: str | None) -> dict | None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    agent_svc.recover_interrupted_runs()
     approvals.expire_stale()
     skills_manager.ensure_default_skills()
     flow_workflows.register_all()
@@ -896,6 +897,43 @@ def career_kanban() -> dict[str, Any]:
 @app.get("/api/career/followups")
 def career_followups() -> dict[str, Any]:
     return {"followups": career_applications.due_follow_ups()}
+
+
+class InternshipSearchIn(BaseModel):
+    keywords: str = "software engineering internship"
+    location: str | None = None
+    remote_only: bool = False
+    limit: int = 10
+
+
+@app.post("/api/career/internships/discover")
+def career_discover_internships(req: InternshipSearchIn) -> dict[str, Any]:
+    """Discover internships via Google's index (avoids LinkedIn API rate limits)."""
+    jobs = career_applications.discover_internships(
+        keywords=req.keywords,
+        location=req.location,
+        remote_only=req.remote_only,
+        limit=req.limit,
+    )
+    return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs)}
+
+
+class LinkedInConnectIn(BaseModel):
+    text: str
+
+
+@app.post("/api/connect/linkedin/post")
+def linkedin_post(req: LinkedInConnectIn, request: Request) -> dict[str, Any]:
+    """Create a LinkedIn member post — requires human session + PUBLISHES_ENABLED (disabled by default)."""
+    if not PUBLISHES_ENABLED:
+        raise HTTPException(status_code=403, detail="LinkedIn publishing disabled (PUBLISHES_ENABLED=False)")
+    session_token = request.cookies.get("aevrit_human_session")
+    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
+        raise HTTPException(status_code=401, detail="Human session required")
+    try:
+        return social_connect.linkedin_create_post(req.text)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"LinkedIn post failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -1781,15 +1819,19 @@ def agent_get_messages(session_id: str) -> dict[str, Any]:
 
 @app.delete("/api/agent/sessions/{session_id}")
 def agent_delete_session(session_id: str):
-    """Delete a chat session and its messages."""
+    """Delete a chat session, its runs/events, and its messages."""
     from backend.database.session import session_scope
-    from sqlalchemy import delete
-    from backend.database.models import ChatSession, ChatMessage
-    
+    from sqlalchemy import delete, select
+    from backend.database.models import AgentRun, AgentRunEvent, ChatMessage, ChatSession
+
     with session_scope() as session:
-        # Delete messages first (cascade)
+        run_ids = session.execute(
+            select(AgentRun.id).where(AgentRun.session_id == session_id)
+        ).scalars().all()
+        if run_ids:
+            session.execute(delete(AgentRunEvent).where(AgentRunEvent.run_id.in_(run_ids)))
+            session.execute(delete(AgentRun).where(AgentRun.id.in_(run_ids)))
         session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
-        # Delete session
         result = session.execute(delete(ChatSession).where(ChatSession.id == session_id))
         if result.rowcount == 0:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -1804,6 +1846,80 @@ def agent_send_message(session_id: str, req: ChatSendIn) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
     except HermesError as e:
         raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.post("/api/agent/sessions/{session_id}/runs")
+def agent_start_run(session_id: str, req: ChatSendIn) -> dict[str, Any]:
+    try:
+        return agent_svc.start_run(session_id, req.message, req.timeout_seconds)
+    except agent_svc.AgentServiceError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except HermesError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.get("/api/agent/sessions/{session_id}/runs")
+def agent_list_session_runs(session_id: str, limit: int = 25) -> dict[str, Any]:
+    if agent_svc.get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"runs": agent_svc.list_session_runs(session_id, limit)}
+
+
+@app.get("/api/agent/runs/{run_id}")
+def agent_get_run(run_id: str) -> dict[str, Any]:
+    run = agent_svc.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return run
+
+
+@app.post("/api/agent/runs/{run_id}/cancel")
+def agent_cancel_run(run_id: str) -> dict[str, Any]:
+    try:
+        return agent_svc.cancel_run(run_id)
+    except agent_svc.AgentServiceError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/agent/runs/{run_id}/stream")
+async def agent_stream_run(run_id: str, after_seq: int = 0):
+    """Server-Sent Events stream for durable AgentRun execution updates."""
+    import asyncio
+    import json as _json
+    from fastapi.responses import StreamingResponse
+
+    if agent_svc.get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    async def event_generator():
+        last_seq = after_seq
+        terminal_statuses = {"completed", "failed", "cancelled", "interrupted"}
+        idle_ticks = 0
+        while True:
+            status, events = agent_svc.get_run_events(run_id, last_seq)
+            if status is None:
+                break
+            for ev in events:
+                last_seq = max(last_seq, ev["seq"])
+                data = _json.dumps(ev)
+                yield f"id: {ev['seq']}\nevent: {ev['event_type']}\ndata: {data}\n\n"
+                idle_ticks = 0
+            if status in terminal_statuses and not events:
+                break
+            idle_ticks += 1
+            if idle_ticks % 40 == 0:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.15)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
