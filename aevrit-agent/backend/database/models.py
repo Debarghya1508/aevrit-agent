@@ -570,4 +570,30 @@ class BrowserActionLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class NotificationRecord(Base):
+    """Persistent proactive notification with deduplication, snooze & deep links (Phase 15)."""
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dedup_key: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(48), index=True)  # important_email|recruiter_response|deadline_approaching|new_opportunity|calendar_conflict|followup_reminder|automation_failure
+    priority: Mapped[str] = mapped_column(String(16), default="medium", index=True)  # critical|high|medium|low
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    deep_link: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    recommended_action: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EventWatermark(Base):
+    """Restart-safe event processing watermark so events are not re-emitted after restarts."""
+    __tablename__ = "event_watermarks"
+    source_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    last_cursor: Mapped[str] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

@@ -4,10 +4,13 @@ import { useUI } from '../lib/uiStore'
 import { AevritMark } from './ui'
 import { IntelligenceCoreEmblem } from './IntelligenceCore'
 import {
+  Bell,
   BookOpen,
   Brain,
   Briefcase,
   Calendar as CalendarIcon,
+  Check,
+  Clock,
   Cpu,
   Database,
   Globe,
@@ -111,6 +114,36 @@ export default function Layout({
   } = useUI()
 
   const [gmail, setGmail] = useState<GmailStatus | null>(null)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifications, setNotifications] = useState<
+    {
+      id: number
+      event_type: string
+      priority: string
+      title: string
+      body: string
+      deep_link: string | null
+      recommended_action: string | null
+      is_read: boolean
+    }[]
+  >([])
+  const [unreadCount, setUnreadCount] = useState(0)
+
+  const refreshNotifications = async () => {
+    try {
+      const res = await fetch('/api/notifications')
+      if (!res.ok) return
+      const data = await res.json()
+      setNotifications(data.notifications || [])
+      setUnreadCount(data.unread_count || 0)
+    } catch {
+      // ignore offline
+    }
+  }
+
+  useEffect(() => {
+    void refreshNotifications()
+  }, [])
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [jobsSummary, setJobsSummary] = useState<{ active: number; total: number } | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -345,7 +378,131 @@ export default function Layout({
           </button>
 
           {/* Right Utility Controls */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !notifOpen
+                setNotifOpen(next)
+                if (next) void refreshNotifications()
+              }}
+              title="Proactive Notifications"
+              aria-label="Open notifications"
+              className={`relative rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                notifOpen
+                  ? 'border-[#71DFFF]/40 bg-[#10151D] text-[#71DFFF]'
+                  : 'border-slate-200/10 bg-transparent text-[#A0AAB8] hover:text-[#F0F4F8]'
+              }`}
+            >
+              <Bell size={12} />
+              {unreadCount > 0 && (
+                <span className="ml-1 font-mono-tech text-[10px] text-[#71DFFF]">{unreadCount}</span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 top-9 z-50 w-80 sm:w-96 rounded border border-slate-200/15 bg-[#090D13] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-slate-200/10 px-3 py-2">
+                  <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#F0F4F8]">
+                    Notifications ({unreadCount} unread)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch('/api/notifications/scan', { method: 'POST' })
+                        await refreshNotifications()
+                      }}
+                      className="font-mono-tech text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                    >
+                      Scan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-[#647182] hover:text-[#F0F4F8] cursor-pointer"
+                      aria-label="Close notifications"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/8">
+                  {notifications.length === 0 ? (
+                    <div className="p-4 text-xs text-[#647182]">No active notifications.</div>
+                  ) : (
+                    notifications.map((n) => (
+                      <div key={n.id} className={`p-3 space-y-1 ${n.is_read ? 'opacity-65' : ''}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[#F0F4F8] truncate">{n.title}</span>
+                          <span className="font-mono-tech text-[10px] uppercase text-[#71DFFF] shrink-0">
+                            {n.priority}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#A0AAB8] leading-snug">{n.body}</p>
+                        <div className="flex items-center justify-between pt-1">
+                          {n.deep_link ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPage(n.deep_link as PageId)
+                                setNotifOpen(false)
+                              }}
+                              className="font-mono-tech text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                            >
+                              Open {n.deep_link}
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          <div className="flex items-center gap-2 text-[#647182]">
+                            {!n.is_read && (
+                              <button
+                                type="button"
+                                title="Mark read"
+                                onClick={async () => {
+                                  await fetch(`/api/notifications/${n.id}/read`, { method: 'POST' })
+                                  await refreshNotifications()
+                                }}
+                                className="hover:text-[#71DFFF] cursor-pointer"
+                              >
+                                <Check size={12} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title="Snooze 1h"
+                              onClick={async () => {
+                                await fetch(`/api/notifications/${n.id}/snooze`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ minutes: 60 }),
+                                })
+                                await refreshNotifications()
+                              }}
+                              className="hover:text-[#F2BC68] cursor-pointer"
+                            >
+                              <Clock size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Dismiss"
+                              onClick={async () => {
+                                await fetch(`/api/notifications/${n.id}/dismiss`, { method: 'POST' })
+                                await refreshNotifications()
+                              }}
+                              className="hover:text-[#FF646E] cursor-pointer"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}

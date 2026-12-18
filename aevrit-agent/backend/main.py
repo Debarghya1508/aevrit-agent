@@ -38,6 +38,7 @@ from backend.knowledge import ingest as kb_ingest, retriever as kb_retriever, ra
 from backend.agents import registry as agent_registry, coordinator as agent_coordinator
 from backend.tasks import planner as task_planner
 from backend.browser_intel import service as browser_intel
+from backend.notifications import proactive as proactive_svc
 
 SETTINGS = get_settings()
 
@@ -1721,6 +1722,87 @@ def browser_run_task(req: BrowserTaskIn) -> dict[str, Any]:
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Proactive Intelligence — Notifications & Daily Briefing (Phase 15)
+# ---------------------------------------------------------------------------
+
+class ProactiveEventIn(BaseModel):
+    event_type: str
+    title: str
+    body: str
+    dedup_key: str
+    priority: str | None = None
+    deep_link: str | None = None
+    recommended_action: str | None = None
+    cursor_source: str | None = None
+    cursor_value: str | None = None
+
+
+class SnoozeIn(BaseModel):
+    minutes: int = 60
+
+
+@app.get("/api/notifications")
+def notifications_list(include_dismissed: bool = False, limit: int = 40) -> dict[str, Any]:
+    items = proactive_svc.list_notifications(include_dismissed=include_dismissed, limit=limit)
+    return {
+        "notifications": items,
+        "unread_count": len([n for n in items if not n["is_read"]]),
+    }
+
+
+@app.post("/api/notifications/events")
+def notifications_ingest_event(req: ProactiveEventIn) -> dict[str, Any]:
+    try:
+        return proactive_svc.ingest_event(
+            event_type=req.event_type,
+            title=req.title,
+            body=req.body,
+            dedup_key=req.dedup_key,
+            priority=req.priority,
+            deep_link=req.deep_link,
+            recommended_action=req.recommended_action,
+            cursor_source=req.cursor_source,
+            cursor_value=req.cursor_value,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/notifications/scan")
+def notifications_scan() -> dict[str, int]:
+    return proactive_svc.scan_proactive_signals()
+
+
+@app.post("/api/notifications/{notif_id}/read")
+def notifications_mark_read(notif_id: int) -> dict[str, Any]:
+    res = proactive_svc.mark_read(notif_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return res
+
+
+@app.post("/api/notifications/{notif_id}/snooze")
+def notifications_snooze(notif_id: int, req: SnoozeIn) -> dict[str, Any]:
+    res = proactive_svc.snooze_notification(notif_id, minutes=req.minutes)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return res
+
+
+@app.post("/api/notifications/{notif_id}/dismiss")
+def notifications_dismiss(notif_id: int) -> dict[str, Any]:
+    res = proactive_svc.dismiss_notification(notif_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return res
+
+
+@app.get("/api/briefing/daily")
+def briefing_daily() -> dict[str, Any]:
+    return proactive_svc.generate_daily_briefing()
 
 
 # ---------------------------------------------------------------------------
