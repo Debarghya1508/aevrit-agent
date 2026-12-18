@@ -70,6 +70,8 @@ def test_agent_run_sse_stream_and_replay(monkeypatch):
         )
 
     monkeypatch.setattr(hermes_client, "run_prompt_stream", fake_stream)
+    from backend.core.configuration import get_settings
+    monkeypatch.setattr(get_settings(), "allow_cloud_processing", True)
 
     with TestClient(app) as client:
         sess_res = client.post("/api/agent/sessions", json={"title": "Phase 10 Test"})
@@ -142,6 +144,8 @@ def test_agent_run_cancellation(monkeypatch):
         )
 
     monkeypatch.setattr(hermes_client, "run_prompt_stream", slow_stream)
+    from backend.core.configuration import get_settings
+    monkeypatch.setattr(get_settings(), "allow_cloud_processing", True)
 
     with TestClient(app) as client:
         sess_res = client.post("/api/agent/sessions", json={"title": "Cancel Test"})

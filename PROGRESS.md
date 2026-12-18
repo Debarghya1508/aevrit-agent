@@ -255,3 +255,11 @@ Ran: `hermes --cli -m gemini-3.5-flash-lite -z "Check Gmail status, summarize in
 - **9-Task Intelligence Eval (`qwen2.5:1.5b` Q4_K_M, `1.09 GiB` VRAM)**: **`7/9 (77.8%)`**, warm median **`467.8 ms`**, **`114–172 tok/s`** (passed factual QA, email classify, summarization, JSON, extraction, RAG grounded, planning; failed strict multi-turn codename & bare tool name — empirically confirming Hermes routing for tool/multi-turn workflows).
 - **Fail-Closed Routing & Version Alignment**: Verified Ollama-stopped private refusal, timeout lock release, and aligned `pyproject.toml`, `frontend/package.json`, and `backend/main.py` to **`3.3.2`**.
 - **Verification**: `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`171 passed, 0 failed, 0 skipped, 2 deselected`**. Report: `AEVRIT_V3_3_2_FINAL_OPTIMIZATION_REPORT.md`.
+
+---
+
+## AEVRIT 3.3.3 — Final Hybrid Intelligence Validation (`main`, tag `v3.3.3`, Dec 18)
+- **Multi-Turn & Context Budget**: Live API verified `FALCON-92` recall + session isolation (`ISOLATED=True`); added `trim_history_to_budget(max_chars=8000)` in `ollama_client.py` / `agent_service.py`.
+- **Privacy Precedence Fix**: Fixed `choose_chat_engine()` so `allow_cloud_processing=False` (default) **never** silently routes private tool-intent prompts to cloud Hermes/Gemini — routes locally to Ollama or returns `blocked_privacy`.
+- **52-Task Live Local Eval (`qwen2.5:1.5b`)**: **`47/52 (90.4%)`** overall (`100%` summarization, extraction, structured JSON, planning, multi-turn; `85.7%` classification; `71.4%` grounded RAG; `66.7%` tool selection).
+- **Guided Setup & Release**: Created `docs/USER_SETUP_GUIDE.md` & `AEVRIT_V3_3_3_FINAL_VALIDATION.md`; aligned versions to **`3.3.3`**; `npm run build` + `npm run lint` (`0 errors`, `34 warnings`); `pytest tests/ -q` → **`172 passed, 0 failed, 0 skipped, 2 deselected in 14.55s`**.

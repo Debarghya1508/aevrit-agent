@@ -203,16 +203,17 @@ def start_run(
                     select(ChatMessage)
                     .where(ChatMessage.session_id == session_id)
                     .order_by(ChatMessage.created_at.desc())
-                    .limit(10)
+                    .limit(12)
                 )
                 .scalars()
                 .all()
             )
-            history_msgs = [
+            raw_hist = [
                 {"role": "assistant" if m.role == "assistant" else "user", "content": m.content}
                 for m in reversed(recent)
                 if m.content
             ]
+            history_msgs = ollama_client.trim_history_to_budget(raw_hist, max_chars=8000)
 
         run = AgentRun(
             id=run_id,
@@ -258,7 +259,17 @@ def start_run(
                     return
                 _append_event(run_id, next_seq(), ev_type, payload)
 
-            if engine == "ollama" and ollama_model:
+            if engine == "blocked_privacy":
+                from backend.core.hermes_client import HermesResult
+                result = HermesResult(
+                    ok=False,
+                    error=(
+                        "Blocked by privacy policy: allow_cloud_processing=False and no compliant "
+                        "local Ollama model is currently available."
+                    ),
+                    duration_ms=0,
+                )
+            elif engine == "ollama" and ollama_model:
                 sys_prompt = {
                     "role": "system",
                     "content": (

@@ -102,20 +102,65 @@ def needs_hermes_tools(message: str) -> bool:
     return any(kw in low for kw in _TOOL_KEYWORDS)
 
 
-def choose_chat_engine(message: str, mode: str = "auto") -> tuple[str, str | None]:
-    """Return ('ollama', model_name) or ('hermes', None)."""
+def choose_chat_engine(
+    message: str,
+    mode: str = "auto",
+    allow_cloud: bool | None = None,
+) -> tuple[str, str | None]:
+    """Return ('ollama', model_name), ('hermes', None), or ('blocked_privacy', None).
+
+    Privacy precedence: when allow_cloud_processing is False, private tool-intent
+    prompts must NEVER silently fall back to cloud Hermes/Gemini.
+    """
+    from backend.core.configuration import get_settings
+
+    if allow_cloud is None:
+        allow_cloud = bool(get_settings().allow_cloud_processing)
+
     clean_mode = (mode or "auto").lower().strip()
-    if clean_mode == "hermes":
-        return ("hermes", None)
     model = select_fast_model()
+
+    if clean_mode == "hermes":
+        if not allow_cloud:
+            return ("ollama", model) if model else ("blocked_privacy", None)
+        return ("hermes", None)
+
+    if clean_mode == "local":
+        if model:
+            return ("ollama", model)
+        return ("hermes", None) if allow_cloud else ("blocked_privacy", None)
+
+    # auto mode: privacy takes precedence over tool capability & latency
+    if not allow_cloud:
+        return ("ollama", model) if model else ("blocked_privacy", None)
+
     if not model:
         return ("hermes", None)
-    if clean_mode == "local":
-        return ("ollama", model)
-    # auto: use fast local Ollama for everyday chat; Hermes for MCP/tool workflows
     if needs_hermes_tools(message):
         return ("hermes", None)
     return ("ollama", model)
+
+
+def trim_history_to_budget(messages: list[dict[str, str]], max_chars: int = 8000) -> list[dict[str, str]]:
+    """Keep newest messages within a bounded character budget for num_ctx=4096."""
+    kept: list[dict[str, str]] = []
+    used = 0
+    for msg in reversed(messages):
+        content = str(msg.get("content") or "")
+        if not content:
+            continue
+        remaining = max_chars - used
+        if remaining <= 0:
+            break
+        if len(content) > remaining:
+            if not kept:
+                # Always retain at least the tail of the latest user message
+                kept.append({"role": msg.get("role", "user"), "content": content[-remaining:]})
+            break
+        kept.append({"role": msg.get("role", "user"), "content": content})
+        used += len(content)
+    kept.reverse()
+    return kept
 
 
 def run_chat_stream(
