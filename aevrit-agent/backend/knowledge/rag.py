@@ -67,9 +67,9 @@ def grounded_query(
     mem_res = memory_store.retrieve_relevant(clean_q, limit=4, include_inferred=False)
     memories = mem_res.get("verified_facts", []) + mem_res.get("entries", [])
 
-    # Step 4: Evaluate evidence sufficiency
+    # Step 4: Evaluate evidence sufficiency (BGE-small semantic threshold 0.56 or FTS5 match)
     has_strong_chunk = any(
-        c.get("fts_rank") is not None or c.get("vector_sim", 0.0) >= 0.22
+        c.get("fts_rank") is not None or c.get("vector_sim", 0.0) >= 0.56
         for c in chunks
     )
     insufficient_evidence = not has_strong_chunk and not memories
@@ -140,7 +140,8 @@ def grounded_query(
             f"Question: {clean_q}\n\n"
             "Evidence:\n" + "\n\n".join(context_blocks)
         )
-        res = hermes_client.run_prompt(prompt, model=settings.hermes_model, timeout_seconds=45)
+        hermes_model = str(hermes_client.runtime_status().get("configured_model") or "gemini-3.5-flash-lite")
+        res = hermes_client.run_prompt(prompt, model=hermes_model, timeout_seconds=45)
         if res.ok and res.output:
             return {
                 "query": clean_q,

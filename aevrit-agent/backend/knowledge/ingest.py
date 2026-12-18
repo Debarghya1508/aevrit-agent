@@ -16,7 +16,7 @@ from backend.database.models import (
     MemoryEntry,
 )
 from backend.database.session import session_scope
-from backend.knowledge.embeddings import embed_text
+from backend.knowledge.embeddings import TRANSFORMER_MODEL_NAME, embed_batch
 from backend.memory.store import sanitize_memory_text
 
 SUPPORTED_EXTENSIONS = {
@@ -244,15 +244,17 @@ def index_file(
                 doc = existing
                 session.flush()
 
+            chunk_texts = [f"{title} {heading or ''} {content}" for heading, content in chunks]
+            vecs, emb_model = embed_batch(chunk_texts, mode="auto")
             for idx, (heading, content) in enumerate(chunks):
-                vec = embed_text(f"{title} {heading or ''} {content}")
                 chunk = KnowledgeChunk(
                     doc_id=doc.id,
                     chunk_index=idx,
                     heading=heading,
                     content=content,
                     char_count=len(content),
-                    vector_json=vec,
+                    embedding_model=emb_model,
+                    vector_json=vecs[idx],
                 )
                 session.add(chunk)
                 session.flush()
@@ -481,6 +483,23 @@ def knowledge_stats() -> dict[str, Any]:
             "documents": len(docs),
             "chunks": int(chunks_count),
             "fts_entries": int(fts_count),
-            "retrieval_mode": "hybrid_fts5_vector_rrf",
-            "embedding_dim": 128,
+            "retrieval_mode": "hybrid_fts5_bge_small_rrf",
+            "embedding_model": TRANSFORMER_MODEL_NAME,
+            "embedding_dim": 384,
         }
+
+
+def migrate_legacy_embeddings() -> dict[str, int]:
+    """Non-destructively upgrade legacy hashed-subword-128d chunks to BGE-small-en-v1.5."""
+    with session_scope() as session:
+        legacy = session.execute(
+            select(KnowledgeChunk).where(KnowledgeChunk.embedding_model != TRANSFORMER_MODEL_NAME)
+        ).scalars().all()
+        if not legacy:
+            return {"upgraded": 0}
+        texts = [f"{c.heading or ''} {c.content}" for c in legacy]
+        vecs, model_name = embed_batch(texts, mode="auto")
+        for c, v in zip(legacy, vecs):
+            c.vector_json = v
+            c.embedding_model = model_name
+        return {"upgraded": len(legacy)}

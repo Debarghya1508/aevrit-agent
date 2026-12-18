@@ -69,6 +69,9 @@ def init_db() -> None:
                 ("source_doc_id", "INTEGER NULL"),
                 ("superseded_by", "INTEGER NULL"),
             ],
+            "knowledge_chunks": [
+                ("embedding_model", "VARCHAR(96) DEFAULT 'hashed-subword-128d'"),
+            ],
         }
         for table, cols_to_add in migrations.items():
             existing = {c[1] for c in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
