@@ -1,5 +1,7 @@
 # NEXUS architecture — initial catalog checkpoint
 
+`knowledge.search` now has a local-only lexical adapter with fixed Studio, PRIME and Mission Board wrappers. The wrappers check server-selected component scope and, for PRIME and mission, existing agent allowlists; they are not authenticated identities against same-user code. Results are bounded, labeled untrusted and not sent to a model. Audit records contain metadata only. Mission checkpoints intentionally retain results. See [vertical-slice qualification](../AEVRIT_NEXUS_KNOWLEDGE_QUALIFICATION.md).
+
 The catalog now supports one explicitly registered bundled stdio MCP reference tool. Studio can probe its schema, test it and toggle its enabled state; each process exits after its operation. PRIME can select it for a narrowly specified public echo request. This is not general MCP management or a unified agent gateway. See `NEXUS_MCP_GUIDE.md` and `NEXUS_SECURITY_MODEL.md`.
 
 The two built-ins now persist enable/disable state in the additive `nexus_tool_states` table. PRIME has a deterministic routine for narrow multiplication and current-time commands, checked against PRIME's existing allowlist and executed through the same dispatcher. The guard and state update are synchronized within a single Python process only; the API does not authenticate agent identity or provide generalized private tool execution.

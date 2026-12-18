@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> NEXUS: replace the single-worker state guard with cross-process coordination and establish stronger identity before extending private tool dispatch; retain existing Knowledge and external-action controls.
+
 > NEXUS remains incomplete: qualify authenticated central execution, reviewed MCP/plugin lifecycle, private-tool routing, Mission Board and Forge integration before release or VOICE work.
 
 > NEXUS remaining operational work includes reviewed MCP connection management, plugin lifecycle, authenticated agent permissions, private tool routing, Mission Board and Forge integration, and full live qualification.

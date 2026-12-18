@@ -183,6 +183,7 @@ export default function MissionBoard() {
           subtitle="Validates DAG acyclicity, enforces step/tool/runtime budgets, and checkpoints every node"
           icon={<ListChecks className="w-4 h-4 text-[var(--accent-cyan)]" />}
           actions={
+            <div className="flex gap-3">
             <button
               type="button"
               onClick={() => setGoal(SAMPLE_GOAL)}
@@ -190,6 +191,8 @@ export default function MissionBoard() {
             >
               Use Career+Research DAG sample
             </button>
+            <button type="button" onClick={() => { setPlanningMode('deterministic'); setGoal('nexus knowledge: ') }} className="text-xs font-mono text-[var(--accent-cyan)] hover:underline">Use NEXUS Knowledge search</button>
+            </div>
           }
         />
         <form onSubmit={handleLaunchPlan} className="p-4 flex flex-wrap gap-2 items-center">

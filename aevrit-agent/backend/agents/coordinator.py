@@ -38,6 +38,10 @@ def execute_nexus_routine(command: str) -> dict[str, Any]:
     text = command.strip()
     if len(text) > 200:
         raise ValueError("Command is too long")
+    if match := re.fullmatch(r"search knowledge for (.{2,170})", text, re.I):
+        from backend.nexus.catalog import prime_knowledge_search
+        result = prime_knowledge_search({"query": match[1].strip(), "limit": 3})
+        return {"agent": "prime", "status": "completed", **result}
     multiplication = re.fullmatch(r"(?:calculate\s+)?(\d{1,9})\s+(?:multiplied by|times)\s+(\d{1,9})[.?!]?", text, re.I)
     if multiplication:
         tool, arguments = "builtin.calculator", {"expression": f"{multiplication[1]} * {multiplication[2]}"}

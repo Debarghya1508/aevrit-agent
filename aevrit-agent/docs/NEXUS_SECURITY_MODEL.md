@@ -1,6 +1,6 @@
 # NEXUS security model — current limits
 
-Only fixed, public read-only built-ins and an explicitly registered bundled reference echo tool use the narrow dispatcher. It rejects disabled tools and validates fixed input models. It does not authenticate agents or authorize private application services. Existing approval, privacy, agent and workflow checks remain on their original paths.
+The fixed public tools and a narrow private Knowledge adapter use NEXUS checks. Knowledge search exposes bounded local public/private lexical results to fixed Studio, PRIME and Mission Board paths; restricted results are filtered and no model is invoked. Component labels are assigned in server code rather than accepted as agent identity, but loopback routes are not an authentication boundary against same-user processes. Activity omits queries and excerpts; mission checkpoints can intentionally retain them. The adapter is not a general private-service authorization boundary.
 
 The reference server runs using a fixed interpreter/module after a source-hash check, a one-shot SDK connection and an overall timeout. It is not an OS sandbox. The SDK supplies its standard inherited Windows environment keys in addition to explicitly supplied values; production credential variables are not intentionally forwarded. Hash checks do not prevent a local attacker able to change code or race launch. Remote MCP, arbitrary commands and unreviewed plugin execution are not enabled.
 

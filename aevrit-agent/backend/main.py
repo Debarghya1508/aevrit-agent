@@ -2858,6 +2858,17 @@ def nexus_tools() -> dict[str, Any]:
     return {"tools": list_tools()}
 
 
+@app.post("/api/nexus/knowledge/search")
+def nexus_knowledge_search(req: NexusToolTestIn) -> dict[str, Any]:
+    from backend.nexus.catalog import studio_knowledge_search
+    try:
+        return studio_knowledge_search(req.arguments)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/nexus/tools/{tool_id}/test")
 def nexus_test_builtin(tool_id: str, req: NexusToolTestIn) -> dict[str, Any]:
     """Run only fixed, non-sensitive, read-only built-ins; no agent identity is accepted."""

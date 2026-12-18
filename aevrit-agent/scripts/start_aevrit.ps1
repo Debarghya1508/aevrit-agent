@@ -57,7 +57,7 @@ if ($CheckOnly) {
 # 5. Start backend on loopback :8000
 Write-Host "Starting AEVRIT Backend on http://127.0.0.1:8000 ..." -ForegroundColor Cyan
 $BackendProc = Start-Process -FilePath $VenvPython `
-    -ArgumentList "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000" `
+    -ArgumentList "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000", "--workers", "1" `
     -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
 
 $Healthy = $false

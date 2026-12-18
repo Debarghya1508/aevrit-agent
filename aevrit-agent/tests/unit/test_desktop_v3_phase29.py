@@ -96,3 +96,13 @@ def test_desktop_constructs_menu_before_tray(monkeypatch, tmp_path):
     monkeypatch.setattr(Image, "open", lambda path: object())
     monkeypatch.setattr(aevrit_desktop.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
     assert aevrit_desktop.run_desktop_app() == 0
+
+
+def test_managed_backend_uses_one_worker(monkeypatch):
+    from types import SimpleNamespace
+    health = iter([False, True])
+    observed = []
+    monkeypatch.setattr(aevrit_desktop, 'is_backend_healthy', lambda *args: next(health))
+    monkeypatch.setattr(aevrit_desktop.subprocess, 'Popen', lambda args, **kwargs: observed.append(args) or SimpleNamespace(poll=lambda: None))
+    assert aevrit_desktop.BackendSupervisor().ensure_running(timeout_seconds=1)
+    assert observed[0][-2:] == ['--workers', '1']

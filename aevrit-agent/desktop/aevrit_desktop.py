@@ -104,7 +104,7 @@ class BackendSupervisor:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
         self.proc = subprocess.Popen(
-            [exe, "-m", "uvicorn", "backend.main:app", "--host", BACKEND_HOST, "--port", str(BACKEND_PORT)],
+            [exe, "-m", "uvicorn", "backend.main:app", "--host", BACKEND_HOST, "--port", str(BACKEND_PORT), "--workers", "1"],
             cwd=str(REPO_ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
