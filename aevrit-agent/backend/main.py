@@ -34,6 +34,7 @@ from backend.automation import workflows as flow_workflows
 from backend.integrations.connect import social as social_connect
 from backend.memory import store as memory_store
 from backend.skills import manager as skills_manager
+from backend.knowledge import ingest as kb_ingest, retriever as kb_retriever, rag as kb_rag
 
 SETTINGS = get_settings()
 
@@ -1384,12 +1385,16 @@ def flow_run_now(job_name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 class MemoryEntryIn(BaseModel):
-    category: str  # approved_preference | inferred_preference | task_outcome | reusable_procedure
+    category: str
     key: str
     value: str
     provenance: str = "user"
     approved: bool | None = None
     tags: list[str] | None = None
+    confidence: float = 1.0
+    sensitivity: str = "private"
+    ttl_hours: int | None = None
+    source_doc_id: int | None = None
 
 
 class MemoryEntryUpdate(BaseModel):
@@ -1408,10 +1413,24 @@ def memory_list(category: str | None = None, search: str | None = None, limit: i
 def memory_create(req: MemoryEntryIn) -> dict[str, Any]:
     try:
         return memory_store.upsert_memory(
-            req.category, req.key, req.value, req.provenance, req.approved, req.tags
+            req.category,
+            req.key,
+            req.value,
+            req.provenance,
+            req.approved,
+            req.tags,
+            confidence=req.confidence,
+            sensitivity=req.sensitivity,
+            ttl_hours=req.ttl_hours,
+            source_doc_id=req.source_doc_id,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/memory/consolidate")
+def memory_consolidate() -> dict[str, int]:
+    return memory_store.consolidate_memories()
 
 
 @app.get("/api/memory/retrieve")
@@ -1442,6 +1461,116 @@ def memory_delete(entry_id: int) -> dict[str, Any]:
     if not memory_store.delete_memory(entry_id):
         raise HTTPException(status_code=404, detail="Memory entry not found")
     return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# Personal Knowledge Base & Grounded RAG (Phase 11)
+# ---------------------------------------------------------------------------
+
+class KnowledgeSourceIn(BaseModel):
+    path: str
+    label: str | None = None
+    sensitivity: str = "private"
+    auto_index: bool = True
+
+
+class KnowledgeExcludeIn(BaseModel):
+    excluded: bool = True
+
+
+class KnowledgeQueryIn(BaseModel):
+    query: str
+    limit: int = 5
+    synthesize_with_hermes: bool = False
+
+
+@app.get("/api/knowledge/stats")
+def knowledge_get_stats() -> dict[str, Any]:
+    return kb_ingest.knowledge_stats()
+
+
+@app.get("/api/knowledge/sources")
+def knowledge_list_sources() -> dict[str, Any]:
+    return {"sources": kb_ingest.list_sources()}
+
+
+@app.post("/api/knowledge/sources")
+def knowledge_add_source(req: KnowledgeSourceIn) -> dict[str, Any]:
+    try:
+        return kb_ingest.add_source(
+            req.path, label=req.label, sensitivity=req.sensitivity, auto_index=req.auto_index
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/knowledge/sources/{source_id}/reindex")
+def knowledge_reindex_source(source_id: int) -> dict[str, Any]:
+    try:
+        return kb_ingest.index_source(source_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.delete("/api/knowledge/sources/{source_id}")
+def knowledge_delete_source(source_id: int) -> dict[str, Any]:
+    if not kb_ingest.remove_source(source_id):
+        raise HTTPException(status_code=404, detail="Knowledge source not found")
+    return {"deleted": True}
+
+
+@app.get("/api/knowledge/documents")
+def knowledge_list_documents(
+    source_id: int | None = None, search: str | None = None, include_excluded: bool = False
+) -> dict[str, Any]:
+    return {
+        "documents": kb_ingest.list_documents(
+            source_id=source_id, search=search, include_excluded=include_excluded
+        )
+    }
+
+
+@app.get("/api/knowledge/documents/{doc_id}")
+def knowledge_get_document(doc_id: int) -> dict[str, Any]:
+    preview = kb_ingest.get_document_preview(doc_id)
+    if preview is None:
+        raise HTTPException(status_code=404, detail="Knowledge document not found")
+    return preview
+
+
+@app.post("/api/knowledge/documents/{doc_id}/exclude")
+def knowledge_exclude_document(doc_id: int, req: KnowledgeExcludeIn) -> dict[str, Any]:
+    res = kb_ingest.set_document_excluded(doc_id, req.excluded)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Knowledge document not found")
+    return res
+
+
+@app.delete("/api/knowledge/documents/{doc_id}")
+def knowledge_delete_document(doc_id: int) -> dict[str, Any]:
+    if not kb_ingest.delete_document(doc_id):
+        raise HTTPException(status_code=404, detail="Knowledge document not found")
+    return {"deleted": True}
+
+
+@app.get("/api/knowledge/search")
+def knowledge_search(
+    query: str = "",
+    limit: int = 6,
+    file_type: str | None = None,
+    source_id: int | None = None,
+    sensitivity: str | None = None,
+) -> dict[str, Any]:
+    return kb_retriever.hybrid_search(
+        query, limit=limit, file_type=file_type, source_id=source_id, sensitivity=sensitivity
+    )
+
+
+@app.post("/api/knowledge/query")
+def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
+    return kb_rag.grounded_query(
+        req.query, limit=req.limit, synthesize_with_hermes=req.synthesize_with_hermes
+    )
 
 
 # ---------------------------------------------------------------------------

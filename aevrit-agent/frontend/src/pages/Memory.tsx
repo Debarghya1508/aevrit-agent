@@ -42,6 +42,10 @@ const MEMORY_CATEGORIES = [
   { id: 'all', label: 'All Memory' },
   { id: 'approved_preference', label: 'Approved Preferences' },
   { id: 'inferred_preference', label: 'Inferred (Unapproved)' },
+  { id: 'working', label: 'Working' },
+  { id: 'episodic', label: 'Episodic' },
+  { id: 'semantic', label: 'Semantic' },
+  { id: 'procedural', label: 'Procedural' },
   { id: 'task_outcome', label: 'Task Outcomes' },
   { id: 'reusable_procedure', label: 'Reusable Procedures' },
 ] as const
@@ -51,6 +55,10 @@ interface MemoryEntry {
   category:
     | 'approved_preference'
     | 'inferred_preference'
+    | 'working'
+    | 'episodic'
+    | 'semantic'
+    | 'procedural'
     | 'task_outcome'
     | 'reusable_procedure'
   key: string

@@ -61,12 +61,27 @@ def init_db() -> None:
                 ("attempt", "INTEGER DEFAULT 1"),
                 ("trigger_type", "VARCHAR(24) DEFAULT 'scheduled'"),
             ],
+            "memory_entries": [
+                ("confidence", "FLOAT DEFAULT 1.0"),
+                ("sensitivity", "VARCHAR(24) DEFAULT 'private'"),
+                ("last_accessed_at", "DATETIME NULL"),
+                ("expires_at", "DATETIME NULL"),
+                ("source_doc_id", "INTEGER NULL"),
+                ("superseded_by", "INTEGER NULL"),
+            ],
         }
         for table, cols_to_add in migrations.items():
             existing = {c[1] for c in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
             for col_name, col_def in cols_to_add:
                 if col_name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
+
+        # FTS5 virtual table for fast local lexical retrieval over knowledge chunks
+        conn.execute(text(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5("
+            "chunk_id UNINDEXED, doc_id UNINDEXED, title, content, tokenize='porter unicode61'"
+            ")"
+        ))
 
 
 @contextmanager

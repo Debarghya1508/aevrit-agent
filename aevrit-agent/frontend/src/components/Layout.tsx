@@ -8,6 +8,7 @@ import {
   Brain,
   Briefcase,
   Calendar as CalendarIcon,
+  Database,
   Inbox,
   Kanban,
   LayoutDashboard,
@@ -39,6 +40,7 @@ export const NAV_GROUPS = [
     label: 'Intelligence',
     items: [
       { id: 'memory', label: 'Memory', icon: Brain },
+      { id: 'knowledge', label: 'Knowledge', icon: Database },
       { id: 'skills', label: 'Skills', icon: BookOpen },
     ],
   },

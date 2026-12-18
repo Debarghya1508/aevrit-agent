@@ -13,6 +13,7 @@ import Calendar from './pages/Calendar'
 import SkillsLibrary from './pages/SkillsLibrary'
 import Settings from './pages/Settings'
 import Memory from './pages/Memory'
+import Knowledge from './pages/Knowledge'
 import Flow from './pages/Flow'
 import Connect from './pages/Connect'
 
@@ -52,6 +53,7 @@ function StudioShell() {
         {page === 'settings' && <Settings />}
         {page === 'approvals' && <Approvals />}
         {page === 'memory' && <Memory />}
+        {page === 'knowledge' && <Knowledge />}
         {page === 'flow' && <Flow />}
         {page === 'connect' && <Connect />}
       </Layout>
