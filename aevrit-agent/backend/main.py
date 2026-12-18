@@ -41,6 +41,7 @@ from backend.browser_intel import service as browser_intel
 from backend.notifications import proactive as proactive_svc
 from backend.routing import capabilities as model_capabilities, router as model_router
 from backend.research import engine as deep_research
+from backend.forge import builder as forge_builder
 from backend.cognition import planner as cognition_planner, validator as cognition_validator
 
 SETTINGS = get_settings()
@@ -1935,6 +1936,63 @@ def research_export(report_id: str, fmt: str = "md") -> Any:
         if fmt == "docx":
             return FileResponse(payload, media_type=media_type, filename=f"research_{report_id[:10]}.docx")
         return PlainTextResponse(payload, media_type=media_type)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# AEVRIT FORGE — Natural-Language Workflow Builder (Phase 27)
+# ---------------------------------------------------------------------------
+
+class ForgeCompileIn(BaseModel):
+    prompt: str
+    name: str | None = None
+    workflow_id: str | None = None
+
+
+class ForgeRollbackIn(BaseModel):
+    version: int
+
+
+@app.get("/api/forge/workflows")
+def forge_list_workflows() -> dict[str, Any]:
+    return {"workflows": forge_builder.list_workflows()}
+
+
+@app.post("/api/forge/preview")
+def forge_preview(req: ForgeCompileIn) -> dict[str, Any]:
+    try:
+        spec = forge_builder.compile_natural_language(req.prompt, name=req.name)
+        dry = forge_builder.dry_run_workflow(spec)
+        return {"spec": spec.model_dump(), "dry_run": dry}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/forge/workflows")
+def forge_save(req: ForgeCompileIn) -> dict[str, Any]:
+    try:
+        return forge_builder.save_workflow(req.prompt, name=req.name, workflow_id=req.workflow_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/forge/workflows/{workflow_id}/rollback")
+def forge_rollback(workflow_id: str, req: ForgeRollbackIn) -> dict[str, Any]:
+    try:
+        return forge_builder.rollback_workflow(workflow_id, req.version)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/forge/workflows/{workflow_id}/schedule")
+def forge_schedule(workflow_id: str) -> dict[str, Any]:
+    try:
+        return forge_builder.register_in_scheduler(workflow_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

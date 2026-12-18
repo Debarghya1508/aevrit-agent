@@ -648,4 +648,29 @@ class ResearchReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ForgeWorkflow(Base):
+    """Natural-language compiled & versioned workflow (Phase 27)."""
+    __tablename__ = "forge_workflows"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    natural_language_prompt: Mapped[str] = mapped_column(Text)
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    spec_json: Mapped[dict] = mapped_column(JSON)
+    scheduled_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft")  # draft|scheduled|disabled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ForgeWorkflowVersion(Base):
+    """Version snapshot for ForgeWorkflow rollback."""
+    __tablename__ = "forge_workflow_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workflow_id: Mapped[str] = mapped_column(ForeignKey("forge_workflows.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    spec_json: Mapped[dict] = mapped_column(JSON)
+    changelog: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)
