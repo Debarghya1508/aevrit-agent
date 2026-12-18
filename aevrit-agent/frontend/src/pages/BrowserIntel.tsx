@@ -58,19 +58,25 @@ export default function BrowserIntel() {
   const [urlsText, setUrlsText] = useState('')
   const [authorized, setAuthorized] = useState(false)
   const [running, setRunning] = useState(false)
+  const [researchMode, setResearchMode] = useState<'quick' | 'technical' | 'academic' | 'comparative' | 'career' | 'extended'>('academic')
+  const [researchRunning, setResearchRunning] = useState(false)
+  const [reports, setReports] = useState<{ id: string; objective: string; mode: string; source_count: number; created_at: string | null }[]>([])
+  const [activeReport, setActiveReport] = useState<Record<string, unknown> | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const loadAll = useCallback(async () => {
     setErr(null)
     try {
-      const [pRes, tRes] = await Promise.all([
+      const [pRes, tRes, rRes] = await Promise.all([
         fetch('/api/browser/policies').then((r) => r.json()),
         fetch('/api/browser/tasks').then((r) => r.json()),
+        fetch('/api/research/reports').then((r) => r.json()).catch(() => ({ reports: [] })),
       ])
       setPolicies(pRes)
       const list: BrowserTask[] = tRes.tasks || []
       setTasks(list)
       setSelected((prev) => (prev ? list.find((t) => t.id === prev.id) || list[0] || null : list[0] || null))
+      setReports(rRes.reports || [])
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
@@ -288,6 +294,130 @@ export default function BrowserIntel() {
           )}
         </Panel>
       </div>
+
+      {/* AEVRIT DEEP RESEARCH */}
+      <Panel>
+        <PanelHeader
+          title="Deep Research Engine"
+          subtitle="Question decomposition, source authority/date checks, epistemic separation, and Markdown/DOCX export"
+          icon={<FileCheck2 className="w-4 h-4 text-[var(--accent-cyan)]" />}
+          actions={
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Research mode"
+                className={inputClass + ' text-xs'}
+                value={researchMode}
+                onChange={(e) => setResearchMode(e.target.value as typeof researchMode)}
+              >
+                <option value="quick">quick</option>
+                <option value="technical">technical</option>
+                <option value="academic">academic</option>
+                <option value="comparative">comparative</option>
+                <option value="career">career</option>
+                <option value="extended">extended</option>
+              </select>
+              <Button
+                type="button"
+                disabled={researchRunning || !objective.trim()}
+                onClick={async () => {
+                  setResearchRunning(true)
+                  setErr(null)
+                  try {
+                    const urls = urlsText
+                      .split(/\r?\n|,/)
+                      .map((u) => u.trim())
+                      .filter(Boolean)
+                    const res = await fetch('/api/research/run', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        objective: objective.trim(),
+                        mode: researchMode,
+                        urls,
+                        authorized,
+                      }),
+                    })
+                    const data = await res.json()
+                    if (!res.ok) throw new Error(data.detail || 'Deep research failed')
+                    setActiveReport(data)
+                    await loadAll()
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : String(e))
+                  } finally {
+                    setResearchRunning(false)
+                  }
+                }}
+              >
+                {researchRunning ? 'Synthesizing...' : 'Run Deep Research'}
+              </Button>
+            </div>
+          }
+        />
+        <div className="p-4 space-y-3">
+          {activeReport && (
+            <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[var(--accent-cyan)]">
+                  Report {String(activeReport.id || '').slice(0, 10)} • {String(activeReport.mode || '')}
+                </span>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={`/api/research/reports/${String(activeReport.id)}/export?fmt=md`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-[11px] text-[var(--accent-cyan)] hover:underline"
+                  >
+                    Export MD
+                  </a>
+                  <a
+                    href={`/api/research/reports/${String(activeReport.id)}/export?fmt=docx`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-[11px] text-[var(--accent-cyan)] hover:underline"
+                  >
+                    Export DOCX
+                  </a>
+                </div>
+              </div>
+              <pre className="text-[11px] font-mono text-[var(--text-secondary)] whitespace-pre-wrap max-h-60 overflow-y-auto">
+                {String(activeReport.report_markdown || '')}
+              </pre>
+            </div>
+          )}
+          {reports.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded">
+              {reports.slice(0, 5).map((r) => (
+                <div key={r.id} className="p-2.5 text-xs flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[var(--text-primary)] truncate">{r.objective}</div>
+                    <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                      {r.mode} • {r.source_count} sources
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`/api/research/reports/${r.id}/export?fmt=md`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] font-mono text-[var(--accent-cyan)] hover:underline"
+                    >
+                      MD
+                    </a>
+                    <a
+                      href={`/api/research/reports/${r.id}/export?fmt=docx`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] font-mono text-[var(--accent-cyan)] hover:underline"
+                    >
+                      DOCX
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Panel>
     </div>
   )
 }

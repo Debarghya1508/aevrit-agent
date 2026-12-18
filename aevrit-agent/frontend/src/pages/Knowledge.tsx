@@ -78,6 +78,10 @@ interface RagResponse {
   answer: string
   citations: Citation[]
   insufficient_evidence: boolean
+  abstained?: boolean
+  intent?: string
+  contradictions?: string[]
+  claim_verification?: { claims_with_citations: number; verified_claims: number; all_citations_valid: boolean }
   retried: boolean
   privacy_blocked: boolean
   synthesized_by?: string
@@ -116,19 +120,22 @@ export default function Knowledge() {
   // Preview inspector
   const [previewDoc, setPreviewDoc] = useState<KnowledgeDocument | null>(null)
   const [previewChunks, setPreviewChunks] = useState<KnowledgeChunkPreview[]>([])
+  const [vaultAudit, setVaultAudit] = useState<{ dpapi_available?: boolean; allow_cloud_processing?: boolean; pipelines_enforced?: string[] } | null>(null)
 
   const loadAll = useCallback(async () => {
     setLoading(true)
     setErr(null)
     try {
-      const [stRes, srcRes, docRes] = await Promise.all([
+      const [stRes, srcRes, docRes, vRes] = await Promise.all([
         fetch('/api/knowledge/stats').then((r) => r.json()),
         fetch('/api/knowledge/sources').then((r) => r.json()),
         fetch(`/api/knowledge/documents?include_excluded=true${docSearch ? `&search=${encodeURIComponent(docSearch)}` : ''}`).then((r) => r.json()),
+        fetch('/api/vault/audit').then((r) => r.json()).catch(() => null),
       ])
       setStats(stRes)
       setSources(srcRes.sources || [])
       setDocs(docRes.documents || [])
+      setVaultAudit(vRes)
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -308,12 +315,17 @@ export default function Knowledge() {
           <div className="px-4 pb-4 space-y-3 border-t border-[var(--border-subtle)] pt-3">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-mono">
               <span>
-                {ragResult.insufficient_evidence ? 'INSUFFICIENT EVIDENCE' : 'GROUNDED RESULT'}
+                {ragResult.insufficient_evidence ? 'ABSTAINED (INSUFFICIENT EVIDENCE)' : 'GROUNDED RESULT'}
+                {ragResult.intent ? ` • ${ragResult.intent}` : ''}
                 {ragResult.retried ? ' • RETRIED' : ''}
+                {ragResult.claim_verification ? ` • CITATIONS ${ragResult.claim_verification.verified_claims}/${ragResult.claim_verification.claims_with_citations}` : ''}
                 {ragResult.privacy_blocked ? ' • CLOUD BLOCKED (LOCAL ONLY)' : ''}
               </span>
               <span>{ragResult.latency_ms} ms</span>
             </div>
+            {ragResult.contradictions && ragResult.contradictions.length > 0 && (
+              <Banner tone="warn">{ragResult.contradictions.join(' ')}</Banner>
+            )}
             <div className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed bg-[var(--surface-base)] p-3 border border-[var(--border-subtle)] rounded">
               {ragResult.answer}
             </div>
@@ -538,6 +550,17 @@ export default function Knowledge() {
           )}
         </Panel>
       </div>
+
+      {vaultAudit && (
+        <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[var(--text-secondary)]">
+          <span>
+            AEVRIT VAULT: DPAPI={String(vaultAudit.dpapi_available)} • Cloud Processing={String(vaultAudit.allow_cloud_processing)}
+          </span>
+          <span className="text-[var(--text-muted)]">
+            Protected pipelines: {(vaultAudit.pipelines_enforced || []).length}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

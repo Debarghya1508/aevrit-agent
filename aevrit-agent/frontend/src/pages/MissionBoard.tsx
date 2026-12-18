@@ -52,6 +52,8 @@ interface TaskPlan {
   max_replans?: number
   replan_history?: { revision: number; reason: string; timestamp: string }[]
   artifacts?: Record<string, unknown>[]
+  goal_contract?: { required_deliverables?: string[]; optional_deliverables?: string[] }
+  verification?: { verified?: boolean; verified_deliverables?: string[]; missing_deliverables?: string[]; checked_at?: string }
   error: string | null
   created_at: string | null
   steps?: TaskStep[]
@@ -62,7 +64,7 @@ const SAMPLE_GOAL = 'Prepare AI/ML internship shortlist, verify profile evidence
 function toneForStatus(status: string): 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' {
   if (status === 'succeeded') return 'ok'
   if (status === 'running' || status === 'planning') return 'accent'
-  if (status === 'waiting' || status === 'approval_required' || status === 'interrupted') return 'warn'
+  if (status === 'waiting' || status === 'approval_required' || status === 'interrupted' || status === 'partially_completed') return 'warn'
   if (status === 'failed' || status === 'cancelled') return 'danger'
   return 'neutral'
 }
@@ -319,6 +321,27 @@ export default function MissionBoard() {
               </div>
 
               {selected.error && <Banner tone="error">{selected.error}</Banner>}
+
+              {selected.verification && (
+                <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono uppercase text-[11px] text-[var(--accent-cyan)]">
+                      GoalContract Verification
+                    </span>
+                    <StatusBadge tone={selected.verification.verified ? 'ok' : 'warn'}>
+                      {selected.verification.verified ? 'all deliverables verified' : 'incomplete deliverables'}
+                    </StatusBadge>
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    Verified: {(selected.verification.verified_deliverables || []).join(', ') || 'none'}
+                  </div>
+                  {selected.verification.missing_deliverables && selected.verification.missing_deliverables.length > 0 && (
+                    <div className="font-mono text-[11px] text-[var(--status-warn)]">
+                      Missing: {selected.verification.missing_deliverables.join(', ')}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {selected.artifacts && selected.artifacts.length > 0 && (
                 <div className="p-3 border border-[var(--border-subtle)] rounded bg-[var(--surface-base)] space-y-2">

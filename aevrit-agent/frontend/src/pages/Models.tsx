@@ -50,17 +50,23 @@ export default function Models() {
   const [sensitivity, setSensitivity] = useState<'public' | 'private' | 'restricted'>('private')
   const [lastDecision, setLastDecision] = useState<RouteLog | null>(null)
   const [evaluating, setEvaluating] = useState(false)
+  const [capabilities, setCapabilities] = useState<Record<string, Record<string, unknown>>>({})
+  const [benchTarget, setBenchTarget] = useState('qwen2.5:3b-instruct-q4_K_M')
+  const [benchOutput, setBenchOutput] = useState<Record<string, unknown> | null>(null)
+  const [benchmarking, setBenchmarking] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   const loadAll = useCallback(async () => {
     setErr(null)
     try {
-      const [pRes, lRes] = await Promise.all([
+      const [pRes, lRes, cRes] = await Promise.all([
         fetch('/api/routing/providers').then((r) => r.json()),
         fetch('/api/routing/logs').then((r) => r.json()),
+        fetch('/api/routing/capabilities').then((r) => r.json()),
       ])
       setStatus(pRes)
       setLogs(lRes.logs || [])
+      setCapabilities(cRes.capabilities || {})
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
@@ -246,6 +252,71 @@ export default function Models() {
           )}
         </Panel>
       </div>
+
+      {/* INFERENCE Capability Registry & Live Local Probe */}
+      <Panel>
+        <PanelHeader
+          title="Provider Capability Registry & Local RTX 3050 Benchmark"
+          subtitle="Tool support, structured JSON, context limits, and live Ollama availability probe"
+          icon={<Cpu className="w-4 h-4 text-[var(--accent-cyan)]" />}
+          actions={
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Local benchmark model"
+                className={inputClass + ' text-xs'}
+                value={benchTarget}
+                onChange={(e) => setBenchTarget(e.target.value)}
+              >
+                <option value="qwen2.5:3b-instruct-q4_K_M">qwen2.5:3b-instruct-q4_K_M</option>
+                <option value="llama3.2:3b-instruct-q4_K_M">llama3.2:3b-instruct-q4_K_M</option>
+                <option value="phi3:mini-4k-instruct-q4">phi3:mini-4k-instruct-q4</option>
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={benchmarking}
+                onClick={async () => {
+                  setBenchmarking(true)
+                  try {
+                    const res = await fetch('/api/routing/benchmark', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ model: benchTarget }),
+                    })
+                    setBenchOutput(await res.json())
+                  } finally {
+                    setBenchmarking(false)
+                  }
+                }}
+              >
+                {benchmarking ? 'Probing...' : 'Probe Local Ollama'}
+              </Button>
+            </div>
+          }
+        />
+        <div className="p-4 space-y-3">
+          {benchOutput && (
+            <pre className="text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--surface-base)] p-3 rounded border border-[var(--border-subtle)] overflow-x-auto">
+              {JSON.stringify(benchOutput, null, 2)}
+            </pre>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+            {Object.entries(capabilities).map(([name, cap]) => (
+              <div key={name} className="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[var(--text-primary)] truncate">{name}</span>
+                  <StatusBadge tone={cap.fits_rtx3050_6gb ? 'ok' : 'danger'}>
+                    {cap.fits_rtx3050_6gb ? `${String(cap.est_vram_gb)}GB` : `${String(cap.est_vram_gb)}GB >5GB`}
+                  </StatusBadge>
+                </div>
+                <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                  {String(cap.privacy_tier)} • tools:{String(cap.supports_tools)} • json:{String(cap.supports_structured_json)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Panel>
     </div>
   )
 }
