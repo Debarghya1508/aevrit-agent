@@ -5,13 +5,22 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.core import agent_service, hermes_client
 from backend.core.hermes_client import HermesResult
-from backend.database.models import AgentRun, ChatSession
+from backend.database.models import AgentRun, AgentRunEvent, ChatSession
 from backend.database.session import init_db, session_scope
 from backend.main import app
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_agent_runs():
+    yield
+    with session_scope() as db:
+        db.query(AgentRunEvent).delete()
+        db.query(AgentRun).delete()
 
 
 def _parse_sse(text: str) -> list[dict]:

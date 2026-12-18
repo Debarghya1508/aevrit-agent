@@ -84,3 +84,19 @@ cd frontend; npm.cmd run build
 ## Upstream Attribution & License
 
 MIT License — see [LICENSE](LICENSE). Built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research without modifying Hermes core.
+
+
+## AEVRIT 2.0 — Autonomous Personal Intelligence System
+
+AEVRIT 2.0 extends the core assistant with:
+- **Real-Time Agent Execution (Phase 10)**: SSE streaming (`hermes --format stream-json`), cancellation, reconnect replay, and startup recovery.
+- **Personal Knowledge Base & Advanced Memory (Phase 11)**: Local incremental indexing (`.pdf`, `.docx`, `.md`, `.txt`, `.csv`, code), SQLite FTS5 + 128-dim vector hybrid RAG with citations, and `working`/`episodic`/`semantic`/`procedural` memory.
+- **Multi-Agent Intelligence (Phase 12)**: 6 logical specialist agents (`PRIME`, `CAREER`, `COMM`, `RESEARCH`, `FLOW`, `WATCH`) with bounded parallel delegation and tool-permission guards.
+- **Autonomous Task Planning (Phase 13)**: DAG planner with cycle detection, execution budgets, persistent checkpoints, and non-idempotent restart guards (**Mission Board**).
+- **Browser Intelligence (Phase 14)**: Authorized read-only research with SSRF protection, domain allowlists, CAPTCHA halting, and audit logs.
+- **Proactive Intelligence (Phase 15)**: Deduplicated notifications, restart watermarks, deterministic daily briefing, and Top-Bar Notification Drawer.
+- **Adaptive Learning & Skill Optimization (Phase 16)**: Governed skill evaluation metrics and before/after version comparison.
+- **Intelligent Model Routing (Phase 17)**: Deterministic-first, privacy-first, RTX 3050 6GB qualification, and safe refusal.
+- **Native Desktop Experience (Phase 18)**: Single-instance Edge WebView2 + System Tray app (`.\.venv\Scripts\python.exe -m desktop.aevrit_desktop`) and Desktop shortcut installer (`scripts\install_desktop_shortcut.py`).
+
+See [AEVRIT_V2_QUALIFICATION_REPORT.md](AEVRIT_V2_QUALIFICATION_REPORT.md) and `docs/` for architecture, security, privacy, and performance details.

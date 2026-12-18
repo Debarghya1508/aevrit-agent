@@ -216,6 +216,8 @@ def ensure_default_skills() -> list[str]:
                 )
                 session.add(rec)
                 session.flush()
+                if slug not in created:
+                    created.append(slug)
                 session.add(SkillVersion(
                     skill_id=rec.id,
                     version=1,

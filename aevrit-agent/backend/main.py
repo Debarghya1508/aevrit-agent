@@ -925,24 +925,6 @@ def career_discover_internships(req: InternshipSearchIn) -> dict[str, Any]:
     return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs)}
 
 
-class LinkedInConnectIn(BaseModel):
-    text: str
-
-
-@app.post("/api/connect/linkedin/post")
-def linkedin_post(req: LinkedInConnectIn, request: Request) -> dict[str, Any]:
-    """Create a LinkedIn member post — requires human session + PUBLISHES_ENABLED (disabled by default)."""
-    if not PUBLISHES_ENABLED:
-        raise HTTPException(status_code=403, detail="LinkedIn publishing disabled (PUBLISHES_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.linkedin_create_post(req.text)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"LinkedIn post failed: {e}")
-
-
 # ---------------------------------------------------------------------------
 # Career Feedback Loop — adjust ranking weights from human feedback (A13)
 # ---------------------------------------------------------------------------
