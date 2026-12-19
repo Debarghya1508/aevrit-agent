@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Desktop reopening: a second launcher invocation now requests restoration of the existing window; isolated tests cover the single-instance path.
+
 > Desktop icon preservation: the launcher creates missing icon files without overwriting existing assets; isolated tests cover both cases.
 
 > NEXUS Knowledge vertical slice: synthetic browser verification covered local search, PRIME, Mission Board, disable denials and state after restart. Single-worker and same-user limitations remain; see `AEVRIT_NEXUS_KNOWLEDGE_QUALIFICATION.md`.

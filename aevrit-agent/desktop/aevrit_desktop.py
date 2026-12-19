@@ -43,6 +43,26 @@ def acquire_single_instance_mutex() -> int | None:
     return int(handle)
 
 
+def restore_existing_window() -> bool:
+    """Bring the existing desktop window back when the shortcut is launched again."""
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        hwnd = user32.FindWindowW(None, "AEVRIT Studio — Personal Intelligence OS")
+        if not hwnd:
+            return False
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE works for hidden and minimized windows.
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
 def is_startup_enabled() -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_READ) as key:
@@ -156,7 +176,7 @@ class BackendSupervisor:
 def run_desktop_app() -> int:
     mutex = acquire_single_instance_mutex()
     if mutex is None:
-        # Another AEVRIT Studio instance is already running
+        restore_existing_window()
         return 0
 
     import pystray
