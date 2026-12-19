@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> Calendar draft controls reflect the existing server-provided write gate and remain disabled when it is unavailable or off.
+
 > Knowledge citations open the existing local document preview and move focus to it.
 
 > Gmail batch retrieval uses its discovery-provided endpoint and labels partially retrieved message lists.

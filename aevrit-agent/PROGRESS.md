@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Calendar draft controls now disable the write action when the existing write gate is off; an isolated synthetic draft verified the disabled state.
+
 > Knowledge citations can open the existing document preview; an isolated synthetic browser check verified preview visibility and keyboard focus.
 
 > Gmail batch retrieval now uses the service-provided endpoint and exposes partial results rather than hiding successful messages.

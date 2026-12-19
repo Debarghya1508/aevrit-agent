@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Keep Calendar writes disabled and continue qualifying read-only events and local draft workflows.
+
 > Knowledge citation preview is available; complete remaining live source and accessibility checks.
 
 > Gmail batch and partial Inbox results have regression coverage; complete live provider and desktop qualification separately.

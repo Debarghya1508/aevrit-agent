@@ -272,7 +272,7 @@ export default function Calendar() {
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
             <ShieldAlert size={13} />
-            Live Calendar writes: {status?.writes_enabled ? 'enabled' : 'disabled (CALENDAR_WRITES_ENABLED=False)'}
+            Live Calendar writes: {status ? (status.writes_enabled ? 'enabled' : 'disabled') : 'status unavailable'}
           </span>
         </div>
       </Banner>
@@ -513,6 +513,8 @@ export default function Calendar() {
                           variant="ghost"
                           size="sm"
                           onClick={() => void handleTryWrite(d.id)}
+                          disabled={!status?.writes_enabled}
+                          title={status?.writes_enabled ? undefined : 'Calendar writes are disabled. Export the draft as an .ics file instead.'}
                           className="text-amber-300"
                         >
                           Approve & Write
