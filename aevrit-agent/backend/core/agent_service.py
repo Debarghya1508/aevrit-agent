@@ -4,6 +4,7 @@ Manages chat sessions in SQLite, invokes Hermes via the controlled
 subprocess adapter, persists messages and tracks status.
 """
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -79,7 +80,11 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
     # Deterministic brief tool: route briefing intents before any engine choice.
     from backend.brief.tool import build_brief, is_brief_request, render_brief_text
     if is_brief_request(message):
+        if get_session(session_id) is None:
+            raise AgentServiceError(f"Session {session_id} not found")
+        started = time.monotonic()
         brief = build_brief()
+        duration_ms = int((time.monotonic() - started) * 1000)
         with session_scope() as session:
             cs = session.get(ChatSession, session_id)
             if cs is None:
@@ -88,7 +93,7 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
                 session_id=session_id,
                 role="assistant",
                 content=render_brief_text(brief),
-                duration_ms=0,
+                duration_ms=duration_ms,
                 meta={"brief": brief},
                 created_at=datetime.now(timezone.utc),
             )
@@ -219,7 +224,11 @@ def start_run(
     # Deterministic brief tool (fast path): no engine, no LLM guessing.
     from backend.brief.tool import build_brief, is_brief_request, render_brief_text
     if is_brief_request(message):
+        if get_session(session_id) is None:
+            raise AgentServiceError(f"Session {session_id} not found")
+        started = time.monotonic()
         brief = build_brief()
+        duration_ms = int((time.monotonic() - started) * 1000)
         run_id = uuid.uuid4().hex
         now = datetime.now(timezone.utc)
         with session_scope() as session:
@@ -229,7 +238,7 @@ def start_run(
             session.add(ChatMessage(session_id=session_id, role="user", content=message, created_at=now))
             reply = ChatMessage(
                 session_id=session_id, role="assistant",
-                content=render_brief_text(brief), duration_ms=0,
+                content=render_brief_text(brief), duration_ms=duration_ms,
                 meta={"brief": brief}, created_at=now,
             )
             session.add(reply)
@@ -237,7 +246,7 @@ def start_run(
             run = AgentRun(
                 id=run_id, session_id=session_id, user_message=message,
                 status="completed", model="deterministic:brief",
-                assistant_message_id=reply.id, duration_ms=0,
+                assistant_message_id=reply.id, duration_ms=duration_ms,
                 created_at=now, started_at=now, finished_at=now,
             )
             session.add(run)
@@ -248,7 +257,7 @@ def start_run(
             session.add(AgentRunEvent(run_id=run_id, seq=2, event_type="brief_ready",
                                       payload={"brief": brief}, created_at=now))
             session.add(AgentRunEvent(run_id=run_id, seq=3, event_type="run_completed",
-                                      payload={"run_id": run_id, "duration_ms": 0,
+                                      payload={"run_id": run_id, "duration_ms": duration_ms,
                                                "engine": "deterministic_brief"},
                                       created_at=now))
             cs.updated_at = now

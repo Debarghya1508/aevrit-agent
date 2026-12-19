@@ -235,10 +235,10 @@ export default function Overview({
                   variant="ghost"
                   size="sm"
                   onClick={() =>
-                    onLaunchPrompt('Summarize my recent emails and highlight urgent deadlines.')
+                    onLaunchPrompt('Give me my brief')
                   }
                 >
-                  Brief Inbox
+                  Give me my brief
                 </Button>
                 <Button
                   variant="ghost"

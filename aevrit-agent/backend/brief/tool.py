@@ -11,8 +11,12 @@ model guessing intent.
 from __future__ import annotations
 
 import re
+import queue
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------------------
 # Deterministic intent router
@@ -22,7 +26,8 @@ _BRIEF_RE = re.compile(
     r"\b(brief|briefing|summary|summaries|inbox|mailbox|mail|emails?|"
     r"messages?|notifications?|unread|updates?)\b"
     r"|what did i miss|did i miss|catch me up|update me\b|my day\b"
-    r"|whats new|what's new|good morning|good evening",
+    r"|whats new|what's new|good morning|good evening|needs my attention"
+    r"|summarize my recent communications",
     re.IGNORECASE,
 )
 
@@ -52,24 +57,52 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _calendar_source_url(value: Any) -> str | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme == "https" and parsed.hostname == "calendar.google.com" and not parsed.username and not parsed.password:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
 def _mail_section() -> dict[str, Any]:
     from backend.comm import intelligence as comm_intel
+    from backend.integrations.gmail import service as gmail_service
 
+    failed_count = 0
     try:
-        overview = comm_intel.unified_comm_overview(limit=30)
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "error": str(exc)[:200], "items": []}
+        messages, next_page = gmail_service.list_messages(max_results=20)
+    except gmail_service.GmailNotAuthorized:
+        return {"status": "disconnected", "blocker": "Connect Gmail to see recent messages."}
+    except gmail_service.GmailPartialFetchError as exc:
+        messages, next_page, failed_count = exc.messages, exc.next_page_token, exc.failed_count
+        if not messages:
+            return {"status": "error", "error": "Gmail message details could not be retrieved. Please retry."}
+    except Exception:  # noqa: BLE001
+        return {"status": "error", "error": "Gmail could not be read. Check the connection and try again."}
 
-    gmail_items = [i for i in overview.get("items", []) if i.get("platform") == "gmail"]
-    categories = overview.get("category_counts", {})
+    gmail_items = []
+    categories: dict[str, int] = {}
+    for message in messages:
+        cls = comm_intel.classify_message(subject=message.subject or "", sender=message.from_addr or "")
+        categories[cls["category"]] = categories.get(cls["category"], 0) + 1
+        gmail_items.append({"id": message.id, "sender": message.from_addr,
+                            "thread_id": message.thread_id,
+                            "title": message.subject or "(no subject)",
+                            "category": cls["category"], "priority": cls["priority"],
+                            "timestamp": message.internal_date.isoformat() if message.internal_date else None})
+    gmail_items.sort(key=lambda item: item["timestamp"] or "", reverse=True)
     return {
         "status": "ok" if gmail_items else "empty",
         "count": len(gmail_items),
-        "important_count": len(overview.get("important_items", [])),
+        "important_count": sum(1 for item in gmail_items if item["priority"] >= 70),
         "categories": categories,
         "top": gmail_items[:5],
-        "last_synced": next((i.get("timestamp") for i in gmail_items if i.get("timestamp")), None),
-        "note": "Cached Gmail metadata (last sync). Use Sync now for live fetch.",
+        "note": "Recent Gmail metadata fetched for this brief (up to 20 messages)." + (f" Partial results: {failed_count} message(s) could not be loaded." if failed_count else "") + (" More messages are available in Gmail." if next_page else ""),
     }
 
 
@@ -93,12 +126,11 @@ def _linkedin_section() -> dict[str, Any]:
         "account": st.get("account"),
         "scopes": scopes,
         "can_publish": bool(st.get("has_publish_scope")),
-        # Honest capability statement — the official API exposes only these.
         "api_limits": (
-            "Official LinkedIn API exposes your own profile and posting only; "
-            "connection lists, other members' feeds and messaging are not available."
+            "This integration verified account profile access. It does not provide "
+            "an inbox, notifications, job search, or an activity feed."
         ),
-        "note": "No LinkedIn activity feed is available via the official API.",
+        "note": "Posting requires separate permission and remains subject to application write restrictions.",
     }
 
 
@@ -109,8 +141,8 @@ def _whatsapp_section() -> dict[str, Any]:
     try:
         convos = social_connect.inbound_store.list_conversations(limit=10)
         recent = social_connect.inbound_store.recent(limit=10)
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "error": str(exc)[:200]}
+    except Exception:  # noqa: BLE001
+        return {"status": "error", "error": "Stored WhatsApp messages could not be read."}
 
     webhook = {"connected": False, "status": "unknown"}
     try:
@@ -143,6 +175,7 @@ def _whatsapp_section() -> dict[str, Any]:
     return {
         "status": "ok" if recent else "empty",
         "webhook": {"status": webhook.get("status"), "connected": bool(webhook.get("connected"))},
+        "note": f"Stored WhatsApp Business messages. Account status: {webhook.get('status', 'unknown')}; webhook reachability is not verified.",
         "conversations": [
             {"from": c.get("wa_from"), "name": c.get("profile_name"),
              "messages": c.get("message_count"), "last": str(c.get("last_received_at") or "")}
@@ -158,19 +191,23 @@ def _calendar_section() -> dict[str, Any]:
     try:
         res = calendar_service.list_upcoming_events(days=2)
         events = res.get("events") or []
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "error": str(exc)[:200]}
+    except calendar_service.CalendarNotAuthorized:
+        return {"status": "disconnected", "blocker": "Connect Google Calendar to see upcoming events."}
+    except Exception:  # noqa: BLE001
+        return {"status": "error", "error": "Calendar could not be read. Check the connection and try again."}
 
     if not events:
         return {"status": "empty", "count": 0,
-                "note": "No calendar events in the next 2 days."}
+                "note": "No calendar events in the next 2 days. Results may be cached for up to 30 seconds."}
     return {
         "status": "ok",
         "count": len(events),
+        "note": "Calendar results may be cached for up to 30 seconds.",
         "events": [
             {"summary": e.get("summary") or "(untitled)",
-             "start": str((e.get("start") or {}).get("dateTime") or (e.get("start") or {}).get("date") or ""),
-             "end": str((e.get("end") or {}).get("dateTime") or "")}
+             "start": str(e.get("start") or ""),
+             "end": str(e.get("end") or ""),
+             "source_url": _calendar_source_url(e.get("html_link"))}
             for e in events[:5]
         ],
     }
@@ -179,58 +216,53 @@ def _calendar_section() -> dict[str, Any]:
 def _deadlines_section() -> dict[str, Any]:
     from sqlalchemy import select
 
-    from backend.database.models import Opportunity
+    from backend.database.models import Application, Opportunity
     from backend.database.session import session_scope
 
     try:
         with session_scope() as session:
             rows = session.execute(
                 select(Opportunity)
-                .where(Opportunity.deadline.is_not(None))
+                .where(Opportunity.deadline.is_not(None), Opportunity.deadline >= datetime.now(timezone.utc),
+                       Opportunity.source != "synthetic_fixture")
                 .order_by(Opportunity.deadline.asc())
                 .limit(5)
             ).scalars().all()
+            follow_ups = session.execute(
+                select(Application, Opportunity)
+                .join(Opportunity, Application.opportunity_id == Opportunity.id)
+                .where(Application.follow_up_at.is_not(None),
+                       Opportunity.source != "synthetic_fixture")
+                .order_by(Application.follow_up_at.asc()).limit(5)
+            ).all()
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "error": str(exc)[:200]}
 
-    if not rows:
+    if not rows and not follow_ups:
         return {"status": "empty", "count": 0}
+    items = [
+        {"id": o.id, "title": o.title, "company": o.company,
+         "deadline": o.deadline.isoformat() if o.deadline else None,
+         "source": o.source, "kind": "deadline"}
+        for o in rows
+    ] + [
+        {"id": a.id, "title": o.title, "company": o.company,
+         "deadline": a.follow_up_at.isoformat() if a.follow_up_at else None,
+         "source": o.source, "kind": "follow-up"}
+        for a, o in follow_ups
+    ]
+    items.sort(key=lambda item: item["deadline"] or "")
     return {
         "status": "ok",
-        "count": len(rows),
-        "items": [
-            {"id": o.id, "title": o.title, "company": o.company,
-             "deadline": o.deadline.isoformat() if o.deadline else None,
-             "source": o.source}
-            for o in rows
-        ],
+        "count": len(items),
+        "items": items[:5],
     }
 
 
 def _approvals_section() -> dict[str, Any]:
-    from sqlalchemy import select
-
-    from backend.database.models import Approval
-    from backend.database.session import session_scope
-
-    try:
-        with session_scope() as session:
-            rows = session.execute(
-                select(Approval).where(Approval.status == "pending")
-                .order_by(Approval.created_at.desc()).limit(10)
-            ).scalars().all()
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "error": str(exc)[:200]}
-
-    return {
-        "status": "ok",
-        "count": len(rows),
-        "items": [
-            {"id": a.id, "action_type": a.action_type,
-             "recipient": a.recipient, "created_at": a.created_at.isoformat() if a.created_at else None}
-            for a in rows
-        ],
-    }
+    # Agent runs do not carry the Approval Centre session. Reading the table
+    # here would bypass the access check applied to the approval API.
+    return {"status": "error", "error": "Open Approval Centre to check pending approvals."}
 
 
 SECTION_BUILDERS: dict[str, Any] = {
@@ -243,6 +275,9 @@ SECTION_BUILDERS: dict[str, Any] = {
 }
 
 DEFAULT_SECTIONS = ("mail", "linkedin", "whatsapp", "calendar", "deadlines", "approvals")
+_SOURCE_SLOTS = threading.BoundedSemaphore(6)
+_SOURCE_BUSY = {name: threading.BoundedSemaphore(1) for name in DEFAULT_SECTIONS}
+_SOURCE_TIMEOUT_SECONDS = 8.0
 
 
 def build_brief(sections: list[str] | None = None) -> dict[str, Any]:
@@ -253,8 +288,48 @@ def build_brief(sections: list[str] | None = None) -> dict[str, Any]:
         "generated_at": _now_iso(),
         "sections": {},
     }
-    for name in wanted:
-        out["sections"][name] = SECTION_BUILDERS[name]()
+    # Daemon workers allow a slow provider to time out without holding up the
+    # other sources. A process-wide limit prevents repeated requests from
+    # accumulating an unbounded number of stuck provider calls.
+    results: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
+    pending: set[str] = set()
+
+    def collect(name: str) -> None:
+        try:
+            result = SECTION_BUILDERS[name]()
+        except Exception:  # noqa: BLE001 - never expose provider details
+            result = {"status": "error", "error": "Source unavailable. Try again later."}
+        finally:
+            _SOURCE_BUSY[name].release()
+            _SOURCE_SLOTS.release()
+        results.put((name, result))
+
+    for name in dict.fromkeys(wanted):
+        if not _SOURCE_BUSY[name].acquire(blocking=False):
+            out["sections"][name] = {"status": "error", "error": "Source is busy. Try again later."}
+            continue
+        if not _SOURCE_SLOTS.acquire(blocking=False):
+            _SOURCE_BUSY[name].release()
+            out["sections"][name] = {"status": "error", "error": "Source is busy. Try again later."}
+            continue
+        pending.add(name)
+        threading.Thread(target=collect, args=(name,), daemon=True, name=f"brief-{name}").start()
+
+    deadline = time.monotonic() + _SOURCE_TIMEOUT_SECONDS
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            name, result = results.get(timeout=remaining)
+        except queue.Empty:
+            break
+        if name in pending:
+            out["sections"][name] = result
+            pending.remove(name)
+    for name in pending:
+        out["sections"][name] = {"status": "error", "error": "Source timed out. Try again later."}
+    out["sections"] = {name: out["sections"][name] for name in dict.fromkeys(wanted)}
     return out
 
 
@@ -270,7 +345,7 @@ def render_brief_text(brief: dict[str, Any]) -> str:
         for t in mail.get("top", [])[:5]:
             lines.append(f"  • [{t.get('category')}] {t.get('sender')}: {t.get('title')}")
     elif mail.get("status") == "empty":
-        lines.append("MAIL — no cached email data yet. Use Sync now.")
+        lines.append("MAIL — no recent messages returned by Gmail.")
     else:
         lines.append(f"MAIL — unavailable ({mail.get('error', 'disconnected')})")
     lines.append("")
@@ -289,13 +364,13 @@ def render_brief_text(brief: dict[str, Any]) -> str:
     wa = s.get("whatsapp", {})
     if wa.get("status") == "ok":
         web = (wa.get("webhook") or {}).get("status", "unknown")
-        lines.append(f"WHATSAPP — webhook {web}; {len(wa.get('conversations', []))} conversation(s)")
+        lines.append(f"WHATSAPP — account status {web}; webhook reachability unknown; {len(wa.get('conversations', []))} stored conversation(s)")
         for m in wa.get("recent", [])[:5]:
             lines.append(f"  • [{m.get('category')}] {m.get('from')}: {m.get('preview')}")
     elif wa.get("status") == "empty":
-        lines.append("WHATSAPP — connected, but no messages received yet.")
+        lines.append("WHATSAPP — no stored messages; webhook reachability is unknown.")
     elif wa.get("status") == "disconnected":
-        lines.append("WHATSAPP — webhook not connected (token expired or not set). Stored messages only.")
+        lines.append("WHATSAPP — account not connected; webhook reachability unknown.")
     else:
         lines.append(f"WHATSAPP — unavailable ({wa.get('error', 'unknown')})")
     lines.append("")
@@ -313,9 +388,9 @@ def render_brief_text(brief: dict[str, Any]) -> str:
 
     dl = s.get("deadlines", {})
     if dl.get("status") == "ok":
-        lines.append(f"DEADLINES — {dl.get('count', 0)} upcoming")
+        lines.append(f"DEADLINES AND FOLLOW-UPS — {dl.get('count', 0)} tracked")
         for d in dl.get("items", [])[:5]:
-            lines.append(f"  • {(d.get('deadline') or '')[:10]} {d.get('company')}: {d.get('title')}")
+            lines.append(f"  • {(d.get('deadline') or '')[:10]} {d.get('kind', 'deadline')} — {d.get('company')}: {d.get('title')}")
     elif dl.get("status") == "empty":
         lines.append("DEADLINES — none tracked.")
     else:
@@ -334,5 +409,5 @@ def render_brief_text(brief: dict[str, Any]) -> str:
         lines.append(f"APPROVALS — unavailable ({ap.get('error', 'unknown')})")
 
     lines.append("")
-    lines.append(f"Synced: {brief.get('generated_at', '')[:19]}Z (deterministic — real data only, no model guessing)")
+    lines.append(f"Synced: brief generated {brief.get('generated_at', '')[:19]}Z; individual source freshness varies.")
     return "\n".join(lines)

@@ -49,6 +49,10 @@ interface BriefItem {
   category?: string
   preview?: string
   timestamp?: string | null
+  received_at?: string | null
+  thread_id?: string
+  source_url?: string | null
+  kind?: string
   deadline?: string | null
   action_type?: string
   recipient?: string
@@ -161,13 +165,13 @@ const SECTION_LABELS: Record<string, string> = {
 }
 
 function SectionStateBadge({ s }: { s: BriefSection }) {
-  if (s.status === 'ok') return <StatusBadge tone="ok">live</StatusBadge>
+  if (s.status === 'ok') return <StatusBadge tone="ok">available</StatusBadge>
   if (s.status === 'empty') return <StatusBadge tone="neutral">empty</StatusBadge>
   if (s.status === 'disconnected') return <StatusBadge tone="warn">not connected</StatusBadge>
   return <StatusBadge tone="danger">error</StatusBadge>
 }
 
-function BriefCard({ brief, onNavigate }: { brief: BriefData; onNavigate?: (page: string) => void }) {
+function BriefCard({ brief, onNavigate, onRefresh, refreshing }: { brief: BriefData; onNavigate?: (page: string) => void; onRefresh?: () => void; refreshing?: boolean }) {
   const sections = brief.sections || {}
   const deepLink: Record<string, string> = {
     mail: 'inbox',
@@ -181,9 +185,12 @@ function BriefCard({ brief, onNavigate }: { brief: BriefData; onNavigate?: (page
     <div className="my-2 overflow-hidden rounded border border-slate-200/12 bg-[#080B10]">
       <div className="flex items-center justify-between border-b border-slate-200/8 px-3 py-2">
         <span className="aevrit-label text-[#71DFFF]">Command Centre Brief</span>
-        <span className="font-mono-tech text-[10px] text-[#647182] tabular-nums">
-          synced {new Date(brief.generated_at).toLocaleTimeString()}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="font-mono-tech text-[10px] text-[#94A3B8] tabular-nums">
+            generated {new Date(brief.generated_at).toLocaleTimeString()}
+          </span>
+          {onRefresh && <button type="button" disabled={refreshing} onClick={onRefresh} className="text-xs text-[#71DFFF] hover:underline disabled:opacity-50">Refresh brief</button>}
+        </div>
       </div>
       <div className="divide-y divide-slate-200/6">
         {Object.entries(sections).map(([key, s]) => (
@@ -210,10 +217,19 @@ function BriefCard({ brief, onNavigate }: { brief: BriefData; onNavigate?: (page
                     <span className="text-[#647182]">•</span>
                     <span className="min-w-0 truncate">
                       {it.category ? <span className="text-[#9CB8FF]">[{String(it.category)}] </span> : null}
+                      {it.kind ? <span className="text-[#9CB8FF]">[{it.kind}] </span> : null}
                       <span>{String(it.sender || it.from || it.company || "")}</span>
-                      <span>{String(it.subject || it.title || it.summary || it.preview || it.action_type || "")}</span>
+                      <span>{it.sender || it.from || it.company ? ': ' : ''}{String(it.subject || it.title || it.summary || it.preview || it.action_type || "")}</span>
+                      {it.timestamp ? <span className="text-[#94A3B8]"> · {String(it.timestamp).slice(0, 16).replace('T', ' ')}</span> : null}
+                      {it.received_at ? <span className="text-[#94A3B8]"> · {String(it.received_at).slice(0, 16).replace('T', ' ')}</span> : null}
                       {it.deadline ? <span className="text-[#FFB86B]"> · {String(it.deadline).slice(0, 10)}</span> : null}
                       {it.start ? <span className="text-[#647182]"> · {String(it.start).slice(0, 16).replace("T", " ")}</span> : null}
+                      {key === 'mail' && it.thread_id && (
+                        <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(it.thread_id)}`} target="_blank" rel="noreferrer" className="ml-2 text-[#71DFFF] hover:underline">Open Gmail thread</a>
+                      )}
+                      {key === 'calendar' && typeof it.source_url === 'string' && /^https:\/\/calendar\.google\.com(?:[/:?#]|$)/i.test(it.source_url) && (
+                        <a href={it.source_url} target="_blank" rel="noreferrer" className="ml-2 text-[#71DFFF] hover:underline">Open Calendar event</a>
+                      )}
                     </span>
                   </li>
                 ))}
@@ -230,6 +246,9 @@ function BriefCard({ brief, onNavigate }: { brief: BriefData; onNavigate?: (page
             )}
             {s.status === 'error' && (
               <p className="text-xs text-[#FF646E]">{s.error || 'Source unavailable.'}</p>
+            )}
+            {s.status === 'ok' && s.note && (
+              <p className="mt-1 text-[10px] text-[#94A3B8]">{s.note}</p>
             )}
             {key === 'linkedin' && s.status === 'ok' && s.api_limits && (
               <p className="mt-1 text-[10px] text-[#647182]">{s.api_limits}</p>
@@ -422,6 +441,7 @@ export default function AgentChat({
       ;[
         'run_started',
         'response_delta',
+        'brief_ready',
         'tool_started',
         'tool_completed',
         'artifact_created',
@@ -798,8 +818,11 @@ export default function AgentChat({
                         </span>
                       )}
                     </div>
-                    {m.meta?.brief && <BriefCard brief={m.meta.brief} onNavigate={onNavigate} />}
-                    <FormattedResponse content={m.content || (m.error ? '—' : '…')} />
+                    {m.meta?.brief ? (
+                      <BriefCard brief={m.meta.brief} onNavigate={onNavigate} refreshing={sending} onRefresh={() => void send('Give me my brief')} />
+                    ) : (
+                      <FormattedResponse content={m.content || (m.error ? '—' : '…')} />
+                    )}
                     {m.error && (
                       <div className="mt-2 flex items-start gap-2 rounded border border-[#FF646E]/25 bg-[#FF646E]/8 px-3 py-2 text-xs text-[#FF646E]">
                         <AlertCircle size={13} className="mt-0.5 shrink-0" />

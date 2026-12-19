@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> The Command Centre brief now uses bounded source reads, honest provider states, source links, and refresh controls; live Gmail and Calendar states were checked with redacted evidence.
+
 > Calendar draft controls now disable the write action when the existing write gate is off; an isolated synthetic draft verified the disabled state.
 
 > Knowledge citations can open the existing document preview; an isolated synthetic browser check verified preview visibility and keyboard focus.

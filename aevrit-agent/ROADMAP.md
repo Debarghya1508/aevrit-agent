@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Complete WhatsApp authorization, external Gmail-link verification, and the remaining populated desktop workflows.
+
 > Keep Calendar writes disabled and continue qualifying read-only events and local draft workflows.
 
 > Knowledge citation preview is available; complete remaining live source and accessibility checks.

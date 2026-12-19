@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> The deterministic brief bounds concurrent source reads and does not expose Approval Centre records through agent chat.
+
 > Calendar draft controls reflect the existing server-provided write gate and remain disabled when it is unavailable or off.
 
 > Knowledge citations open the existing local document preview and move focus to it.
