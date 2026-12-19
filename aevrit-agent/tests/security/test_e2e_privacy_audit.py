@@ -30,7 +30,9 @@ def test_legacy_send_message_blocks_cloud_canary():
         patch.object(ollama_client, "select_fast_model", return_value=None),
         patch.object(hermes_client, "run_prompt") as mock_cloud,
     ):
-        msg = agent_service.send_message(sess["id"], f"Summarize my private email {CANARY}")
+        # Note: message deliberately avoids brief keywords (mail/email/summary/...)
+        # so this exercises the blocked-privacy engine path, not the brief tool.
+        msg = agent_service.send_message(sess["id"], f"Analyze dossier {CANARY}")
         mock_cloud.assert_not_called()
         assert "privacy policy" in (msg.get("error") or "").lower()
 

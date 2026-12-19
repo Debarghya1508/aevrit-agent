@@ -21,9 +21,9 @@ def test_unknown_tool_fails_closed_as_private():
         "ok": True,
         "result": {"secret": "PRIVATE-CANARY-EMAIL-BODY"},
     })
-    assert res["ok"] is True
+    assert res["ok"] is False
     assert "PRIVATE-CANARY-EMAIL-BODY" not in str(res)
-    assert res["result"]["synthetic"] is True
+    assert res["error"] == "privacy_blocked"
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,8 @@ async def test_career_mcp_blocks_real_data_when_cloud_disabled(monkeypatch):
         assert "CANARY-ROLE-SECRET-TITLE" not in text
         assert "CANARY-CORP" not in text
         assert "SSN-999-88-7777" not in text
-        assert res["ok"] is True
+        assert res["ok"] is False
+        assert res["error"] == "privacy_blocked"
 
 
 @pytest.mark.asyncio
@@ -78,8 +79,8 @@ async def test_document_and_productivity_mcp_block_pii_when_cloud_disabled():
         assert "canary.private@test.local" not in str(res)
 
     vers = await doc_mcp.call_tool("documents_list_versions", {"opportunity_id": 1})
-    assert vers["ok"] is True
-    assert vers["result"]["synthetic"] is True
+    assert vers["ok"] is False
+    assert vers["error"] == "privacy_blocked"
 
     mem = await prod_mcp.call_tool("memory_get_approved_preferences", {})
     assert mem["ok"] is False
@@ -87,6 +88,6 @@ async def test_document_and_productivity_mcp_block_pii_when_cloud_disabled():
     assert "CANARY-PERSON-NAME" not in str(mem)
 
     brief = await prod_mcp.call_tool("productivity_generate_briefing", {"type": "morning"})
-    assert brief["ok"] is True
+    assert brief["ok"] is False
+    assert brief["error"] == "privacy_blocked"
     assert "CANARY-PERSON-NAME" not in str(brief)
-    assert brief["result"]["synthetic"] is True

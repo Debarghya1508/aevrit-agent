@@ -25,9 +25,9 @@ async def test_calendar_mcp_blocks_real_events_when_cloud_disabled(monkeypatch):
     )
 
     ev_res = await prod_mcp.call_tool("calendar_list_events", {"days": 7})
-    assert ev_res["ok"] is True
-    assert "SYNTHETIC" in str(ev_res["result"])
+    assert ev_res["ok"] is False
+    assert ev_res["error"] == "privacy_blocked"
 
     rem_res = await prod_mcp.call_tool("calendar_get_reminders", {"days": 7})
-    assert rem_res["ok"] is True
-    assert "SYNTHETIC" in str(rem_res["result"])
+    assert rem_res["ok"] is False
+    assert rem_res["error"] == "privacy_blocked"

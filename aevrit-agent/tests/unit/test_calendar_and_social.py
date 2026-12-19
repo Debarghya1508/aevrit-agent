@@ -336,4 +336,4 @@ async def test_synthetic_demo_cannot_access_real_tokens_even_when_regular_instan
     g_res = await gmail_tools.call_tool("gmail_list_messages", {"max_results": 3})
     assert g_res["ok"] is False and g_res["error"] == "gmail_not_authorized"
     c_res = await prod_mcp.call_tool("calendar_list_events", {"days": 7})
-    assert c_res.get("ok") is True and "SYNTHETIC" in str(c_res["result"])
+    assert c_res.get("ok") is False and c_res.get("error") == "privacy_blocked"
