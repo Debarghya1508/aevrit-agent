@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Gmail batch and partial Inbox results have regression coverage; complete live provider and desktop qualification separately.
+
 > Verify the shortcut restores a tray-hidden desktop window during live desktop qualification.
 
 > Desktop icon preservation is covered by isolated tests; live desktop and connected-provider qualification remain open.

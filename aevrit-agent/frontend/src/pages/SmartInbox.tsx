@@ -125,6 +125,7 @@ export default function SmartInbox() {
 
   const [err, setErr] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [partialNotice, setPartialNotice] = useState<string | null>(null)
 
   const enrich = (list: GmailMessage[]): InboxMessage[] =>
     list.map((m) => ({
@@ -141,15 +142,17 @@ export default function SmartInbox() {
       if (!gmail?.connected) return
       setLoading(true)
       setErr(null)
+      setPartialNotice(null)
       try {
         const serverFilter =
           serverScope === 'unread' ? 'is:unread' : serverScope === 'important' ? 'is:important' : ''
         const fullQuery = [debouncedQuery.trim(), serverFilter].filter(Boolean).join(' ')
         const token = reset ? null : pageToken
-        const res = await api.get<{ messages: GmailMessage[]; next_page_token: string | null }>(
+        const res = await api.get<{ messages: GmailMessage[]; next_page_token: string | null; partial?: boolean; failed_count?: number }>(
           `/gmail/messages?query=${encodeURIComponent(fullQuery)}&max_results=30${token ? `&page_token=${encodeURIComponent(token)}` : ''}`
         )
         const enriched = enrich(res.messages)
+        if (res.partial) setPartialNotice(`Some messages could not be loaded (${res.failed_count ?? 'unknown'}). Showing available results; refresh to retry.`)
         if (reset) {
           setMessages(enriched)
         } else {
@@ -541,6 +544,7 @@ export default function SmartInbox() {
           {err}
         </Banner>
       )}
+      {partialNotice && <Banner tone="warn" onDismiss={() => setPartialNotice(null)}>{partialNotice}</Banner>}
       {notice && (
         <Banner tone="success" onDismiss={() => setNotice(null)}>
           {notice}

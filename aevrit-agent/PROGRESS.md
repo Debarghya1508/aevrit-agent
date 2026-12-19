@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Gmail batch retrieval now uses the service-provided endpoint and exposes partial results rather than hiding successful messages.
+
 > Desktop reopening: a second launcher invocation now requests restoration of the existing window; isolated tests cover the single-instance path.
 
 > Desktop icon preservation: the launcher creates missing icon files without overwriting existing assets; isolated tests cover both cases.

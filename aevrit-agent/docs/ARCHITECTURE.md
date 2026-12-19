@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> Gmail batch retrieval uses its discovery-provided endpoint and labels partially retrieved message lists.
+
 > A duplicate desktop launch asks Windows to restore the existing AEVRIT window instead of silently exiting.
 
 > The desktop launcher preserves existing icon files and creates only missing assets.

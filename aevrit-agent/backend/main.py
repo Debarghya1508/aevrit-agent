@@ -381,6 +381,12 @@ def gmail_messages(query: str = "", max_results: int = 25, page_token: str | Non
         return {"messages": [gmail.serialize_message(m) for m in messages], "next_page_token": next_token}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail message details could not be retrieved. Please retry.")
+        return {"messages": [gmail.serialize_message(m) for m in e.messages],
+                "next_page_token": e.next_page_token, "partial": True,
+                "failed_count": e.failed_count}
     except Exception as e:
         msg = str(e)
         if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
