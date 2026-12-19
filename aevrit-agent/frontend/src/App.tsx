@@ -51,6 +51,7 @@ function StudioShell() {
             onClearInitialPrompt={() => setQueuedPrompt(null)}
             initialDraft={sentinelDraft}
             onClearInitialDraft={() => setSentinelDraft(null)}
+            onNavigate={(p) => setPage(p as PageId)}
           />
         )}
         {page === 'inbox' && <SmartInbox />}

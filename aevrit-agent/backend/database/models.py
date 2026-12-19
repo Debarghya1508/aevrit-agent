@@ -302,6 +302,7 @@ class ChatMessage(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # structured payload (e.g. brief cards)
 
 
 class LocalDraft(Base):

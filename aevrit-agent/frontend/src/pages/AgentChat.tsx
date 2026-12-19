@@ -35,7 +35,53 @@ interface Message {
   content: string
   error?: string | null
   duration_ms?: number | null
+  meta?: { brief?: BriefData | null } | null
   created_at: string
+}
+
+interface BriefItem {
+  id?: number | string
+  title?: string
+  company?: string
+  sender?: string
+  from?: string
+  subject?: string
+  category?: string
+  preview?: string
+  timestamp?: string | null
+  deadline?: string | null
+  action_type?: string
+  recipient?: string
+  created_at?: string | null
+  status?: string
+  [k: string]: unknown
+}
+
+interface BriefSection {
+  status: 'ok' | 'empty' | 'disconnected' | 'error'
+  error?: string
+  blocker?: string
+  note?: string
+  count?: number
+  items?: BriefItem[]
+  top?: BriefItem[]
+  recent?: BriefItem[]
+  events?: BriefItem[]
+  conversations?: BriefItem[]
+  categories?: Record<string, number>
+  important_count?: number
+  account?: { name?: string; email?: string } | null
+  scopes?: string[]
+  can_publish?: boolean
+  api_limits?: string
+  webhook?: { status?: string; connected?: boolean }
+  last_synced?: string | null
+}
+
+interface BriefData {
+  kind: 'brief'
+  generated_at: string
+  sections: Record<string, BriefSection>
 }
 
 interface AgentRun {
@@ -105,6 +151,96 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   )
 }
 
+const SECTION_LABELS: Record<string, string> = {
+  mail: 'MAIL',
+  linkedin: 'LINKEDIN',
+  whatsapp: 'WHATSAPP',
+  calendar: 'CALENDAR',
+  deadlines: 'DEADLINES',
+  approvals: 'APPROVALS',
+}
+
+function SectionStateBadge({ s }: { s: BriefSection }) {
+  if (s.status === 'ok') return <StatusBadge tone="ok">live</StatusBadge>
+  if (s.status === 'empty') return <StatusBadge tone="neutral">empty</StatusBadge>
+  if (s.status === 'disconnected') return <StatusBadge tone="warn">not connected</StatusBadge>
+  return <StatusBadge tone="danger">error</StatusBadge>
+}
+
+function BriefCard({ brief, onNavigate }: { brief: BriefData; onNavigate?: (page: string) => void }) {
+  const sections = brief.sections || {}
+  const deepLink: Record<string, string> = {
+    mail: 'inbox',
+    linkedin: 'connect',
+    whatsapp: 'connect',
+    calendar: 'calendar',
+    deadlines: 'career',
+    approvals: 'approvals',
+  }
+  return (
+    <div className="my-2 overflow-hidden rounded border border-slate-200/12 bg-[#080B10]">
+      <div className="flex items-center justify-between border-b border-slate-200/8 px-3 py-2">
+        <span className="aevrit-label text-[#71DFFF]">Command Centre Brief</span>
+        <span className="font-mono-tech text-[10px] text-[#647182] tabular-nums">
+          synced {new Date(brief.generated_at).toLocaleTimeString()}
+        </span>
+      </div>
+      <div className="divide-y divide-slate-200/6">
+        {Object.entries(sections).map(([key, s]) => (
+          <div key={key} className="px-3 py-2.5">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="aevrit-label">{SECTION_LABELS[key] || key}</span>
+                <SectionStateBadge s={s} />
+              </div>
+              {deepLink[key] && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.(deepLink[key])}
+                  className="text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                >
+                  Open →
+                </button>
+              )}
+            </div>
+            {s.status === 'ok' && (
+              <ul className="space-y-1 text-xs text-[#F0F4F8]/90">
+                {(s.top || s.recent || s.events || s.items || []).slice(0, 5).map((it, i) => (
+                  <li key={i} className="flex gap-1.5">
+                    <span className="text-[#647182]">•</span>
+                    <span className="min-w-0 truncate">
+                      {it.category ? <span className="text-[#9CB8FF]">[{String(it.category)}] </span> : null}
+                      <span>{String(it.sender || it.from || it.company || "")}</span>
+                      <span>{String(it.subject || it.title || it.summary || it.preview || it.action_type || "")}</span>
+                      {it.deadline ? <span className="text-[#FFB86B]"> · {String(it.deadline).slice(0, 10)}</span> : null}
+                      {it.start ? <span className="text-[#647182]"> · {String(it.start).slice(0, 16).replace("T", " ")}</span> : null}
+                    </span>
+                  </li>
+                ))}
+                {s.count != null && (s.top || s.events || s.items || []).length === 0 && (
+                  <li className="text-[#647182]">{s.count} tracked · details in workspace</li>
+                )}
+              </ul>
+            )}
+            {s.status === 'empty' && (
+              <p className="text-xs text-[#647182]">{s.note || 'Nothing here yet.'}</p>
+            )}
+            {s.status === 'disconnected' && (
+              <p className="text-xs text-[#FFB86B]/90">{s.blocker || 'Not connected. Connect from Social Connections.'}</p>
+            )}
+            {s.status === 'error' && (
+              <p className="text-xs text-[#FF646E]">{s.error || 'Source unavailable.'}</p>
+            )}
+            {key === 'linkedin' && s.status === 'ok' && s.api_limits && (
+              <p className="mt-1 text-[10px] text-[#647182]">{s.api_limits}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function FormattedResponse({ content }: { content: string }) {
   const segments = content.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g)
   const nodes: React.ReactNode[] = []
@@ -136,11 +272,13 @@ export default function AgentChat({
   onClearInitialPrompt,
   initialDraft,
   onClearInitialDraft,
+  onNavigate,
 }: {
   initialPrompt?: string | null
   onClearInitialPrompt?: () => void
   initialDraft?: string | null
   onClearInitialDraft?: () => void
+  onNavigate?: (page: string) => void
 }) {
   const { setCoreStatus } = useUI()
 
@@ -161,6 +299,7 @@ export default function AgentChat({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showSessionsMobile, setShowSessionsMobile] = useState(false)
   const [showInspector, setShowInspector] = useState(true)
+  const [briefData, setBriefData] = useState<BriefData | null>(null)
   const [memoryRefs, setMemoryRefs] = useState<MemoryRef[]>([])
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [chatMode, setChatMode] = useState<'auto' | 'local' | 'hermes'>('auto')
@@ -218,6 +357,7 @@ export default function AgentChat({
       setSending(true)
       setStreamText('')
       setRunEvents([])
+      setBriefData(null)
 
       const es = new EventSource(`/api/agent/runs/${runId}/stream`)
       esRef.current = es
@@ -232,6 +372,9 @@ export default function AgentChat({
           } else if (ev.event_type === 'response_delta') {
             const delta = String(ev.payload.delta || '')
             setStreamText((prev) => prev + delta)
+          } else if (ev.event_type === 'brief_ready') {
+            setBriefData(ev.payload.brief as BriefData | null)
+            setCoreStatus('processing', 'Brief assembled')
           } else if (ev.event_type === 'tool_started') {
             const tName = String(ev.payload.name || 'tool')
             setCoreStatus('tool_execution', `Running ${tName}`)
@@ -655,6 +798,7 @@ export default function AgentChat({
                         </span>
                       )}
                     </div>
+                    {m.meta?.brief && <BriefCard brief={m.meta.brief} onNavigate={onNavigate} />}
                     <FormattedResponse content={m.content || (m.error ? '—' : '…')} />
                     {m.error && (
                       <div className="mt-2 flex items-start gap-2 rounded border border-[#FF646E]/25 bg-[#FF646E]/8 px-3 py-2 text-xs text-[#FF646E]">
@@ -684,6 +828,7 @@ export default function AgentChat({
                       </span>
                     )}
                   </div>
+                  {briefData && <BriefCard brief={briefData} onNavigate={onNavigate} />}
                   {streamText ? (
                     <FormattedResponse content={streamText} />
                   ) : (

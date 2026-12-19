@@ -61,6 +61,9 @@ def init_db() -> None:
                 ("attempt", "INTEGER DEFAULT 1"),
                 ("trigger_type", "VARCHAR(24) DEFAULT 'scheduled'"),
             ],
+            "chat_messages": [
+                ("meta", "JSON NULL"),
+            ],
             "memory_entries": [
                 ("confidence", "FLOAT DEFAULT 1.0"),
                 ("sensitivity", "VARCHAR(24) DEFAULT 'private'"),
