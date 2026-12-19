@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> The desktop launcher preserves existing icon files and creates only missing assets.
+
 > NEXUS Knowledge search has a local lexical Studio/PRIME/Mission slice; single-worker and same-user trust limits are documented in [qualification](../AEVRIT_NEXUS_KNOWLEDGE_QUALIFICATION.md).
 
 > NEXUS includes a fixed bundled MCP reference echo with one-shot stdio access. General tool/plugin orchestration remains incomplete; see [NEXUS qualification](../AEVRIT_NEXUS_FINAL_QUALIFICATION.md).

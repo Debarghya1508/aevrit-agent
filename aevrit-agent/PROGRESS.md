@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Desktop icon preservation: the launcher creates missing icon files without overwriting existing assets; isolated tests cover both cases.
+
 > NEXUS Knowledge vertical slice: synthetic browser verification covered local search, PRIME, Mission Board, disable denials and state after restart. Single-worker and same-user limitations remain; see `AEVRIT_NEXUS_KNOWLEDGE_QUALIFICATION.md`.
 
 > NEXUS reference checkpoint: Studio probed, discovered and invoked a fixed bundled stdio MCP echo against isolated synthetic data; general registry, MCP/plugin lifecycle and central agent/workflow authorization remain incomplete. See `AEVRIT_NEXUS_FINAL_QUALIFICATION.md`.

@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Desktop icon preservation is covered by isolated tests; live desktop and connected-provider qualification remain open.
+
 > NEXUS: replace the single-worker state guard with cross-process coordination and establish stronger identity before extending private tool dispatch; retain existing Knowledge and external-action controls.
 
 > NEXUS remains incomplete: qualify authenticated central execution, reviewed MCP/plugin lifecycle, private-tool routing, Mission Board and Forge integration before release or VOICE work.
