@@ -1,5 +1,7 @@
 # AEVRIT — Progress Tracker
 
+> Knowledge citations can open the existing document preview; an isolated synthetic browser check verified preview visibility and keyboard focus.
+
 > Gmail batch retrieval now uses the service-provided endpoint and exposes partial results rather than hiding successful messages.
 
 > Desktop reopening: a second launcher invocation now requests restoration of the existing window; isolated tests cover the single-instance path.

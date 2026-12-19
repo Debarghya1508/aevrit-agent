@@ -1,5 +1,7 @@
 # AEVRIT — Architecture
 
+> Knowledge citations open the existing local document preview and move focus to it.
+
 > Gmail batch retrieval uses its discovery-provided endpoint and labels partially retrieved message lists.
 
 > A duplicate desktop launch asks Windows to restore the existing AEVRIT window instead of silently exiting.

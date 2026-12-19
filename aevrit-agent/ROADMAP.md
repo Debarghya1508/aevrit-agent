@@ -1,5 +1,7 @@
 # AEVRIT — Roadmap
 
+> Knowledge citation preview is available; complete remaining live source and accessibility checks.
+
 > Gmail batch and partial Inbox results have regression coverage; complete live provider and desktop qualification separately.
 
 > Verify the shortcut restores a tray-hidden desktop window during live desktop qualification.
