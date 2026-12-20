@@ -24,7 +24,7 @@ export default function Nexus() {
   const run = async (id: string) => {
     setBusy(true)
     try {
-      const args = id === 'builtin.calculator' ? { expression } : id === 'mcp.reference.echo' ? { text: echo } : id === 'knowledge.search' ? { query: knowledgeQuery, limit: 3 } : { zone: 'local' }
+      const args = id === 'builtin.calculator' ? { expression } : id === 'mcp.reference.echo' ? { text: echo } : id === 'knowledge.search' ? { query: knowledgeQuery, limit: 3 } : id === 'career.opportunities' ? { limit: 5 } : { zone: 'local' }
       const path = id === 'knowledge.search' ? '/nexus/knowledge/search' : `/nexus/tools/${id}/test`
       const response = await api.post<{ output?: Record<string, unknown>; results?: unknown[]; source_notice?: string }>(path, { arguments: args })
       setResult(JSON.stringify(id === 'knowledge.search' ? response : response.output, null, 2))

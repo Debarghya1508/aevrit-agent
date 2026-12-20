@@ -44,3 +44,7 @@ No real personal desktop screenshot was used. The pre-existing untracked icons a
 ## Editing during analysis
 
 Editing extracted text now invalidates pending OCR or analysis results and clears the previous analysis. An isolated browser test used a delayed, simulated local response and synthetic text to verify that a result for the earlier text was not displayed after editing. This does not cancel an already-running local inference request. The existing screenshot import, local model routing and save-to-Knowledge behavior are retained. The live Sentinel workspace was checked after installing the tested frontend. Native capture, trusted consent, context access, restricted actions and the global shortcut remain unqualified.
+
+## Temporary context follow-up
+
+The frontend now starts the ten-minute temporary-context lifetime when either an image or text is first added, including text entered without an image. Deleting or leaving the workspace clears temporary browser state; approved Knowledge documents and sent chat messages remain separate. Zero-byte images are rejected. This source change has not yet received a timed interactive expiration demonstration or production desktop deployment; previous live observations above apply to the earlier build.

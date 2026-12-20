@@ -13,11 +13,17 @@ export default function Sentinel({ onAttach }: { onAttach: (text: string) => voi
   const [busy, setBusy] = useState(false)
   const [analysis, setAnalysis] = useState('')
   const revision = useRef(0)
+  const hasContext = Boolean(file || text)
 
   useEffect(() => {
     if (!file) { setPreview(''); return }
     const url = URL.createObjectURL(file)
     setPreview(url)
+    return () => { URL.revokeObjectURL(url) }
+  }, [file])
+
+  useEffect(() => {
+    if (!hasContext) return
     const expiry = window.setTimeout(() => {
       revision.current += 1
       setFile(null)
@@ -25,15 +31,15 @@ export default function Sentinel({ onAttach }: { onAttach: (text: string) => voi
       setAnalysis('')
       setStatus('Temporary context expired')
     }, 10 * 60 * 1000)
-    return () => { window.clearTimeout(expiry); URL.revokeObjectURL(url) }
-  }, [file])
+    return () => { window.clearTimeout(expiry) }
+  }, [hasContext])
 
   const clear = () => { revision.current += 1; setFile(null); setText(''); setAnalysis(''); setStatus('Temporary context deleted') }
   const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0]
     event.target.value = ''
     if (!selected) return
-    if (!['image/png', 'image/jpeg', 'image/bmp'].includes(selected.type) || selected.size > MAX_IMAGE) {
+    if (!['image/png', 'image/jpeg', 'image/bmp'].includes(selected.type) || selected.size === 0 || selected.size > MAX_IMAGE) {
       setStatus('Choose a PNG, JPEG or BMP image under 8 MB')
       return
     }
@@ -126,7 +132,7 @@ export default function Sentinel({ onAttach }: { onAttach: (text: string) => voi
             <Button variant="primary" size="sm" onClick={attach} disabled={!text.trim() || busy}>Attach to Chat</Button>
           </div>
           {analysis && <div className="whitespace-pre-wrap rounded border border-slate-400/20 p-3 text-sm text-slate-200" aria-label="Analysis result">{analysis}</div>}
-          <p className="text-xs text-slate-400">Attaching prepares a local-mode chat draft; review it before sending. Sending saves the message in conversation history. Imported images expire after 10 minutes or when you leave this workspace.</p>
+          <p className="text-xs text-slate-400">Temporary images, text and analysis are cleared 10 minutes after context is first added, or when you leave this workspace. Deleting them does not delete saved Knowledge or chat history. Attaching prepares a local-mode chat draft; sending saves it in conversation history.</p>
         </Panel>
       </div>
     </div>

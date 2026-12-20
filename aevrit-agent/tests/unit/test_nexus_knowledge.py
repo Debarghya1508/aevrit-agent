@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -103,3 +104,46 @@ def test_restricted_hits_do_not_displace_permitted_results(indexed_document, tmp
     assert 'permitted-source' in response['results'][0]['content']
     assert response['results'][0]['sensitivity'] == 'private'
     assert 'restricted-only' not in json.dumps(response)
+
+
+def test_disable_across_processes_preserves_admitted_work(indexed_document, tmp_path):
+    """A committed disable blocks later admissions, not already-running work."""
+    started = tmp_path / 'started'
+    release = tmp_path / 'release'
+    code = '''
+import sys, time
+from pathlib import Path
+from backend.knowledge import retriever
+from backend.nexus import catalog
+started, release = map(Path, sys.argv[1:])
+def search(*args, **kwargs):
+    started.write_text('admitted')
+    deadline = time.monotonic() + 15
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    if not release.exists():
+        raise RuntimeError('test release timed out')
+    return {'results': []}
+retriever.hybrid_search = search
+result = catalog.prime_knowledge_search({'query': 'synthetic'})
+print(result['tool_id'])
+'''
+    child = subprocess.Popen([sys.executable, '-c', code, str(started), str(release)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 15
+        while not started.exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert started.exists(), 'Child did not reach the admitted operation'
+        catalog.set_enabled('knowledge.search', False)
+        with pytest.raises(PermissionError, match='disabled'):
+            catalog.studio_knowledge_search({'query': 'synthetic'})
+        release.write_text('continue', encoding='utf-8')
+        stdout, stderr = child.communicate(timeout=15)
+        assert child.returncode == 0, stderr
+        assert stdout.strip() == 'knowledge.search'
+    finally:
+        release.touch()
+        if child.poll() is None:
+            child.kill()
+            child.communicate()

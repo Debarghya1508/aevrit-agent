@@ -8,6 +8,7 @@ import time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import text
 
 from backend.database.models import ActivityLog, NexusToolState
 from backend.database.session import session_scope
@@ -32,6 +33,11 @@ class KnowledgeSearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     query: str = Field(min_length=2, max_length=200)
     limit: int = Field(default=3, ge=1, le=5)
+
+
+class CareerListInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    limit: int = Field(default=5, ge=1, le=10)
 
 
 class NumberOutput(BaseModel):
@@ -73,11 +79,32 @@ TOOLS = {
         "permissions": ["knowledge_search"], "sensitivity": "private", "timeout_seconds": 10,
         "side_effect": "read_only", "availability": "available", "approval_required": False,
     },
+    "career.opportunities": {
+        "id": "career.opportunities", "name": "Saved opportunities", "description": "Read recent non-demo opportunities already saved in Career; no discovery or ranking is run.",
+        "version": "1.0.0", "provider": "AEVRIT Career", "input_schema": CareerListInput.model_json_schema(),
+        "output_schema": {"type": "object", "properties": {"opportunities": {"type": "array"}}},
+        "permissions": ["career_list_opportunities"], "sensitivity": "private", "timeout_seconds": 10,
+        "side_effect": "read_only", "availability": "available", "approval_required": False,
+    },
 }
 
 _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 _UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 _STATE_LOCK = threading.RLock()
+
+
+def _admit_tool(tool_id: str) -> bool:
+    """Serialize admission with state changes across processes sharing this SQLite DB.
+
+    Admission is complete when this short transaction commits. A later disable
+    does not cancel an already admitted operation.
+    """
+    with _STATE_LOCK, session_scope() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        state = session.get(NexusToolState, tool_id)
+        if tool_id == "mcp.reference.echo":
+            return state is not None and state.enabled
+        return state is None or state.enabled
 
 
 def calculate(expression: str) -> float:
@@ -117,7 +144,7 @@ def list_tools() -> list[dict]:
             if tool_id == "mcp.reference.echo" and row is None:
                 continue
             result.append({**tool, "enabled": row.enabled if row else True,
-                           "provider_type": "mcp_stdio" if tool_id.startswith("mcp.") else "aevrit_service" if tool_id == "knowledge.search" else "native_python",
+                           "provider_type": "mcp_stdio" if tool_id.startswith("mcp.") else "aevrit_service" if tool_id in {"knowledge.search", "career.opportunities"} else "native_python",
                            "retry_policy": "none", "idempotency": "read_only",
                            "registration_provenance": "bundled_reviewed", "compatibility": {"schema_version": 1}})
         return result
@@ -140,6 +167,7 @@ def set_enabled(tool_id: str, enabled: bool) -> dict:
     if tool_id not in TOOLS:
         raise ValueError("Unknown or unavailable tool")
     with _STATE_LOCK, session_scope() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
         state = session.get(NexusToolState, tool_id)
         if tool_id == "mcp.reference.echo" and state is None:
             raise ValueError("Reference server has not been registered")
@@ -153,20 +181,16 @@ def set_enabled(tool_id: str, enabled: bool) -> dict:
 
 
 def execute_builtin(tool_id: str, arguments: dict) -> dict:
-    """Execute only the two fixed public read-only handlers; never trust a caller's agent ID."""
-    with _STATE_LOCK:
-        if tool_id not in TOOLS or tool_id == "knowledge.search":
-            raise ValueError("Unknown or unavailable tool")
+    """Execute fixed Studio read-only handlers; never trust a caller's agent ID."""
+    if tool_id not in TOOLS or tool_id == "knowledge.search":
+        raise ValueError("Unknown or unavailable tool")
+    if not _admit_tool(tool_id):
         with session_scope() as session:
-            state = session.get(NexusToolState, tool_id)
-            enabled = (state is not None and state.enabled) if tool_id == "mcp.reference.echo" else (state is None or state.enabled)
-        if not enabled:
-            with session_scope() as session:
-                session.add(ActivityLog(module="nexus", event="tool_test", detail={
-                    "tool_id": tool_id, "status": "denied", "duration_ms": 0,
-                }))
-            raise PermissionError("Tool is disabled")
-        return _execute_enabled(tool_id, arguments)
+            session.add(ActivityLog(module="nexus", event="tool_test", detail={
+                "tool_id": tool_id, "status": "denied", "duration_ms": 0,
+            }))
+        raise PermissionError("Tool is disabled")
+    return _execute_enabled(tool_id, arguments)
 
 
 def _knowledge_dispatch(arguments: dict, component: str) -> dict:
@@ -191,15 +215,12 @@ def _knowledge_dispatch(arguments: dict, component: str) -> dict:
         if not request.query.strip():
             status = "invalid"
             raise ValueError("Query must not be blank")
-        with _STATE_LOCK:
-            with session_scope() as session:
-                state = session.get(NexusToolState, "knowledge.search")
-                if state is not None and not state.enabled:
-                    raise PermissionError("Tool is disabled")
-            # Lexical mode uses the existing local FTS index; no model or cloud call occurs.
-            status = "failed"
-            result = hybrid_search(request.query.strip(), limit=request.limit, retrieval_mode="lexical",
-                                   allowed_sensitivities=("public", "private"))
+        if not _admit_tool("knowledge.search"):
+            raise PermissionError("Tool is disabled")
+        # Lexical mode uses the existing local FTS index; no model or cloud call occurs.
+        status = "failed"
+        result = hybrid_search(request.query.strip(), limit=request.limit, retrieval_mode="lexical",
+                               allowed_sensitivities=("public", "private"))
         entries = [{"doc_id": row["doc_id"], "chunk_id": row["chunk_id"],
                     "title": str(row.get("title") or "")[:200],
                     "file_path": str(row.get("file_path") or "")[:1024],
@@ -244,6 +265,17 @@ def _execute_enabled(tool_id: str, arguments: dict) -> dict:
             from backend.nexus.reference_client import echo
             req = EchoInput.model_validate(arguments)
             output = EchoOutput.model_validate(echo(req.text)).model_dump()
+        elif tool_id == "career.opportunities":
+            from backend.career.discovery import list_opportunities
+            req = CareerListInput.model_validate(arguments)
+            rows = list_opportunities(limit=req.limit)
+            fields = ("id", "title", "company", "location", "remote", "deadline", "application_url", "source", "application_status")
+            output = {"opportunities": [{key: (value[:500] if isinstance(value, str) else value)
+                                          for key in fields if (value := row.get(key)) is not None}
+                                         for row in rows[:req.limit]
+                                         if not str(row.get("source") or "").lower().startswith(("synthetic", "demo"))],
+                      "source_notice": "Saved local records; source content is untrusted and may be outdated.",
+                      "model_processing": "none"}
         else:
             raise ValueError("Unknown or unavailable tool")
         outcome = "success"

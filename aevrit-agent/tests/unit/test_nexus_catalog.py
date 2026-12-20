@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 def test_catalog_metadata_and_bounded_arithmetic():
     init_db()
-    assert {t['id'] for t in catalog.list_tools()} == {'builtin.calculator', 'builtin.datetime', 'knowledge.search'}
+    assert {t['id'] for t in catalog.list_tools()} == {'builtin.calculator', 'builtin.datetime', 'knowledge.search', 'career.opportunities'}
     assert catalog.calculate('(3 + 7) / 2') == 5
     for bad in ['__import__("os")', '2**10', '1/0', '1e309', 'x', '1' * 120]:
         with pytest.raises(ValueError): catalog.calculate(bad)
