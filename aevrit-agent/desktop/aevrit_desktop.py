@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 
 from desktop.icon import ensure_icon_files
+from desktop.assistant import DesktopAssistant
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_HOST = "127.0.0.1"
@@ -205,6 +206,7 @@ def run_desktop_app() -> int:
         return 1
 
     quitting = threading.Event()
+    assistant = DesktopAssistant()
     window = webview.create_window(
         "AEVRIT Studio — Personal Intelligence OS",
         studio_launch_url(),
@@ -212,9 +214,11 @@ def run_desktop_app() -> int:
         height=840,
         min_size=(960, 640),
         background_color="#050609",
+        js_api=assistant,
     )
 
     def _on_closing() -> bool:
+        assistant.stop_assistance()
         if quitting.is_set():
             return True
         # Minimize to tray instead of killing background intelligence

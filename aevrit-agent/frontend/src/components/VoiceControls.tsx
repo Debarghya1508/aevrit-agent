@@ -5,6 +5,10 @@ import { useUI } from '../lib/uiStore'
 import { AudioLines, X } from 'lucide-react'
 import { voiceNavigation, voiceStopCommand } from '../lib/voiceNavigation'
 import { shouldStopAfterSilence, type VoiceActivity } from '../lib/voiceActivity'
+import { desktopVoiceAction } from '../lib/desktopVoice'
+
+type DesktopAPI = { start_assistance: () => Promise<{ active: boolean }>; stop_assistance: () => Promise<unknown>; assistance_status: () => Promise<{ active: boolean; activity: { action: string; status: string }[] }>; assistance_action: (action: string, query: string) => Promise<{ status: string; reason?: string }> }
+const desktopAPI = () => (window as unknown as { pywebview?: { api?: DesktopAPI } }).pywebview?.api
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
 const MAX_SECONDS = 30
@@ -38,6 +42,9 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
   const [autoSubmit, setAutoSubmit] = useState(true)
   const [autoStop, setAutoStop] = useState(true)
   const [conversation, setConversation] = useState(false)
+  const [desktopActive, setDesktopActive] = useState(false)
+  const [desktopActivity, setDesktopActivity] = useState<{ action: string; status: string }[]>([])
+  const desktopActiveRef = useRef(false)
   const conversationRef = useRef(false)
   const restartTimer = useRef<number | null>(null)
   const startRef = useRef<() => Promise<void>>(async () => {})
@@ -94,12 +101,22 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     stopSpeaking()
     setNotice('Conversation stopped. Microphone is off. An already submitted request may still finish; use Stop generation to cancel it.')
   }
+  const stopDesktop = () => {
+    desktopActiveRef.current = false
+    setDesktopActive(false)
+    void desktopAPI()?.stop_assistance().catch(() => {})
+  }
   useEffect(() => {
-    const onVisibility = () => { if (document.hidden && conversationRef.current) stopConversation() }
+    const onVisibility = () => { if (document.hidden) { if (conversationRef.current) stopConversation(); if (desktopActiveRef.current) stopDesktop() } }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
-  useEffect(() => () => { conversationRef.current = false; if (restartTimer.current !== null) window.clearTimeout(restartTimer.current); generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
+  useEffect(() => () => { if (desktopActiveRef.current) void desktopAPI()?.stop_assistance().catch(() => {}); desktopActiveRef.current = false; conversationRef.current = false; if (restartTimer.current !== null) window.clearTimeout(restartTimer.current); generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
+  useEffect(() => {
+    if (!desktopActive) return
+    const timer = window.setInterval(() => { void desktopAPI()?.assistance_status().then((status) => { setDesktopActivity(status.activity); if (!status.active) { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance expired.') } }).catch(() => { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance unavailable.') }) }, 3000)
+    return () => window.clearInterval(timer)
+  }, [desktopActive])
 
   useEffect(() => {
     let active = true
@@ -135,6 +152,17 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       if (stopCommand) {
         if (conversationRef.current || stopCommand === 'listening') stopConversation()
         else { stopSpeaking(); setPhase('ready'); setNotice('Speech stopped. Microphone is off.') }
+        return
+      }
+      const desktopAction = desktopVoiceAction(transcript)
+      if (autoSubmitRef.current && desktopAction) {
+        setPhase('ready')
+        if (!desktopActiveRef.current || !desktopAPI()) { setNotice('Start desktop assistance to use this browser command.'); return }
+        const result = await desktopAPI()!.assistance_action(desktopAction.action, desktopAction.query)
+        void desktopAPI()?.assistance_status().then((status) => setDesktopActivity(status.activity)).catch(() => {})
+        if (id !== generation.current) return
+        stopConversation()
+        setNotice(result.status === 'opened' ? 'Browser request opened. Conversation is stopped; start it again when ready.' : `Browser request ${result.status}: ${result.reason || 'check your browser.'}`)
         return
       }
       if (autoSubmitRef.current) {
@@ -253,6 +281,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       </div>
     </section>}
     <div className="flex flex-wrap items-center gap-2">
+      {desktopActive ? <Button size="sm" variant="danger" onClick={stopDesktop}>Stop desktop assistance</Button> : <Button size="sm" variant="secondary" onClick={() => { const api = desktopAPI(); if (!api) { setNotice('Desktop assistance is available only in the AEVRIT desktop app.'); return }; void api.start_assistance().then((result) => { desktopActiveRef.current = result.active; setDesktopActive(result.active); setDesktopActivity([]); setNotice('Desktop assistance active for five minutes: open LinkedIn or search Google by voice. Search text is sent to Google.') }).catch(() => setNotice('Desktop assistance unavailable.')) }}>Start desktop assistance</Button>}
       {conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={() => { conversationRef.current = true; setConversation(true); autoStopRef.current = true; autoSubmitRef.current = true; setAutoStop(true); setAutoSubmit(true); setAutoSpeak(true); void start() }}>Start conversation</Button>}
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={conversation || speaking || phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={() => conversationRef.current ? stopConversation() : cancel()}>Cancel voice</Button>}
@@ -262,6 +291,8 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
+    {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · opens LinkedIn or Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening LinkedIn and Google searches for five minutes. Search words are sent to Google.</p>}
+    {desktopActivity.length > 0 && <div aria-label="Recent desktop activity" className="text-xs text-[var(--obs-text-muted)]">Recent desktop activity {desktopActivity.map((item, index) => <span key={index}> · {item.action}: {item.status}</span>)}</div>}
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>
 }
