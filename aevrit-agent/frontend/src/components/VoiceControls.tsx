@@ -37,6 +37,10 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
   const [autoSpeak, setAutoSpeak] = useState(true)
   const [autoSubmit, setAutoSubmit] = useState(true)
   const [autoStop, setAutoStop] = useState(true)
+  const [conversation, setConversation] = useState(false)
+  const conversationRef = useRef(false)
+  const restartTimer = useRef<number | null>(null)
+  const startRef = useRef<() => Promise<void>>(async () => {})
   const autoStopRef = useRef(autoStop)
   const autoSubmitRef = useRef(autoSubmit)
   const submitRef = useRef(onAutoSubmit)
@@ -80,7 +84,22 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url); playback.current = null }
     setSpeaking(false)
   }
-  useEffect(() => () => { generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
+  const stopConversation = () => {
+    conversationRef.current = false
+    pendingReply.current = false
+    setConversation(false)
+    if (restartTimer.current !== null) window.clearTimeout(restartTimer.current)
+    restartTimer.current = null
+    cancel()
+    stopSpeaking()
+    setNotice('Conversation stopped. Microphone is off. An already submitted request may still finish; use Stop generation to cancel it.')
+  }
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden && conversationRef.current) stopConversation() }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+  useEffect(() => () => { conversationRef.current = false; if (restartTimer.current !== null) window.clearTimeout(restartTimer.current); generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
 
   useEffect(() => {
     let active = true
@@ -96,7 +115,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     const current = release()
     if (!current) return
     const id = generation.current
-    if (!current.count) { setPhase('error'); setNotice('No audio captured. Check the microphone and try again.'); return }
+    if (!current.count) { conversationRef.current = false; setConversation(false); setPhase('error'); setNotice('No audio captured. Check the microphone and try again.'); return }
     const samples = new Float32Array(current.count)
     let offset = 0
     for (const chunk of current.chunks) { samples.set(chunk, offset); offset += chunk.length }
@@ -109,7 +128,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       const body = await result.json()
       if (!result.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Local transcription failed')
       if (id !== generation.current) return
-      if (!body.text?.trim()) { setPhase('error'); setNotice('No speech recognized. Try again.'); return }
+      if (!body.text?.trim()) { conversationRef.current = false; setConversation(false); setPhase('error'); setNotice('No speech recognized. Try again.'); return }
       if (typeof body.engine === 'string') setEngine(`${body.engine} · verified`)
       const transcript = body.text.trim()
       if (autoSubmitRef.current) {
@@ -121,12 +140,12 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
         onTranscript(transcript); setPhase('ready'); setNotice('Transcript added below. Review and edit it before sending.')
       }
     } catch (error) {
-      if (id === generation.current) { setPhase('error'); setNotice(error instanceof Error ? error.message : 'Local transcription failed') }
+      if (id === generation.current) { conversationRef.current = false; setConversation(false); setPhase('error'); setNotice(error instanceof Error ? error.message : 'Local transcription failed') }
     } finally { if (abort.current === controller) abort.current = null }
   }
 
   const start = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) { setPhase('error'); setNotice('Microphone access is unavailable in this desktop view.'); return }
+    if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) { conversationRef.current = false; setConversation(false); setPhase('error'); setNotice('Microphone access is unavailable in this desktop view.'); return }
     if (speaking) stopSpeaking()
     const id = ++generation.current
     let acquired: MediaStream | null = null
@@ -135,6 +154,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       acquired = stream
       if (id !== generation.current) { stream.getTracks().forEach((track) => track.stop()); return }
+      stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => { if (conversationRef.current) stopConversation() }, { once: true }))
       const context = new AudioContext()
       const source = context.createMediaStreamSource(stream)
       const processor = context.createScriptProcessor(4096, 1, 1)
@@ -157,8 +177,9 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       acquired = null
       current.timer = window.setTimeout(() => { void finish() }, MAX_SECONDS * 1000)
       setPhase('recording'); setNotice('Recording locally. Stops after a pause when enabled, or press Stop; maximum 30 seconds.')
-    } catch (error) { acquired?.getTracks().forEach((track) => track.stop()); if (id === generation.current) { release(); setPhase('error'); setNotice(error instanceof Error ? `Microphone unavailable: ${error.name}` : 'Microphone unavailable.') } }
+    } catch (error) { acquired?.getTracks().forEach((track) => track.stop()); if (id === generation.current) { conversationRef.current = false; setConversation(false); release(); setPhase('error'); setNotice(error instanceof Error ? `Microphone unavailable: ${error.name}` : 'Microphone unavailable.') } }
   }
+  startRef.current = start
 
   const speak = async () => {
     if (!response) return
@@ -171,11 +192,18 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       if (controller.signal.aborted) return
       const url = URL.createObjectURL(blob); const player = new Audio(url)
       playback.current = { audio: player, url }
-      player.onended = () => { stopSpeaking(); setNotice('Local speech finished.') }
-      player.onerror = () => { stopSpeaking(); setNotice('Local speech playback failed.') }
+      player.onended = () => {
+        stopSpeaking()
+        if (conversationRef.current) {
+          setNotice('Reply finished. Listening resumes shortly; stop the conversation at any time.')
+          const turn = generation.current
+          restartTimer.current = window.setTimeout(() => { restartTimer.current = null; if (conversationRef.current && generation.current === turn) void startRef.current() }, 1000)
+        } else setNotice('Local speech finished.')
+      }
+      player.onerror = () => { conversationRef.current = false; setConversation(false); stopSpeaking(); setNotice('Local speech playback failed.') }
       await player.play()
       if (!controller.signal.aborted && playback.current?.audio === player) setNotice(response.length > 1500 ? 'Speaking the first 1,500 characters locally.' : 'Speaking locally.')
-    } catch (error) { if (!controller.signal.aborted) { stopSpeaking(); setNotice(error instanceof Error ? error.message : 'Local speech playback failed.') } }
+    } catch (error) { if (!controller.signal.aborted) { conversationRef.current = false; setConversation(false); stopSpeaking(); setNotice(error instanceof Error ? error.message : 'Local speech playback failed.') } }
     finally { if (speechAbort.current === controller) speechAbort.current = null }
   }
 
@@ -213,19 +241,20 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
           <p className="aevrit-label text-[var(--obs-cyan)]">AEVRIT VOICE</p>
           <h2 className="mt-1 font-display text-lg text-[var(--obs-text)]">{voiceState}</h2>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">{autoSubmit ? 'Speak a request; recording can stop after a pause and send it. Turn off automatic sending to review first.' : 'Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.'}</p>
-          <p className="mt-2 text-xs text-[var(--obs-text-muted)]">Push to talk · Local speech processing · No background listening</p>
+          <p className="mt-2 text-xs text-[var(--obs-text-muted)]">{conversation ? 'Conversation active · microphone resumes after each spoken reply' : 'Push to talk · Local speech processing · No background listening'}</p>
           <p className="mt-1 text-xs text-[var(--obs-text-muted)]">Recognition: {engine || (engineError ? 'status unavailable' : 'checking…')} · Speech: Windows system voice (local)</p>
         </div>
       </div>
     </section>}
     <div className="flex flex-wrap items-center gap-2">
-      {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
-      {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={cancel}>Cancel voice</Button>}
+      {conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={() => { conversationRef.current = true; setConversation(true); autoStopRef.current = true; autoSubmitRef.current = true; setAutoStop(true); setAutoSubmit(true); setAutoSpeak(true); void start() }}>Start conversation</Button>}
+      {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={conversation || speaking || phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
+      {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={() => conversationRef.current ? stopConversation() : cancel()}>Cancel voice</Button>}
       <Button size="sm" variant="ghost" onClick={() => void speak()} disabled={!response || speaking}>Speak last response</Button>
-      {speaking && <Button size="sm" variant="ghost" onClick={() => { stopSpeaking(); setNotice('Speech stopped.') }}>Stop speaking</Button>}
-      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoStop} onChange={(event) => setAutoStop(event.target.checked)} /> Stop after silence</label>
-      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
-      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
+      {speaking && <Button size="sm" variant="ghost" onClick={() => { if (conversationRef.current) stopConversation(); else { stopSpeaking(); setNotice('Speech stopped.') } }}>Stop speaking</Button>}
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoStop} onChange={(event) => setAutoStop(event.target.checked)} /> Stop after silence</label>
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>
