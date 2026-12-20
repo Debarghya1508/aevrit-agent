@@ -24,3 +24,7 @@ Synthetic local speech was recognized by the real Windows engine; local synthesi
 - Some Voice behavior, particularly microphone denial, playback interruption and full desktop audio, needs additional interactive qualification. No claim is made that all app features are fully qualified.
 
 Remaining work: run the real desktop audio loop with the user's microphone and speakers; verify the actual desktop brief and source navigation; investigate the unavailable approval overview and establish a trustworthy approval mechanism before enabling external writes. Existing unrelated changes remain uncommitted and preserved.
+
+### Subsequent desktop check
+
+The actual “Give me my brief” button was clicked after deployment. It navigated to Agent Workspace, but no new brief appeared during the observation. This is a confirmed user-facing failure; the cause has not yet been isolated. Existing historic conversations may still display old WhatsApp sections and outdated connection statuses; those are preserved historical records, not current source results. The desktop reported the local Ollama model available after the service restart.
