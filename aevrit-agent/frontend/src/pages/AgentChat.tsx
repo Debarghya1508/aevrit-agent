@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { IntelligenceCoreEmblem } from '../components/IntelligenceCore'
+import VoiceControls from '../components/VoiceControls'
 import { Banner, Button, ConfirmDialog, StatusBadge, inputClass } from '../components/ui'
 import {
   AlertCircle,
@@ -905,6 +906,7 @@ export default function AgentChat({
                   : 'Local Ollama offline — local mode is blocked'}
               </span>
             </div>
+            <VoiceControls onTranscript={(text) => setInput((previous) => previous.trim() ? `${previous.trim()} ${text}` : text)} response={lastAssistant?.content || ''} processing={sending} />
             <div className="mx-auto flex max-w-3xl items-end gap-2">
               <textarea
                 rows={2}

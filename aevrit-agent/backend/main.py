@@ -2849,6 +2849,36 @@ def agent_runtime_status() -> dict[str, Any]:
 class SentinelOcrIn(BaseModel):
     image_base64: str
 
+class VoiceAudioIn(BaseModel):
+    audio_base64: str = Field(max_length=1_400_000)
+
+
+class VoiceSpeechIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+
+
+@app.post("/api/voice/transcribe")
+def voice_transcribe(req: VoiceAudioIn) -> dict[str, Any]:
+    from backend.voice.transcription import transcribe_audio
+    try:
+        return transcribe_audio(req.audio_base64)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/speak")
+def voice_speak(req: VoiceSpeechIn) -> Response:
+    from backend.voice.transcription import synthesize_speech
+    try:
+        return Response(synthesize_speech(req.text), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
 
 class NexusToolTestIn(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
