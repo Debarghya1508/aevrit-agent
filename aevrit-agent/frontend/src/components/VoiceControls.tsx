@@ -3,7 +3,7 @@ import { Button } from './ui'
 import { IntelligenceCore } from './IntelligenceCore'
 import { useUI } from '../lib/uiStore'
 import { AudioLines, X } from 'lucide-react'
-import { voiceNavigation } from '../lib/voiceNavigation'
+import { voiceNavigation, voiceStopCommand } from '../lib/voiceNavigation'
 import { shouldStopAfterSilence, type VoiceActivity } from '../lib/voiceActivity'
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
@@ -131,6 +131,12 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       if (!body.text?.trim()) { conversationRef.current = false; setConversation(false); setPhase('error'); setNotice('No speech recognized. Try again.'); return }
       if (typeof body.engine === 'string') setEngine(`${body.engine} · verified`)
       const transcript = body.text.trim()
+      const stopCommand = voiceStopCommand(transcript)
+      if (stopCommand) {
+        if (conversationRef.current || stopCommand === 'listening') stopConversation()
+        else { stopSpeaking(); setPhase('ready'); setNotice('Speech stopped. Microphone is off.') }
+        return
+      }
       if (autoSubmitRef.current) {
         const page = voiceNavigation(transcript)
         setPhase('ready')
