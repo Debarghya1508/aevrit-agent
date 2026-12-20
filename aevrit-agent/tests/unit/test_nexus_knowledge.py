@@ -85,3 +85,21 @@ def test_restricted_documents_are_not_returned(indexed_document, tmp_path):
     response = catalog.studio_knowledge_search({'query': 'cobaltquartz', 'limit': 5})
     assert all(item['sensitivity'] != 'restricted' for item in response['results'])
     assert 'RESTRICTED_FIXTURE_ONLY' not in json.dumps(response)
+
+
+def test_restricted_hits_do_not_displace_permitted_results(indexed_document, tmp_path):
+    # More than the retriever's FTS candidate cap, deliberately indexed before
+    # the permitted hit for this unique term.
+    for number in range(65):
+        document = tmp_path / f'restricted-{number}.txt'
+        document.write_text('zirconquery zirconquery zirconquery restricted-only', encoding='utf-8')
+        ingest.index_file(document, sensitivity='restricted', embedding_mode='hashed')
+    permitted = tmp_path / 'permitted.txt'
+    permitted.write_text('zirconquery permitted-source', encoding='utf-8')
+    ingest.index_file(permitted, sensitivity='private', embedding_mode='hashed')
+
+    response = catalog.studio_knowledge_search({'query': 'zirconquery', 'limit': 1})
+    assert len(response['results']) == 1
+    assert 'permitted-source' in response['results'][0]['content']
+    assert response['results'][0]['sensitivity'] == 'private'
+    assert 'restricted-only' not in json.dumps(response)

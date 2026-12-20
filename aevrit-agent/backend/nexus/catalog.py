@@ -198,7 +198,8 @@ def _knowledge_dispatch(arguments: dict, component: str) -> dict:
                     raise PermissionError("Tool is disabled")
             # Lexical mode uses the existing local FTS index; no model or cloud call occurs.
             status = "failed"
-            result = hybrid_search(request.query.strip(), limit=request.limit, retrieval_mode="lexical")
+            result = hybrid_search(request.query.strip(), limit=request.limit, retrieval_mode="lexical",
+                                   allowed_sensitivities=("public", "private"))
         entries = [{"doc_id": row["doc_id"], "chunk_id": row["chunk_id"],
                     "title": str(row.get("title") or "")[:200],
                     "file_path": str(row.get("file_path") or "")[:1024],

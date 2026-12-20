@@ -3,7 +3,7 @@ import re
 import time
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
 
 from backend.database.models import KnowledgeChunk, KnowledgeDocument
 from backend.database.session import session_scope
@@ -46,6 +46,7 @@ def hybrid_search(
     sensitivity: str | None = None,
     or_mode: bool = False,
     retrieval_mode: str = "hybrid_rerank",  # lexical | hashed | semantic | hybrid | hybrid_rerank
+    allowed_sensitivities: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Execute configurable retrieval across lexical FTS5, hashed, BGE-small semantic, or hybrid+rerank."""
     t0 = time.perf_counter()
@@ -72,6 +73,8 @@ def hybrid_search(
             doc_stmt = doc_stmt.where(KnowledgeDocument.source_id == source_id)
         if sensitivity:
             doc_stmt = doc_stmt.where(KnowledgeDocument.sensitivity == sensitivity)
+        if allowed_sensitivities is not None:
+            doc_stmt = doc_stmt.where(KnowledgeDocument.sensitivity.in_(allowed_sensitivities))
 
         docs = session.execute(doc_stmt).scalars().all()
         doc_map = {d.id: d for d in docs}
@@ -87,15 +90,25 @@ def hybrid_search(
         fts_ranks: dict[int, int] = {}
         if retrieval_mode in ("lexical", "hybrid", "hybrid_rerank") and fts_expr:
             try:
-                rows = session.execute(
-                    text(
+                if allowed_sensitivities is None:
+                    statement = text(
                         "SELECT chunk_id, bm25(knowledge_chunks_fts) AS rank_score "
-                        "FROM knowledge_chunks_fts "
-                        "WHERE knowledge_chunks_fts MATCH :q "
+                        "FROM knowledge_chunks_fts WHERE knowledge_chunks_fts MATCH :q "
                         "ORDER BY rank_score ASC LIMIT 60"
-                    ),
-                    {"q": fts_expr},
-                ).fetchall()
+                    )
+                    parameters = {"q": fts_expr}
+                else:
+                    statement = text(
+                        "SELECT knowledge_chunks_fts.chunk_id, bm25(knowledge_chunks_fts) AS rank_score "
+                        "FROM knowledge_chunks_fts "
+                        "JOIN knowledge_chunks kc ON kc.id = CAST(knowledge_chunks_fts.chunk_id AS INTEGER) "
+                        "JOIN knowledge_documents kd ON kd.id = kc.doc_id "
+                        "WHERE knowledge_chunks_fts MATCH :q AND kd.sensitivity IN :allowed "
+                        "AND kd.excluded = 0 AND kd.status = 'indexed' "
+                        "ORDER BY rank_score ASC LIMIT 60"
+                    ).bindparams(bindparam("allowed", expanding=True))
+                    parameters = {"q": fts_expr, "allowed": allowed_sensitivities}
+                rows = session.execute(statement, parameters).fetchall()
                 for rank_pos, r in enumerate(rows, start=1):
                     fts_ranks[int(r[0])] = rank_pos
             except Exception:

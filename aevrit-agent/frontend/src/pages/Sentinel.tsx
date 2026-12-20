@@ -114,7 +114,7 @@ export default function Sentinel({ onAttach }: { onAttach: (text: string) => voi
         </Panel>
         <Panel className="space-y-4 p-5">
           <div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-slate-100">Extracted text</h2><StatusBadge tone="neutral">Local OCR</StatusBadge></div>
-          <textarea aria-label="Extracted text" className={`${inputClass} min-h-64 w-full`} value={text} onChange={(event) => setText(event.target.value)} placeholder="Extracted text appears here for review and correction." />
+          <textarea aria-label="Extracted text" className={`${inputClass} min-h-64 w-full`} value={text} onChange={(event) => { revision.current += 1; setText(event.target.value); setAnalysis(''); setStatus('Text edited; analyze it again for an updated result.') }} placeholder="Extracted text appears here for review and correction." />
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" onClick={() => void analyze('summarize')} disabled={!text.trim() || busy}>Summarize</Button>
             <Button variant="secondary" size="sm" onClick={() => void analyze('explain')} disabled={!text.trim() || busy}>Explain</Button>
