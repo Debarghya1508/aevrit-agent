@@ -1,6 +1,6 @@
 """Deterministic Command-Centre brief tool — real data only, never LLM-guessed.
 
-`build_brief()` assembles MAIL / LINKEDIN / WHATSAPP / CALENDAR / DEADLINES /
+`build_brief()` assembles MAIL / LINKEDIN / CALENDAR / DEADLINES /
 APPROVALS sections from live sources. Every section states honestly when its
 source is disconnected or empty instead of being omitted or fabricated.
 
@@ -125,63 +125,13 @@ def _linkedin_section() -> dict[str, Any]:
         "status": "ok",
         "account": st.get("account"),
         "scopes": scopes,
-        "can_publish": bool(st.get("has_publish_scope")),
+        "can_publish": False,
+        "has_publish_scope": bool(st.get("has_publish_scope")),
         "api_limits": (
             "This integration verified account profile access. It does not provide "
             "an inbox, notifications, job search, or an activity feed."
         ),
         "note": "Posting requires separate permission and remains subject to application write restrictions.",
-    }
-
-
-def _whatsapp_section() -> dict[str, Any]:
-    from backend.comm import intelligence as comm_intel
-    from backend.integrations.connect import social as social_connect
-
-    try:
-        convos = social_connect.inbound_store.list_conversations(limit=10)
-        recent = social_connect.inbound_store.recent(limit=10)
-    except Exception:  # noqa: BLE001
-        return {"status": "error", "error": "Stored WhatsApp messages could not be read."}
-
-    webhook = {"connected": False, "status": "unknown"}
-    try:
-        webhook = social_connect.whatsapp_connection_status()
-    except Exception as exc:  # noqa: BLE001
-        webhook = {"connected": False, "status": "unknown",
-                   "blocker": social_connect._redact_secrets(exc)[:200]}
-
-    classified = []
-    for w in recent:
-        cls = comm_intel.classify_message(
-            body=str(w.get("body") or ""),
-            sender=str(w.get("profile_name") or w.get("wa_from") or ""),
-        )
-        classified.append({
-            "message_id": w.get("message_id"),
-            "from": w.get("profile_name") or w.get("wa_from"),
-            "type": w.get("msg_type"),
-            "preview": str(w.get("body") or "")[:120],
-            "category": cls["category"],
-            "received_at": str(w.get("received_at") or ""),
-        })
-
-    if not convos and not webhook.get("connected"):
-        return {
-            "status": "disconnected",
-            "webhook": {"status": webhook.get("status")},
-            "blocker": webhook.get("blocker", "No messages received and webhook not connected."),
-        }
-    return {
-        "status": "ok" if recent else "empty",
-        "webhook": {"status": webhook.get("status"), "connected": bool(webhook.get("connected"))},
-        "note": f"Stored WhatsApp Business messages. Account status: {webhook.get('status', 'unknown')}; webhook reachability is not verified.",
-        "conversations": [
-            {"from": c.get("wa_from"), "name": c.get("profile_name"),
-             "messages": c.get("message_count"), "last": str(c.get("last_received_at") or "")}
-            for c in convos
-        ],
-        "recent": classified,
     }
 
 
@@ -268,13 +218,12 @@ def _approvals_section() -> dict[str, Any]:
 SECTION_BUILDERS: dict[str, Any] = {
     "mail": _mail_section,
     "linkedin": _linkedin_section,
-    "whatsapp": _whatsapp_section,
     "calendar": _calendar_section,
     "deadlines": _deadlines_section,
     "approvals": _approvals_section,
 }
 
-DEFAULT_SECTIONS = ("mail", "linkedin", "whatsapp", "calendar", "deadlines", "approvals")
+DEFAULT_SECTIONS = ("mail", "linkedin", "calendar", "deadlines", "approvals")
 _SOURCE_SLOTS = threading.BoundedSemaphore(6)
 _SOURCE_BUSY = {name: threading.BoundedSemaphore(1) for name in DEFAULT_SECTIONS}
 _SOURCE_TIMEOUT_SECONDS = 8.0
@@ -359,20 +308,6 @@ def render_brief_text(brief: dict[str, Any]) -> str:
         lines.append("LINKEDIN — not connected. Connect from Social Connections.")
     else:
         lines.append(f"LINKEDIN — unavailable ({li.get('error', 'unknown')})")
-    lines.append("")
-
-    wa = s.get("whatsapp", {})
-    if wa.get("status") == "ok":
-        web = (wa.get("webhook") or {}).get("status", "unknown")
-        lines.append(f"WHATSAPP — account status {web}; webhook reachability unknown; {len(wa.get('conversations', []))} stored conversation(s)")
-        for m in wa.get("recent", [])[:5]:
-            lines.append(f"  • [{m.get('category')}] {m.get('from')}: {m.get('preview')}")
-    elif wa.get("status") == "empty":
-        lines.append("WHATSAPP — no stored messages; webhook reachability is unknown.")
-    elif wa.get("status") == "disconnected":
-        lines.append("WHATSAPP — account not connected; webhook reachability unknown.")
-    else:
-        lines.append(f"WHATSAPP — unavailable ({wa.get('error', 'unknown')})")
     lines.append("")
 
     cal = s.get("calendar", {})

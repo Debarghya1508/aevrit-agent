@@ -42,7 +42,7 @@ def test_build_brief_sections_are_honest() -> None:
     brief = build_brief()
     assert brief["kind"] == "brief"
     assert set(brief["sections"].keys()) == {
-        "mail", "linkedin", "whatsapp", "calendar", "deadlines", "approvals",
+        "mail", "linkedin", "calendar", "deadlines", "approvals",
     }
     for name, section in brief["sections"].items():
         assert section["status"] in {"ok", "empty", "disconnected", "error"}, (name, section)
@@ -51,7 +51,7 @@ def test_build_brief_sections_are_honest() -> None:
 def test_render_brief_text_contains_all_sections() -> None:
     brief = build_brief()
     text = render_brief_text(brief)
-    for header in ("MAIL", "LINKEDIN", "WHATSAPP", "CALENDAR", "DEADLINES", "APPROVALS"):
+    for header in ("MAIL", "LINKEDIN", "CALENDAR", "DEADLINES", "APPROVALS"):
         assert header in text
     assert "Synced:" in text
 
@@ -64,14 +64,8 @@ def test_brief_no_fabricated_content() -> None:
         assert marker not in text
 
 
-def test_whatsapp_section_reports_disconnected() -> None:
-    """With webhook disconnected, section must say so (not omit or invent)."""
-    section = build_brief(["whatsapp"])["sections"]["whatsapp"]
-    assert section["status"] in {"disconnected", "ok", "empty", "error"}
-    if section["status"] == "disconnected":
-        assert "blocker" in section or "not connected" in render_brief_text(
-            build_brief(["whatsapp"])
-        ).lower()
+def test_retired_section_is_not_built() -> None:
+    assert "whatsapp" not in build_brief(["whatsapp"])["sections"]
 
 
 def test_calendar_uses_normalized_service_dates(monkeypatch) -> None:
