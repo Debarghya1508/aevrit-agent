@@ -162,7 +162,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
         void desktopAPI()?.assistance_status().then((status) => setDesktopActivity(status.activity)).catch(() => {})
         if (id !== generation.current) return
         stopConversation()
-        setNotice(result.status === 'opened' ? 'Browser request opened. Conversation is stopped; start it again when ready.' : `Browser request ${result.status}: ${result.reason || 'check your browser.'}`)
+        setNotice(result.status === 'opened' ? 'Desktop request opened. Conversation is stopped; start it again when ready.' : `Desktop request ${result.status}: ${result.reason || 'check your desktop.'}`)
         return
       }
       if (autoSubmitRef.current) {
@@ -281,7 +281,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       </div>
     </section>}
     <div className="flex flex-wrap items-center gap-2">
-      {desktopActive ? <Button size="sm" variant="danger" onClick={stopDesktop}>Stop desktop assistance</Button> : <Button size="sm" variant="secondary" onClick={() => { const api = desktopAPI(); if (!api) { setNotice('Desktop assistance is available only in the AEVRIT desktop app.'); return }; void api.start_assistance().then((result) => { desktopActiveRef.current = result.active; setDesktopActive(result.active); setDesktopActivity([]); setNotice('Desktop assistance active for five minutes: open LinkedIn or search Google by voice. Search text is sent to Google.') }).catch(() => setNotice('Desktop assistance unavailable.')) }}>Start desktop assistance</Button>}
+      {desktopActive ? <Button size="sm" variant="danger" onClick={stopDesktop}>Stop desktop assistance</Button> : <Button size="sm" variant="secondary" onClick={() => { const api = desktopAPI(); if (!api) { setNotice('Desktop assistance is available only in the AEVRIT desktop app.'); return }; void api.start_assistance().then((result) => { desktopActiveRef.current = result.active; setDesktopActive(result.active); setDesktopActivity([]); setNotice('Desktop assistance active for five minutes: open Calculator, Notepad, LinkedIn or search Google by voice. Search text is sent to Google.') }).catch(() => setNotice('Desktop assistance unavailable.')) }}>Start desktop assistance</Button>}
       {conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={() => { conversationRef.current = true; setConversation(true); autoStopRef.current = true; autoSubmitRef.current = true; setAutoStop(true); setAutoSubmit(true); setAutoSpeak(true); void start() }}>Start conversation</Button>}
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={conversation || speaking || phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={() => conversationRef.current ? stopConversation() : cancel()}>Cancel voice</Button>}
@@ -291,7 +291,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
-    {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · opens LinkedIn or Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening LinkedIn and Google searches for five minutes. Search words are sent to Google.</p>}
+    {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · Calculator, Notepad, LinkedIn, Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening Calculator, Notepad and LinkedIn, and Google searches for five minutes. Search words are sent to Google.</p>}
     {desktopActivity.length > 0 && <div aria-label="Recent desktop activity" className="text-xs text-[var(--obs-text-muted)]">Recent desktop activity {desktopActivity.map((item, index) => <span key={index}> · {item.action}: {item.status}</span>)}</div>}
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>

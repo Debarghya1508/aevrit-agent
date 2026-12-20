@@ -28,6 +28,17 @@ def test_browser_failure_is_honest():
     assert assistant.assistance_action('linkedin')['status'] == 'unavailable'
 
 
+def test_only_named_apps_are_launched():
+    launched = []
+    assistant = DesktopAssistant(launcher=lambda name: launched.append(name) or True)
+    assistant.start_assistance()
+    assert assistant.assistance_action('calculator')['status'] == 'opened'
+    assert assistant.assistance_action('notepad')['status'] == 'opened'
+    assert assistant.assistance_action('powershell')['status'] == 'blocked'
+    assert assistant.assistance_action('calculator', 'arbitrary argument')['status'] == 'blocked'
+    assert launched == ['calculator', 'notepad']
+
+
 def test_stop_does_not_wait_for_a_browser_request_already_in_progress():
     entered, release = threading.Event(), threading.Event()
     def slow_open(_):
