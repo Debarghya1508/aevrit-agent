@@ -38,12 +38,19 @@ _BRIEF_EXCLUDE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CALENDAR_BRIEF_RE = re.compile(
+    r"^(?:what(?:'s| is) on my (?:calendar|schedule)|show (?:me )?my (?:calendar|schedule))[?.!\s]*$",
+    re.IGNORECASE,
+)
+
 
 def is_brief_request(message: str) -> bool:
     """True when the user is asking for a status brief (deterministic match)."""
     low = (message or "").strip().lower()
     if not low or len(low) > 200:
         return False
+    if _CALENDAR_BRIEF_RE.fullmatch(low):
+        return True
     if _BRIEF_EXCLUDE_RE.search(low):
         return False
     return bool(_BRIEF_RE.search(low))

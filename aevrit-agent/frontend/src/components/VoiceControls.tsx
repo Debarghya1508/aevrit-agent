@@ -26,12 +26,19 @@ function wavFromSamples(samples: Float32Array, sourceRate: number): string {
   return btoa(binary)
 }
 
-export default function VoiceControls({ onTranscript, response, processing }: { onTranscript: (text: string) => void; response: string; processing: boolean }) {
+export default function VoiceControls({ onTranscript, response, responseId, sessionId, processing }: { onTranscript: (text: string) => void; response: string; responseId: number | null; sessionId: string | null; processing: boolean }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [studioOpen, setStudioOpen] = useState(false)
   const { lowPowerCore } = useUI()
   const [notice, setNotice] = useState('Voice is off. Audio stays on this device and is discarded after transcription.')
   const [speaking, setSpeaking] = useState(false)
+  const [autoSpeak, setAutoSpeak] = useState(false)
+  const [engine, setEngine] = useState<string | null>(null)
+  const [engineError, setEngineError] = useState(false)
+  const seenResponse = useRef<number | null>(responseId)
+  const seenSession = useRef<string | null>(sessionId)
+  const pendingReply = useRef(false)
+  const speakRef = useRef<() => Promise<void>>(async () => {})
   const audio = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; source: MediaStreamAudioSourceNode; chunks: Float32Array[]; count: number; timer: number } | null>(null)
   const abort = useRef<AbortController | null>(null)
   const speechAbort = useRef<AbortController | null>(null)
@@ -63,6 +70,16 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
   }
   useEffect(() => () => { generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
 
+  useEffect(() => {
+    let active = true
+    fetch('/api/voice/status').then(async (result) => {
+      if (!result.ok) throw new Error('Voice status unavailable')
+      const status = await result.json() as { recognition_engine: string | null; recognition_status: string }
+      if (active) setEngine(status.recognition_engine ? `${status.recognition_engine} · ${status.recognition_status}` : 'Local recognition unavailable')
+    }).catch(() => { if (active) setEngineError(true) })
+    return () => { active = false }
+  }, [])
+
   const finish = async () => {
     const current = release()
     if (!current) return
@@ -81,6 +98,7 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
       if (!result.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Local transcription failed')
       if (id !== generation.current) return
       if (!body.text?.trim()) { setPhase('error'); setNotice('No speech recognized. Try again.'); return }
+      if (typeof body.engine === 'string') setEngine(`${body.engine} · verified`)
       onTranscript(body.text.trim()); setPhase('ready'); setNotice('Transcript added below. Review and edit it before sending.')
     } catch (error) {
       if (id === generation.current) { setPhase('error'); setNotice(error instanceof Error ? error.message : 'Local transcription failed') }
@@ -89,6 +107,7 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
 
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) { setPhase('error'); setNotice('Microphone access is unavailable in this desktop view.'); return }
+    if (speaking) stopSpeaking()
     const id = ++generation.current
     let acquired: MediaStream | null = null
     setPhase('requesting'); setNotice('Waiting for microphone permission…')
@@ -130,10 +149,27 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
       player.onended = () => { stopSpeaking(); setNotice('Local speech finished.') }
       player.onerror = () => { stopSpeaking(); setNotice('Local speech playback failed.') }
       await player.play()
-      setNotice(response.length > 1500 ? 'Speaking the first 1,500 characters locally.' : 'Speaking locally.')
+      if (!controller.signal.aborted && playback.current?.audio === player) setNotice(response.length > 1500 ? 'Speaking the first 1,500 characters locally.' : 'Speaking locally.')
     } catch (error) { if (!controller.signal.aborted) { stopSpeaking(); setNotice(error instanceof Error ? error.message : 'Local speech playback failed.') } }
     finally { if (speechAbort.current === controller) speechAbort.current = null }
   }
+
+  speakRef.current = speak
+  useEffect(() => {
+    if (seenSession.current !== sessionId) {
+      seenSession.current = sessionId
+      seenResponse.current = responseId
+      pendingReply.current = false
+      return
+    }
+    if (!autoSpeak) return
+    if (processing) { pendingReply.current = true; return }
+    if (!pendingReply.current || responseId == null || responseId === seenResponse.current) return
+    pendingReply.current = false
+    seenResponse.current = responseId
+    stopSpeaking()
+    void speakRef.current()
+  }, [autoSpeak, processing, responseId, sessionId])
 
   const voiceState = phase === 'requesting' ? 'Waiting for microphone permission' : phase === 'recording' ? 'Listening' : phase === 'transcribing' ? 'Transcribing locally' : speaking ? 'Speaking' : processing ? 'Working' : phase === 'error' ? 'Voice needs attention' : phase === 'ready' ? 'Transcript ready for review' : 'Microphone off'
   const coreState = phase === 'error' ? 'error' : phase === 'recording' || phase === 'transcribing' || speaking || processing ? 'processing' : 'standby'
@@ -153,6 +189,7 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
           <h2 className="mt-1 font-display text-lg text-[var(--obs-text)]">{voiceState}</h2>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.</p>
           <p className="mt-2 text-xs text-[var(--obs-text-muted)]">Push to talk · Local speech processing · No background listening</p>
+          <p className="mt-1 text-xs text-[var(--obs-text-muted)]">Recognition: {engine || (engineError ? 'status unavailable' : 'checking…')} · Speech: Windows system voice (local)</p>
         </div>
       </div>
     </section>}
@@ -160,7 +197,8 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={cancel}>Cancel voice</Button>}
       <Button size="sm" variant="ghost" onClick={() => void speak()} disabled={!response || speaking}>Speak last response</Button>
-      {speaking && <Button size="sm" variant="ghost" onClick={stopSpeaking}>Stop speaking</Button>}
+      {speaking && <Button size="sm" variant="ghost" onClick={() => { stopSpeaking(); setNotice('Speech stopped.') }}>Stop speaking</Button>}
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} Sending uses the selected agent mode and saves chat history.</p>
   </div>

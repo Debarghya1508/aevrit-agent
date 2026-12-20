@@ -1,6 +1,7 @@
 """Bounded Windows speech transcription using an in-memory WAV stream."""
 import base64
 import binascii
+from array import array
 import io
 from pathlib import Path
 import subprocess
@@ -16,6 +17,19 @@ WHISPER_MODEL = VOICE_DIR / 'small.en'
 WHISPER_RUNTIME = VOICE_DIR / 'runtime'
 
 
+def voice_status() -> dict:
+    """Report configured local engines without loading a model or opening a microphone."""
+    windows = sys.platform == 'win32'
+    whisper = windows and (WHISPER_MODEL / 'model.bin').is_file() and (WHISPER_RUNTIME / 'faster_whisper').is_dir()
+    return {
+        'recognition_engine': 'Faster Whisper small.en' if whisper else 'Windows System.Speech' if windows else None,
+        'recognition_status': 'configured' if windows else 'unavailable',
+        'synthesis_engine': 'Windows System.Speech' if windows else None,
+        'processing': 'local',
+        'wake_word': 'unavailable',
+    }
+
+
 def transcribe_audio(encoded: str) -> dict:
     if not isinstance(encoded, str) or len(encoded) > 1_400_000:
         raise ValueError('Audio exceeds the 30-second limit')
@@ -28,13 +42,20 @@ def transcribe_audio(encoded: str) -> dict:
                 raise ValueError('Audio format is not supported')
             if not 0 < wav.getnframes() <= 480000:
                 raise ValueError('Audio is empty or too long')
-            if len(wav.readframes(wav.getnframes())) != wav.getnframes() * 2:
+            samples = wav.readframes(wav.getnframes())
+            if len(samples) != wav.getnframes() * 2:
                 raise ValueError('Audio is incomplete')
     except (binascii.Error, wave.Error, EOFError) as exc:
         raise ValueError('Invalid audio') from exc
     if sys.platform != 'win32':
         raise RuntimeError('Local Windows speech recognition is unavailable')
     whisper_available = (WHISPER_MODEL / 'model.bin').is_file() and (WHISPER_RUNTIME / 'faster_whisper').is_dir()
+    engine = 'Faster Whisper small.en (local)' if whisper_available else 'Windows System.Speech (local)'
+    amplitudes = array('h', samples)
+    if sys.byteorder != 'little':
+        amplitudes.byteswap()
+    if max((abs(sample) for sample in amplitudes), default=0) <= 64:
+        return {'text': '', 'engine': engine, 'audio_retained': False}
     command = ([sys.executable, '-I', str(WHISPER_WORKER), str(WHISPER_RUNTIME), str(WHISPER_MODEL)]
                if whisper_available else
                ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive',
@@ -48,7 +69,7 @@ def transcribe_audio(encoded: str) -> dict:
     if result.returncode != 0:
         raise RuntimeError('Local speech recognition is unavailable')
     text = result.stdout.decode('utf-8', errors='replace').strip()[:4000]
-    return {'text': text, 'engine': 'Faster Whisper small.en (local)' if whisper_available else 'Windows System.Speech (local)', 'audio_retained': False}
+    return {'text': text, 'engine': engine, 'audio_retained': False}
 
 
 def synthesize_speech(text: str) -> bytes:

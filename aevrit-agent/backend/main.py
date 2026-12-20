@@ -2857,6 +2857,12 @@ class VoiceSpeechIn(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
 
 
+@app.get("/api/voice/status")
+def voice_status() -> dict[str, Any]:
+    from backend.voice.transcription import voice_status as get_voice_status
+    return get_voice_status()
+
+
 @app.post("/api/voice/transcribe")
 def voice_transcribe(req: VoiceAudioIn) -> dict[str, Any]:
     from backend.voice.transcription import transcribe_audio

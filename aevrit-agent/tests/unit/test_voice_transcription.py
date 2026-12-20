@@ -11,11 +11,11 @@ from backend.main import app
 from backend.voice import transcription
 
 
-def audio(rate=16000, frames=1600):
+def audio(rate=16000, frames=1600, silence=False):
     data = io.BytesIO()
     with wave.open(data, 'wb') as wav:
         wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(rate)
-        wav.writeframes(b'\0\0' * frames)
+        wav.writeframes((b'\0\0' if silence else b'\x00\x10') * frames)
     return base64.b64encode(data.getvalue()).decode('ascii')
 
 
@@ -60,6 +60,24 @@ def test_installed_whisper_is_used_locally(monkeypatch, tmp_path):
     assert calls[0][1]['input'].startswith(b'RIFF')
 
 
+def test_status_reports_configuration_without_loading_models(monkeypatch, tmp_path):
+    monkeypatch.setattr(transcription.sys, 'platform', 'win32')
+    model = tmp_path / 'model'
+    runtime = tmp_path / 'runtime'
+    monkeypatch.setattr(transcription, 'WHISPER_MODEL', model)
+    monkeypatch.setattr(transcription, 'WHISPER_RUNTIME', runtime)
+    assert transcription.voice_status()['recognition_engine'] == 'Windows System.Speech'
+    model.mkdir()
+    (model / 'model.bin').touch()
+    (runtime / 'faster_whisper').mkdir(parents=True)
+    with TestClient(app) as client:
+        status = client.get('/api/voice/status').json()
+    assert status['recognition_engine'] == 'Faster Whisper small.en'
+    assert status['recognition_status'] == 'configured'
+    assert status['processing'] == 'local'
+    assert status['wake_word'] == 'unavailable'
+
+
 def test_engine_unavailable_is_honest(monkeypatch):
     monkeypatch.setattr(transcription.sys, 'platform', 'win32')
     def unavailable(*args, **kwargs):
@@ -67,6 +85,14 @@ def test_engine_unavailable_is_honest(monkeypatch):
     monkeypatch.setattr(transcription.subprocess, 'run', unavailable)
     with pytest.raises(RuntimeError, match='unavailable'):
         transcription.transcribe_audio(audio())
+
+
+def test_silence_does_not_invoke_recognizer(monkeypatch):
+    monkeypatch.setattr(transcription.sys, 'platform', 'win32')
+    monkeypatch.setattr(transcription.subprocess, 'run', lambda *args, **kwargs: pytest.fail('silence must not invoke the model'))
+    result = transcription.transcribe_audio(audio(silence=True))
+    assert result['text'] == ''
+    assert result['audio_retained'] is False
 
 
 def test_speech_output_is_local_bounded_and_not_cached(monkeypatch):
