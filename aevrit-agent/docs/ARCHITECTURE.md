@@ -111,3 +111,6 @@ Core tables: gmail tokens, approvals (with payload hash + one-time consume), opp
 
 ### OBSIDIAN desktop document versioning
 The Windows launcher derives a cache-busting query parameter from the qualified frontend index SHA-256 digest. The WebView loads a unique document address after a bundle change while remaining on the same loopback origin and preserving settings and session storage.
+
+### Internship deadline drafting
+The scheduler registers the restored local deadline-draft workflow. A persistent opportunity marker prevents repeat creation after draft deletion. The workflow creates editable local drafts and does not write Google Calendar events.

@@ -1,13 +1,15 @@
 """Google Calendar service — status, read-only events, reminders, editable drafts & guarded writes."""
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from googleapiclient.discovery import build
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from backend.core.configuration import get_settings
-from backend.database.models import Application, CalendarEventDraft, Opportunity
+from backend.database.models import Application, CalendarDeadlineDraftMarker, CalendarEventDraft, Opportunity
 from backend.database.session import session_scope
 from backend.integrations.calendar import auth
 
@@ -233,6 +235,52 @@ def draft_list() -> list[dict[str, Any]]:
             select(CalendarEventDraft).order_by(CalendarEventDraft.event_date.asc(), CalendarEventDraft.id.desc())
         ).scalars().all()
         return [_serialize_draft(d) for d in rows]
+
+
+def prepare_internship_deadline_drafts() -> dict[str, Any]:
+    """Create local, editable drafts once per saved internship; never write to Google."""
+    tz_name = get_settings().timezone or "Asia/Kolkata"
+    tz = ZoneInfo(tz_name)
+    now = datetime.now(timezone.utc)
+    created = 0
+    with session_scope() as session:
+        opportunities = session.execute(select(Opportunity).where(
+            Opportunity.deadline.is_not(None), Opportunity.source != "synthetic_fixture"
+        )).scalars().all()
+        for opp in opportunities:
+            if not re.search(r"\bintern(?:ship|s)?\b", opp.title or "", re.IGNORECASE):
+                continue
+            deadline = opp.deadline
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            if deadline <= now:
+                continue
+            if session.get(CalendarDeadlineDraftMarker, opp.id):
+                continue
+            # Respect existing manually suggested drafts, including previously created events.
+            existing = session.execute(select(CalendarEventDraft.id).where(
+                CalendarEventDraft.source_type == "opportunity",
+                CalendarEventDraft.source_ref == str(opp.id),
+            ).limit(1)).first()
+            try:
+                with session.begin_nested():
+                    session.add(CalendarDeadlineDraftMarker(opportunity_id=opp.id))
+                    session.flush()
+                    if not existing:
+                        session.add(CalendarEventDraft(
+                            title=(f"Application deadline: {opp.title}" + (f" ({opp.company})" if opp.company else ""))[:250],
+                            event_date=deadline.astimezone(tz).strftime("%Y-%m-%d"),
+                            start_time="10:00", end_time="10:30", timezone=tz_name,
+                            notes=(f"Saved Career opportunity #{opp.id}. Deadline: {deadline.isoformat()}. "
+                                   "The draft time is a placeholder; check the deadline and edit before approval."),
+                            source_type="opportunity", source_ref=str(opp.id), status="draft",
+                        ))
+                        session.flush()
+                        created += 1
+            except IntegrityError:
+                # Another scheduler already claimed this opportunity.
+                continue
+    return {"ok": True, "created": created, "external_writes": False}
 
 
 def draft_update(draft_id: int, **fields) -> dict[str, Any] | None:

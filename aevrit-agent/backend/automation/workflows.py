@@ -220,6 +220,8 @@ def weekly_career_report() -> dict[str, Any]:
 def register_all() -> None:
     """Register all deterministic workflows with the Aevrit Flow scheduler."""
     from backend.automation.scheduler import register_workflow
+    from backend.integrations.calendar.service import prepare_internship_deadline_drafts
+    register_workflow("prepare_internship_calendar_drafts", prepare_internship_deadline_drafts)
     register_workflow("check_important_emails", check_important_emails)
     register_workflow("discover_opportunities", discover_opportunities)
     register_workflow("morning_briefing", morning_briefing)

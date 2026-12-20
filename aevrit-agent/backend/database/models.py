@@ -395,6 +395,13 @@ class CalendarEventDraft(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class CalendarDeadlineDraftMarker(Base):
+    """Remember automated drafts even after a user deletes the draft."""
+    __tablename__ = "calendar_deadline_draft_markers"
+    opportunity_id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AgentRun(Base):
     """Durable execution record for an agent turn (supports SSE streaming, cancellation & recovery)."""
     __tablename__ = "agent_runs"

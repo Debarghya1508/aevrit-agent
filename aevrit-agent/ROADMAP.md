@@ -217,3 +217,5 @@
 - **Network:** Loopback-only (127.0.0.1); no inbound exposure
 
 - Continue full populated-data workflow, accessibility and live-provider qualification for OBSIDIAN. Investigate existing failed internship Calendar automation separately.
+
+- Verify the enabled internship Calendar-draft job in production when an authorized live run is available; investigate disabled external write controls against the user's stated preferences.
