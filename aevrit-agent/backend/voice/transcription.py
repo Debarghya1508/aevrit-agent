@@ -10,6 +10,10 @@ import wave
 MAX_WAV_BYTES = 1_000_044
 SCRIPT = Path(__file__).with_name('windows_dictation.ps1')
 SPEECH_SCRIPT = Path(__file__).with_name('windows_speech.ps1')
+WHISPER_WORKER = Path(__file__).with_name('whisper_worker.py')
+VOICE_DIR = Path(__file__).resolve().parents[2] / 'data' / 'voice'
+WHISPER_MODEL = VOICE_DIR / 'small.en'
+WHISPER_RUNTIME = VOICE_DIR / 'runtime'
 
 
 def transcribe_audio(encoded: str) -> dict:
@@ -30,9 +34,13 @@ def transcribe_audio(encoded: str) -> dict:
         raise ValueError('Invalid audio') from exc
     if sys.platform != 'win32':
         raise RuntimeError('Local Windows speech recognition is unavailable')
+    whisper_available = (WHISPER_MODEL / 'model.bin').is_file() and (WHISPER_RUNTIME / 'faster_whisper').is_dir()
+    command = ([sys.executable, '-I', str(WHISPER_WORKER), str(WHISPER_RUNTIME), str(WHISPER_MODEL)]
+               if whisper_available else
+               ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive',
+                '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT)])
     try:
-        result = subprocess.run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive',
-                                 '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT)],
+        result = subprocess.run(command,
                                 input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 timeout=45, check=False, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -40,7 +48,7 @@ def transcribe_audio(encoded: str) -> dict:
     if result.returncode != 0:
         raise RuntimeError('Local speech recognition is unavailable')
     text = result.stdout.decode('utf-8', errors='replace').strip()[:4000]
-    return {'text': text, 'engine': 'Windows System.Speech (local)', 'audio_retained': False}
+    return {'text': text, 'engine': 'Faster Whisper small.en (local)' if whisper_available else 'Windows System.Speech (local)', 'audio_retained': False}
 
 
 def synthesize_speech(text: str) -> bytes:

@@ -19,8 +19,9 @@ def audio(rate=16000, frames=1600):
     return base64.b64encode(data.getvalue()).decode('ascii')
 
 
-def test_voice_validation_and_local_process(monkeypatch):
+def test_voice_validation_and_local_process(monkeypatch, tmp_path):
     monkeypatch.setattr(transcription.sys, 'platform', 'win32')
+    monkeypatch.setattr(transcription, 'WHISPER_MODEL', tmp_path / 'missing-model')
     calls = []
     def run(args, **kwargs):
         calls.append((args, kwargs))
@@ -36,6 +37,27 @@ def test_voice_validation_and_local_process(monkeypatch):
         assert client.post('/api/voice/transcribe', json={'audio_base64': 'not-base64!'}).status_code == 400
         assert client.post('/api/voice/transcribe', json={'audio_base64': audio(rate=8000)}).status_code == 400
         assert len(calls) == 1
+
+
+def test_installed_whisper_is_used_locally(monkeypatch, tmp_path):
+    model = tmp_path / 'model'
+    runtime = tmp_path / 'runtime'
+    model.mkdir()
+    (model / 'model.bin').touch()
+    (runtime / 'faster_whisper').mkdir(parents=True)
+    monkeypatch.setattr(transcription, 'WHISPER_MODEL', model)
+    monkeypatch.setattr(transcription, 'WHISPER_RUNTIME', runtime)
+    monkeypatch.setattr(transcription.sys, 'platform', 'win32')
+    calls = []
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(returncode=0, stdout=b'What is two plus two?', stderr=b'')
+    monkeypatch.setattr(transcription.subprocess, 'run', run)
+    result = transcription.transcribe_audio(audio())
+    assert result['text'] == 'What is two plus two?'
+    assert result['engine'] == 'Faster Whisper small.en (local)'
+    assert calls[0][0][1:3] == ['-I', str(transcription.WHISPER_WORKER)]
+    assert calls[0][1]['input'].startswith(b'RIFF')
 
 
 def test_engine_unavailable_is_honest(monkeypatch):
