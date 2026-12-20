@@ -7,6 +7,19 @@ from desktop import aevrit_desktop
 from scripts import install_desktop_shortcut
 
 
+def test_studio_launch_url_changes_with_installed_bundle(monkeypatch, tmp_path):
+    monkeypatch.setattr(aevrit_desktop, 'REPO_ROOT', tmp_path)
+    assert aevrit_desktop.studio_launch_url() == aevrit_desktop.STUDIO_URL
+    index = tmp_path / 'frontend' / 'dist' / 'index.html'
+    index.parent.mkdir(parents=True)
+    index.write_text('first bundle', encoding='utf-8')
+    first = aevrit_desktop.studio_launch_url()
+    assert first.startswith(aevrit_desktop.STUDIO_URL + '?bundle=')
+    assert first == aevrit_desktop.studio_launch_url()
+    index.write_text('second bundle', encoding='utf-8')
+    assert aevrit_desktop.studio_launch_url() != first
+
+
 def test_user_data_separation(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("AEVRIT_DESKTOP_ISOLATED", "1")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))

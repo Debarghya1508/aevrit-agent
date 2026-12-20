@@ -9,6 +9,7 @@ Provides:
 - Graceful shutdown terminating the managed backend process
 """
 import ctypes
+import hashlib
 import subprocess
 import sys
 import threading
@@ -28,6 +29,16 @@ STUDIO_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/"
 MUTEX_NAME = "Global\\AEVRIT_Studio_SingleInstance_v2"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_VALUE = "AEVRITStudio"
+
+
+def studio_launch_url() -> str:
+    """Version the WebView document URL when the installed frontend changes."""
+    try:
+        index = (REPO_ROOT / "frontend" / "dist" / "index.html").read_bytes()
+    except OSError:
+        return STUDIO_URL
+    revision = hashlib.sha256(index).hexdigest()[:16]
+    return f"{STUDIO_URL}?bundle={revision}"
 
 
 def acquire_single_instance_mutex() -> int | None:
@@ -196,7 +207,7 @@ def run_desktop_app() -> int:
     quitting = threading.Event()
     window = webview.create_window(
         "AEVRIT Studio — Personal Intelligence OS",
-        STUDIO_URL,
+        studio_launch_url(),
         width=1366,
         height=840,
         min_size=(960, 640),

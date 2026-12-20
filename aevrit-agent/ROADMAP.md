@@ -215,3 +215,5 @@
 - **OS:** Windows 11 (PowerShell 5.1)
 - **Local Models:** Use GGUF/llama.cpp if needed; cloud only with explicit consent
 - **Network:** Loopback-only (127.0.0.1); no inbound exposure
+
+- Continue full populated-data workflow, accessibility and live-provider qualification for OBSIDIAN. Investigate existing failed internship Calendar automation separately.

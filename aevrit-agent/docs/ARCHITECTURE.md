@@ -108,3 +108,6 @@ Core tables: gmail tokens, approvals (with payload hash + one-time consume), opp
 - OAuth refresh token file ACL-hardened to the current user.
 - External sends, drafts and posts always pass the Approval Centre.
 - Google Testing mode: refresh tokens expire after 7 days; `scripts/gmail_authorize.py` re-authorizes in one step.
+
+### OBSIDIAN desktop document versioning
+The Windows launcher derives a cache-busting query parameter from the qualified frontend index SHA-256 digest. The WebView loads a unique document address after a bundle change while remaining on the same loopback origin and preserving settings and session storage.
