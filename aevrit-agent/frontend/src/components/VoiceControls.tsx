@@ -3,6 +3,8 @@ import { Button } from './ui'
 import { IntelligenceCore } from './IntelligenceCore'
 import { useUI } from '../lib/uiStore'
 import { AudioLines, X } from 'lucide-react'
+import { voiceNavigation } from '../lib/voiceNavigation'
+import { shouldStopAfterSilence, type VoiceActivity } from '../lib/voiceActivity'
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
 const MAX_SECONDS = 30
@@ -26,13 +28,23 @@ function wavFromSamples(samples: Float32Array, sourceRate: number): string {
   return btoa(binary)
 }
 
-export default function VoiceControls({ onTranscript, response, responseId, sessionId, processing }: { onTranscript: (text: string) => void; response: string; responseId: number | null; sessionId: string | null; processing: boolean }) {
+export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, response, responseId, sessionId, processing }: { onTranscript: (text: string) => void; onAutoSubmit: (text: string) => void; onNavigate?: (page: string) => void; response: string; responseId: number | null; sessionId: string | null; processing: boolean }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [studioOpen, setStudioOpen] = useState(false)
   const { lowPowerCore } = useUI()
   const [notice, setNotice] = useState('Voice is off. Audio stays on this device and is discarded after transcription.')
   const [speaking, setSpeaking] = useState(false)
-  const [autoSpeak, setAutoSpeak] = useState(false)
+  const [autoSpeak, setAutoSpeak] = useState(true)
+  const [autoSubmit, setAutoSubmit] = useState(true)
+  const [autoStop, setAutoStop] = useState(true)
+  const autoStopRef = useRef(autoStop)
+  const autoSubmitRef = useRef(autoSubmit)
+  const submitRef = useRef(onAutoSubmit)
+  const navigateRef = useRef(onNavigate)
+  autoSubmitRef.current = autoSubmit
+  autoStopRef.current = autoStop
+  submitRef.current = onAutoSubmit
+  navigateRef.current = onNavigate
   const [engine, setEngine] = useState<string | null>(null)
   const [engineError, setEngineError] = useState(false)
   const seenResponse = useRef<number | null>(responseId)
@@ -99,7 +111,15 @@ export default function VoiceControls({ onTranscript, response, responseId, sess
       if (id !== generation.current) return
       if (!body.text?.trim()) { setPhase('error'); setNotice('No speech recognized. Try again.'); return }
       if (typeof body.engine === 'string') setEngine(`${body.engine} · verified`)
-      onTranscript(body.text.trim()); setPhase('ready'); setNotice('Transcript added below. Review and edit it before sending.')
+      const transcript = body.text.trim()
+      if (autoSubmitRef.current) {
+        const page = voiceNavigation(transcript)
+        setPhase('ready')
+        if (page && navigateRef.current) { setNotice('Opening the requested workspace.'); navigateRef.current(page) }
+        else { setNotice('Sending recognized speech to AEVRIT.'); submitRef.current(transcript) }
+      } else {
+        onTranscript(transcript); setPhase('ready'); setNotice('Transcript added below. Review and edit it before sending.')
+      }
     } catch (error) {
       if (id === generation.current) { setPhase('error'); setNotice(error instanceof Error ? error.message : 'Local transcription failed') }
     } finally { if (abort.current === controller) abort.current = null }
@@ -120,18 +140,23 @@ export default function VoiceControls({ onTranscript, response, responseId, sess
       const processor = context.createScriptProcessor(4096, 1, 1)
       const chunks: Float32Array[] = []
       const current = { stream, context, source, processor, chunks, count: 0, timer: 0 }
+      const activity: VoiceActivity = { lastSpeechMs: null }
       processor.onaudioprocess = (event) => {
         const limit = Math.floor(context.sampleRate * MAX_SECONDS)
         const remaining = limit - current.count
         if (remaining <= 0) return
         const part = event.inputBuffer.getChannelData(0).slice(0, remaining)
         current.chunks.push(part); current.count += part.length
+        let energy = 0
+        for (const sample of part) energy += sample * sample
+        const level = Math.sqrt(energy / Math.max(part.length, 1))
+        if (autoStopRef.current && audio.current === current && shouldStopAfterSilence(activity, level, performance.now())) void finish()
       }
       source.connect(processor); processor.connect(context.destination)
       audio.current = current
       acquired = null
       current.timer = window.setTimeout(() => { void finish() }, MAX_SECONDS * 1000)
-      setPhase('recording'); setNotice('Recording locally. Stop when finished; maximum 30 seconds.')
+      setPhase('recording'); setNotice('Recording locally. Stops after a pause when enabled, or press Stop; maximum 30 seconds.')
     } catch (error) { acquired?.getTracks().forEach((track) => track.stop()); if (id === generation.current) { release(); setPhase('error'); setNotice(error instanceof Error ? `Microphone unavailable: ${error.name}` : 'Microphone unavailable.') } }
   }
 
@@ -171,7 +196,7 @@ export default function VoiceControls({ onTranscript, response, responseId, sess
     void speakRef.current()
   }, [autoSpeak, processing, responseId, sessionId])
 
-  const voiceState = phase === 'requesting' ? 'Waiting for microphone permission' : phase === 'recording' ? 'Listening' : phase === 'transcribing' ? 'Transcribing locally' : speaking ? 'Speaking' : processing ? 'Working' : phase === 'error' ? 'Voice needs attention' : phase === 'ready' ? 'Transcript ready for review' : 'Microphone off'
+  const voiceState = phase === 'requesting' ? 'Waiting for microphone permission' : phase === 'recording' ? 'Listening' : phase === 'transcribing' ? 'Transcribing locally' : speaking ? 'Speaking' : processing ? 'Working' : phase === 'error' ? 'Voice needs attention' : phase === 'ready' ? (autoSubmit ? 'Voice input complete' : 'Transcript ready for review') : 'Microphone off'
   const coreState = phase === 'error' ? 'error' : phase === 'recording' || phase === 'transcribing' || speaking || processing ? 'processing' : 'standby'
 
   return <div className="mx-auto mb-2 max-w-3xl space-y-2">
@@ -187,7 +212,7 @@ export default function VoiceControls({ onTranscript, response, responseId, sess
         <div className="min-w-0 text-center sm:text-left">
           <p className="aevrit-label text-[var(--obs-cyan)]">AEVRIT VOICE</p>
           <h2 className="mt-1 font-display text-lg text-[var(--obs-text)]">{voiceState}</h2>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.</p>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">{autoSubmit ? 'Speak a request; recording can stop after a pause and send it. Turn off automatic sending to review first.' : 'Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.'}</p>
           <p className="mt-2 text-xs text-[var(--obs-text-muted)]">Push to talk · Local speech processing · No background listening</p>
           <p className="mt-1 text-xs text-[var(--obs-text-muted)]">Recognition: {engine || (engineError ? 'status unavailable' : 'checking…')} · Speech: Windows system voice (local)</p>
         </div>
@@ -198,8 +223,10 @@ export default function VoiceControls({ onTranscript, response, responseId, sess
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={cancel}>Cancel voice</Button>}
       <Button size="sm" variant="ghost" onClick={() => void speak()} disabled={!response || speaking}>Speak last response</Button>
       {speaking && <Button size="sm" variant="ghost" onClick={() => { stopSpeaking(); setNotice('Speech stopped.') }}>Stop speaking</Button>}
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoStop} onChange={(event) => setAutoStop(event.target.checked)} /> Stop after silence</label>
+      <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
-    <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} Sending uses the selected agent mode and saves chat history.</p>
+    <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>
 }
