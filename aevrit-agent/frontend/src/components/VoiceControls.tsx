@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui'
+import { IntelligenceCore } from './IntelligenceCore'
+import { useUI } from '../lib/uiStore'
+import { AudioLines, X } from 'lucide-react'
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
 const MAX_SECONDS = 30
@@ -25,6 +28,8 @@ function wavFromSamples(samples: Float32Array, sourceRate: number): string {
 
 export default function VoiceControls({ onTranscript, response, processing }: { onTranscript: (text: string) => void; response: string; processing: boolean }) {
   const [phase, setPhase] = useState<Phase>('idle')
+  const [studioOpen, setStudioOpen] = useState(false)
+  const { lowPowerCore } = useUI()
   const [notice, setNotice] = useState('Voice is off. Audio stays on this device and is discarded after transcription.')
   const [speaking, setSpeaking] = useState(false)
   const audio = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; source: MediaStreamAudioSourceNode; chunks: Float32Array[]; count: number; timer: number } | null>(null)
@@ -130,13 +135,32 @@ export default function VoiceControls({ onTranscript, response, processing }: { 
     finally { if (speechAbort.current === controller) speechAbort.current = null }
   }
 
-  return <div className="mx-auto mb-2 max-w-3xl space-y-1">
+  const voiceState = phase === 'requesting' ? 'Waiting for microphone permission' : phase === 'recording' ? 'Listening' : phase === 'transcribing' ? 'Transcribing locally' : speaking ? 'Speaking' : processing ? 'Working' : phase === 'error' ? 'Voice needs attention' : phase === 'ready' ? 'Transcript ready for review' : 'Microphone off'
+  const coreState = phase === 'error' ? 'error' : phase === 'recording' || phase === 'transcribing' || speaking || processing ? 'processing' : 'standby'
+
+  return <div className="mx-auto mb-2 max-w-3xl space-y-2">
+    <div className="flex items-center justify-between gap-3">
+      <button type="button" onClick={() => setStudioOpen((open) => !open)} aria-expanded={studioOpen} aria-controls="aevrit-voice-studio" className="inline-flex items-center gap-2 rounded-md px-2 py-1 text-xs font-medium text-[var(--obs-cyan)] transition-colors hover:bg-[var(--obs-cyan)]/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--obs-cyan)]">
+        {studioOpen ? <X size={14} /> : <AudioLines size={14} />} {studioOpen ? 'Close voice studio' : 'Open voice studio'}
+      </button>
+      <span className="text-xs text-[var(--obs-text-muted)]" aria-live="polite">{voiceState}</span>
+    </div>
+    {studioOpen && <section id="aevrit-voice-studio" aria-label="Voice studio" className="overflow-hidden rounded-xl border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-5 py-4 sm:px-7">
+      <div className="flex flex-col items-center gap-1 sm:flex-row sm:gap-6">
+        <div className="shrink-0" aria-hidden="true"><IntelligenceCore state={coreState} lowPower={lowPowerCore} size={148} /></div>
+        <div className="min-w-0 text-center sm:text-left">
+          <p className="aevrit-label text-[var(--obs-cyan)]">AEVRIT VOICE</p>
+          <h2 className="mt-1 font-display text-lg text-[var(--obs-text)]">{voiceState}</h2>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.</p>
+          <p className="mt-2 text-xs text-[var(--obs-text-muted)]">Push to talk · Local speech processing · No background listening</p>
+        </div>
+      </div>
+    </section>}
     <div className="flex flex-wrap items-center gap-2">
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={cancel}>Cancel voice</Button>}
       <Button size="sm" variant="ghost" onClick={() => void speak()} disabled={!response || speaking}>Speak last response</Button>
       {speaking && <Button size="sm" variant="ghost" onClick={stopSpeaking}>Stop speaking</Button>}
-      <span className="text-xs text-[var(--obs-text-muted)]">{processing ? 'Agent processing' : speaking ? 'Speaking' : phase}</span>
     </div>
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} Sending uses the selected agent mode and saves chat history.</p>
   </div>
