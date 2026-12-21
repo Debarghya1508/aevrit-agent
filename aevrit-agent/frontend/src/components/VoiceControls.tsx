@@ -204,7 +204,12 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       acquired = stream
       if (id !== generation.current) { stream.getTracks().forEach((track) => track.stop()); return }
-      stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => { if (conversationRef.current) stopConversation() }, { once: true }))
+      stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => {
+        if (id !== generation.current || audio.current?.stream !== stream) return
+        if (conversationRef.current) stopConversation()
+        else cancel()
+        setPhase('error'); setNotice('Microphone disconnected. Reconnect it and start again.')
+      }, { once: true }))
       const context = new AudioContext()
       const source = context.createMediaStreamSource(stream)
       const processor = context.createScriptProcessor(4096, 1, 1)
@@ -276,6 +281,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
 
   const voiceState = phase === 'requesting' ? 'Waiting for microphone permission' : phase === 'recording' ? 'Listening' : phase === 'transcribing' ? 'Transcribing locally' : speaking ? 'Speaking' : processing ? 'Working' : phase === 'error' ? 'Voice needs attention' : phase === 'ready' ? (autoSubmit ? 'Voice input complete' : 'Transcript ready for review') : 'Microphone off'
   const coreState = phase === 'error' ? 'error' : phase === 'recording' || phase === 'transcribing' || speaking || processing ? 'processing' : 'standby'
+  const beginConversation = () => { conversationRef.current = true; setConversation(true); autoStopRef.current = true; autoSubmitRef.current = true; setAutoStop(true); setAutoSubmit(true); setAutoSpeak(true); void start() }
 
   return <div className="mx-auto mb-2 max-w-3xl space-y-2">
     <div className="flex items-center justify-between gap-3">
@@ -285,25 +291,30 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       <span className="text-xs text-[var(--obs-text-muted)]" aria-live="polite">{voiceState}</span>
     </div>
     {studioOpen && <section id="aevrit-voice-studio" aria-label="Voice studio" className="overflow-hidden rounded-xl border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-5 py-4 sm:px-7">
-      <div className="flex flex-col items-center gap-1 sm:flex-row sm:gap-6">
-        <div className="shrink-0" aria-hidden="true"><IntelligenceCore state={coreState} lowPower={lowPowerCore} size={148} /></div>
+      <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-7">
+        <div className="shrink-0" aria-hidden="true"><IntelligenceCore state={coreState} lowPower={lowPowerCore} size={196} /></div>
         <div className="min-w-0 text-center sm:text-left">
           <p className="aevrit-label text-[var(--obs-cyan)]">AEVRIT VOICE</p>
           <h2 className="mt-1 font-display text-lg text-[var(--obs-text)]">{voiceState}</h2>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--obs-text-secondary)]">{autoSubmit ? 'Speak a request; recording can stop after a pause and send it. Turn off automatic sending to review first.' : 'Speak naturally, review your words, then send. Use the controls below to record or hear the latest response.'}</p>
           <p className="mt-2 text-xs text-[var(--obs-text-muted)]">{conversation ? 'Conversation active · microphone resumes after each spoken reply' : 'Push to talk · Local speech processing · No background listening'}</p>
           <p className="mt-1 text-xs text-[var(--obs-text-muted)]">Recognition: {engine || (engineError ? 'status unavailable' : 'checking…')} · Speech: Windows system voice (local)</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
+            {conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={beginConversation}>Start conversation</Button>}
+            {speaking && <Button size="sm" variant="ghost" onClick={() => { if (conversationRef.current) stopConversation(); else { stopSpeaking(); setNotice('Speech stopped.') } }}>Stop speaking</Button>}
+          </div>
+          <p className="mt-3 text-xs text-[var(--obs-text-muted)]">Try “Give me my brief”, “Open Calendar”, or “Search my notes for…”</p>
         </div>
       </div>
     </section>}
     <div className="flex flex-wrap items-center gap-2">
       {desktopActive ? <Button size="sm" variant="danger" onClick={stopDesktop}>Stop desktop assistance</Button> : <Button size="sm" variant="secondary" onClick={() => { const api = desktopAPI(); if (!api) { setNotice('Desktop assistance is available only in the AEVRIT desktop app.'); return }; void api.start_assistance().then((result) => { desktopActiveRef.current = result.active; setDesktopActive(result.active); setDesktopActivity([]); setNotice('Desktop assistance active for five minutes: open a selected file or folder, Calculator, Notepad, LinkedIn or search Google by voice. Search text is sent to Google.') }).catch(() => setNotice('Desktop assistance unavailable.')) }}>Start desktop assistance</Button>}
       {desktopActive && <><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_file')}>Choose file</Button><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_folder')}>Choose folder</Button></>}
-      {conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={() => { conversationRef.current = true; setConversation(true); autoStopRef.current = true; autoSubmitRef.current = true; setAutoStop(true); setAutoSubmit(true); setAutoSpeak(true); void start() }}>Start conversation</Button>}
+      {!studioOpen && (conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={beginConversation}>Start conversation</Button>)}
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={conversation || speaking || phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={() => conversationRef.current ? stopConversation() : cancel()}>Cancel voice</Button>}
       <Button size="sm" variant="ghost" onClick={() => void speak()} disabled={!response || speaking}>Speak last response</Button>
-      {speaking && <Button size="sm" variant="ghost" onClick={() => { if (conversationRef.current) stopConversation(); else { stopSpeaking(); setNotice('Speech stopped.') } }}>Stop speaking</Button>}
+      {speaking && !studioOpen && <Button size="sm" variant="ghost" onClick={() => { if (conversationRef.current) stopConversation(); else { stopSpeaking(); setNotice('Speech stopped.') } }}>Stop speaking</Button>}
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoStop} onChange={(event) => setAutoStop(event.target.checked)} /> Stop after silence</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
