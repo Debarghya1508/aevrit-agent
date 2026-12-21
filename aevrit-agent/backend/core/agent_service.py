@@ -59,6 +59,39 @@ def get_messages(session_id: str) -> list[dict[str, Any]]:
         return [_message_dict(r) for r in rows]
 
 
+def _complete_local_read(session_id: str, message: str, builder, name: str) -> dict[str, Any]:
+    if get_session(session_id) is None:
+        raise AgentServiceError(f"Session {session_id} not found")
+    started = time.monotonic()
+    content, details = builder()
+    duration_ms = int((time.monotonic() - started) * 1000)
+    run_id, now = uuid.uuid4().hex, datetime.now(timezone.utc)
+    with session_scope() as session:
+        cs = session.get(ChatSession, session_id)
+        if cs is None:
+            raise AgentServiceError(f"Session {session_id} not found")
+        session.add(ChatMessage(session_id=session_id, role="user", content=message, created_at=now))
+        reply = ChatMessage(session_id=session_id, role="assistant", content=content,
+                            meta={name: details}, duration_ms=duration_ms, created_at=now)
+        session.add(reply)
+        session.flush()
+        run = AgentRun(id=run_id, session_id=session_id, user_message=message,
+                       status="completed", model=f"deterministic:{name}", assistant_message_id=reply.id,
+                       duration_ms=duration_ms, created_at=now, started_at=now, finished_at=now)
+        session.add(run)
+        session.add(AgentRunEvent(run_id=run_id, seq=1, event_type="run_started",
+                                  payload={"run_id": run_id, "session_id": session_id,
+                                           "model": f"deterministic:{name}", "engine": name}, created_at=now))
+        session.add(AgentRunEvent(run_id=run_id, seq=2, event_type="tool_completed",
+                                  payload={"name": name, "status": details['status']}, created_at=now))
+        session.add(AgentRunEvent(run_id=run_id, seq=3, event_type="run_completed",
+                                  payload={"run_id": run_id, "duration_ms": duration_ms, "engine": name}, created_at=now))
+        cs.updated_at = now
+        cs.last_status = "ok" if details['status'] in ('ok', 'empty', 'partial') else "error"
+        session.flush()
+        return _run_dict(run)
+
+
 def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> dict[str, Any]:
     """Send a user message to the Hermes runtime and persist the exchange.
     
@@ -76,6 +109,22 @@ def send_message(session_id: str, message: str, timeout_seconds: int = 180) -> d
         # Title the session from the first user message
         if cs.title == "New conversation":
             cs.title = message[:80]
+
+    from backend.integrations.gmail.voice_search import is_internship_search, search_reply as search_gmail
+    if is_internship_search(message):
+        started = time.monotonic()
+        content, details = search_gmail()
+        with session_scope() as session:
+            cs = session.get(ChatSession, session_id)
+            if cs is None:
+                raise AgentServiceError(f"Session {session_id} vanished")
+            reply = ChatMessage(session_id=session_id, role="assistant", content=content,
+                                meta={"gmail_search": details}, duration_ms=int((time.monotonic() - started) * 1000),
+                                created_at=datetime.now(timezone.utc))
+            session.add(reply)
+            cs.updated_at = datetime.now(timezone.utc)
+            session.flush()
+            return _message_dict(reply)
 
     # Deterministic brief tool: route briefing intents before any engine choice.
     from backend.brief.tool import build_brief, is_brief_request, render_brief_text
@@ -238,6 +287,10 @@ def start_run(
     from backend.core import ollama_client
 
     settings = get_settings()
+
+    from backend.integrations.gmail.voice_search import is_internship_search, search_reply as search_gmail
+    if is_internship_search(message):
+        return _complete_local_read(session_id, message, search_gmail, 'gmail_search')
 
     # Deterministic brief tool (fast path): no engine, no LLM guessing.
     from backend.brief.tool import build_brief, is_brief_request, render_brief_text

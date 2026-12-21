@@ -36,7 +36,7 @@ interface Message {
   content: string
   error?: string | null
   duration_ms?: number | null
-  meta?: { brief?: BriefData | null } | null
+  meta?: { brief?: BriefData | null; gmail_search?: { sources?: { title: string; source_url?: string | null }[] } } | null
   created_at: string
 }
 
@@ -822,7 +822,12 @@ export default function AgentChat({
                     {m.meta?.brief ? (
                       <BriefCard brief={m.meta.brief} onNavigate={onNavigate} refreshing={sending} onRefresh={() => void send('Give me my brief')} />
                     ) : (
-                      <FormattedResponse content={m.content || (m.error ? '—' : '…')} />
+                      <>
+                        <FormattedResponse content={m.content || (m.error ? '—' : '…')} />
+                        {m.meta?.gmail_search?.sources?.map((source, index) => source.source_url && /^https:\/\/mail\.google\.com\/mail\/u\/0\/#all\/[A-Za-z0-9_-]+$/.test(source.source_url) ? (
+                          <a key={`${source.source_url}-${index}`} href={source.source_url} target="_blank" rel="noreferrer" className="block text-xs text-[var(--obs-cyan)] hover:underline">Open Gmail thread: {source.title}</a>
+                        ) : null)}
+                      </>
                     )}
                     {m.error && (
                       <div className="mt-2 flex items-start gap-2 rounded border border-[#FF646E]/25 bg-[#FF646E]/8 px-3 py-2 text-xs text-[#FF646E]">
