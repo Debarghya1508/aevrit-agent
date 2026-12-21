@@ -7,7 +7,8 @@ import { voiceNavigation, voiceStopCommand } from '../lib/voiceNavigation'
 import { shouldStopAfterSilence, type VoiceActivity } from '../lib/voiceActivity'
 import { desktopVoiceAction } from '../lib/desktopVoice'
 
-type DesktopAPI = { start_assistance: () => Promise<{ active: boolean }>; stop_assistance: () => Promise<unknown>; assistance_status: () => Promise<{ active: boolean; activity: { action: string; status: string }[] }>; assistance_action: (action: string, query: string) => Promise<{ status: string; reason?: string; summary?: string }> }
+type PilotResult = { status: string; reason?: string; summary?: string; source?: string }
+type DesktopAPI = { start_assistance: () => Promise<{ active: boolean }>; stop_assistance: () => Promise<unknown>; assistance_status: () => Promise<{ active: boolean; activity: { action: string; status: string }[]; pilot_progress?: string }>; assistance_action: (action: string, query: string) => Promise<PilotResult>; pilot_search: (query: string) => Promise<PilotResult> }
 const desktopAPI = () => (window as unknown as { pywebview?: { api?: DesktopAPI } }).pywebview?.api
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
@@ -45,6 +46,9 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
   const [desktopActive, setDesktopActive] = useState(false)
   const [desktopBusy, setDesktopBusy] = useState(false)
   const [fileSummary, setFileSummary] = useState('')
+  const [pilotQuery, setPilotQuery] = useState('')
+  const [pilotResult, setPilotResult] = useState<PilotResult | null>(null)
+  const [pilotProgress, setPilotProgress] = useState('idle')
   const desktopBusyRef = useRef(false)
   const [desktopActivity, setDesktopActivity] = useState<{ action: string; status: string }[]>([])
   const desktopActiveRef = useRef(false)
@@ -125,6 +129,18 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     } catch { setNotice('The Windows selection dialog is unavailable.') }
     finally { desktopBusyRef.current = false; setDesktopBusy(false) }
   }
+  const runPilot = async (query: string) => {
+    const api = desktopAPI()
+    if (!desktopActiveRef.current || !api || desktopBusyRef.current) { setNotice('Start desktop assistance first.'); return }
+    desktopBusyRef.current = true; setDesktopBusy(true); setPilotResult(null); setPilotProgress('starting')
+    try {
+      const result = await api.pilot_search(query)
+      setPilotResult(result); setPilotProgress(result.status)
+      setNotice(result.status === 'completed' ? 'Browser research complete.' : `Browser research ${result.status}: ${result.reason || 'stopped.'}`)
+      const status = await api.assistance_status(); setDesktopActivity(status.activity)
+    } catch { setPilotProgress('unavailable'); setNotice('Browser Pilot is unavailable in this desktop app.') }
+    finally { desktopBusyRef.current = false; setDesktopBusy(false) }
+  }
   useEffect(() => {
     const onVisibility = () => { if (document.hidden) { if (conversationRef.current) stopConversation(); if (desktopActiveRef.current) stopDesktop() } }
     document.addEventListener('visibilitychange', onVisibility)
@@ -133,7 +149,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
   useEffect(() => () => { if (desktopActiveRef.current) void desktopAPI()?.stop_assistance().catch(() => {}); desktopActiveRef.current = false; conversationRef.current = false; if (restartTimer.current !== null) window.clearTimeout(restartTimer.current); generation.current += 1; abort.current?.abort(); release(); speechAbort.current?.abort(); if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url) } }, [])
   useEffect(() => {
     if (!desktopActive) return
-    const timer = window.setInterval(() => { void desktopAPI()?.assistance_status().then((status) => { setDesktopActivity(status.activity); if (!status.active) { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance expired.') } }).catch(() => { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance unavailable.') }) }, 3000)
+    const timer = window.setInterval(() => { void desktopAPI()?.assistance_status().then((status) => { setDesktopActivity(status.activity); if (status.pilot_progress) setPilotProgress(status.pilot_progress); if (!status.active) { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance expired.') } }).catch(() => { desktopActiveRef.current = false; setDesktopActive(false); setNotice('Desktop assistance unavailable.') }) }, 3000)
     return () => window.clearInterval(timer)
   }, [desktopActive])
 
@@ -177,6 +193,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       if (autoSubmitRef.current && desktopAction) {
         setPhase('ready')
         if (!desktopActiveRef.current || !desktopAPI()) { setNotice('Start desktop assistance to use this browser command.'); return }
+        if (desktopAction.action === 'pilot_search') { stopConversation(); void runPilot(desktopAction.query); return }
         const result = await desktopAPI()!.assistance_action(desktopAction.action, desktopAction.query)
         void desktopAPI()?.assistance_status().then((status) => setDesktopActivity(status.activity)).catch(() => {})
         if (id !== generation.current) return
@@ -325,6 +342,8 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     </div>
     {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · selected files and folders, local text summaries, Calculator, Notepad, LinkedIn, Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening a file or folder you select, local summaries of UTF-8 text and Markdown files up to 20 KB, Calculator, Notepad and LinkedIn, and Google searches for five minutes. Search words are sent to Google.</p>}
     {desktopActivity.length > 0 && <div aria-label="Recent desktop activity" className="text-xs text-[var(--obs-text-muted)]">Recent desktop activity {desktopActivity.map((item, index) => <span key={index}> · {item.action}: {item.status}</span>)}</div>}
+    {desktopActive && <section aria-label="Browser Pilot" className="rounded-lg border border-[var(--obs-line)] p-3 text-xs text-[var(--obs-text-secondary)]"><strong>Browser Pilot · Bing search only</strong><p className="mt-1">Uses a separate temporary Edge profile, without your signed-in accounts. Search words are sent to Bing. Actions on other sites, submissions and account changes are blocked.</p><div className="mt-2 flex gap-2"><input aria-label="Browser Pilot search" className="min-w-0 flex-1 rounded border border-[var(--obs-line)] bg-transparent p-2" maxLength={120} value={pilotQuery} onChange={(event) => setPilotQuery(event.target.value)} placeholder="Search topic" /><Button size="sm" variant="secondary" disabled={desktopBusy || !pilotQuery.trim()} onClick={() => void runPilot(pilotQuery)}>Search and summarize</Button></div><p role="status" className="mt-2">Browser: {pilotProgress.replaceAll('_', ' ')}</p></section>}
+    {pilotResult?.summary && <section aria-label="Browser Pilot result" className="rounded-lg border border-[var(--obs-line)] p-3 text-sm text-[var(--obs-text)]"><strong>Local summary of untrusted search results</strong><p className="mt-2 whitespace-pre-wrap">{pilotResult.summary}</p><p className="mt-2 text-xs">Search source: {pilotResult.source}</p><Button size="sm" variant="ghost" onClick={() => setPilotResult(null)}>Dismiss</Button></section>}
     {fileSummary && <section aria-label="Local file summary" className="rounded-lg border border-[var(--obs-line)] p-3 text-sm text-[var(--obs-text)]"><div className="flex items-center justify-between gap-2"><strong>Local file summary</strong><Button size="sm" variant="ghost" onClick={() => setFileSummary('')}>Dismiss</Button></div><p className="mt-2 whitespace-pre-wrap">{fileSummary}</p><p className="mt-2 text-xs text-[var(--obs-text-muted)]">Generated locally from your selected file; verify against the source. Not saved to chat or Knowledge.</p></section>}
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>

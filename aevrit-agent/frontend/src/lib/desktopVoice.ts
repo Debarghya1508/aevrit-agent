@@ -1,9 +1,11 @@
-export type DesktopVoiceAction = { action: 'linkedin' | 'calculator' | 'notepad' | 'select_file' | 'select_folder' | 'summarize_file'; query: '' } | { action: 'search'; query: string }
+export type DesktopVoiceAction = { action: 'linkedin' | 'calculator' | 'notepad' | 'select_file' | 'select_folder' | 'summarize_file'; query: '' } | { action: 'search' | 'pilot_search'; query: string }
 
 /** Only a directly spoken, complete command may be offered to the desktop scope. */
 export function desktopVoiceAction(text: string): DesktopVoiceAction | null {
   const command = text.trim().replace(/[.!?]+$/, '').replace(/^hey[, ]+aevrit[, ]+/i, '')
   if (/^open linkedin$/i.test(command)) return { action: 'linkedin', query: '' }
+  const pilot = /^(?:research|summarize) (?:the )?web for (.{1,120})$/i.exec(command)
+  if (pilot && !/[\x00-\x1f]/.test(pilot[1])) return { action: 'pilot_search', query: pilot[1].trim() }
   if (/^(?:summarize|summarise) (?:a |the |my )?(?:file|document|notes)$/i.test(command)) return { action: 'summarize_file', query: '' }
   if (/^open (?:a |the )?file$/i.test(command)) return { action: 'select_file', query: '' }
   if (/^open (?:a |the )?folder$/i.test(command)) return { action: 'select_folder', query: '' }

@@ -20,6 +20,8 @@ class DesktopAssistant:
         self._stopped = threading.Event()
         self._stopped.set()
         self._activity = []
+        self._pilot_guard = threading.Lock()
+        self._pilot_progress = 'idle'
 
     @staticmethod
     def _open_windows_file(path):
@@ -39,6 +41,8 @@ class DesktopAssistant:
 
     def start_assistance(self):
         with self._lock:
+            if self._pilot_guard.locked():
+                return {"active": False, "reason": "Previous browser task is still stopping."}
             self._expires = self._clock() + 300
             self._stopped.clear()
             self._activity = []
@@ -50,7 +54,34 @@ class DesktopAssistant:
 
     def assistance_status(self):
         with self._lock:
-            return {"active": not self._stopped.is_set() and self._clock() < self._expires, "activity": list(self._activity)}
+            return {"active": not self._stopped.is_set() and self._clock() < self._expires, "activity": list(self._activity), "pilot_progress": self._pilot_progress}
+
+    def pilot_search(self, query):
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 120 or any(ord(c) < 32 for c in query):
+            return {"status": "blocked", "reason": "Search must contain 1 to 120 printable characters."}
+        if self._stopped.is_set() or self._clock() >= self._expires:
+            return {"status": "blocked", "reason": "Start desktop assistance first."}
+        if not self._pilot_guard.acquire(blocking=False):
+            return {"status": "blocked", "reason": "A browser task is already running."}
+        timeout = threading.Timer(max(0.0, self._expires - self._clock()), self._stopped.set)
+        timeout.daemon = True
+        timeout.start()
+        try:
+            from desktop.browser_pilot import run_search
+            self._pilot_progress = 'starting'
+            result = run_search(query.strip(), self._stopped, lambda value: setattr(self, '_pilot_progress', value))
+            if self._stopped.is_set() or self._clock() >= self._expires:
+                result = {"status": "cancelled", "reason": "Session stopped or expired."}
+            self._pilot_progress = result['status']
+            with self._lock:
+                self._result('browser_search', result['status'])
+            return result
+        except Exception:
+            self._pilot_progress = 'unavailable'
+            return {"status": "unavailable", "reason": "Browser search failed or was blocked. Check Edge and the connection."}
+        finally:
+            timeout.cancel()
+            self._pilot_guard.release()
 
     def _result(self, action, status, reason=None):
         self._activity.append({"action": action, "status": status})

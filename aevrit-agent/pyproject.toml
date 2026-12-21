@@ -84,6 +84,7 @@ desktop = [
     "pywebview>=5.0",
     "pystray>=0.19.5",
     "pillow>=10.0.0",
+    "playwright>=1.66.1,<2", # Apache-2.0; uses installed Microsoft Edge
 ]
 
 [tool.setuptools.packages.find]
