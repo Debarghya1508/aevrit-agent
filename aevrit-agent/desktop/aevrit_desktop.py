@@ -206,7 +206,12 @@ def run_desktop_app() -> int:
         return 1
 
     quitting = threading.Event()
-    assistant = DesktopAssistant()
+    def choose_item(action):
+        kind = webview.FileDialog.OPEN if action == 'select_file' else webview.FileDialog.FOLDER
+        selected = window.create_file_dialog(kind, allow_multiple=False)
+        return selected[0] if selected else None
+
+    assistant = DesktopAssistant(picker=choose_item)
     window = webview.create_window(
         "AEVRIT Studio — Personal Intelligence OS",
         studio_launch_url(),

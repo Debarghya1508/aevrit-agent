@@ -39,6 +39,45 @@ def test_only_named_apps_are_launched():
     assert launched == ['calculator', 'notepad']
 
 
+def test_picker_only_opens_user_selected_supported_items(tmp_path):
+    note = tmp_path / 'note.txt'
+    note.write_text('synthetic', encoding='utf-8')
+    unsafe = tmp_path / 'program.exe'
+    unsafe.write_bytes(b'synthetic')
+    selected, opened = [str(note)], []
+    assistant = DesktopAssistant(picker=lambda _: selected[0], file_opener=lambda path: opened.append(path) or True)
+    assistant.start_assistance()
+    assert assistant.assistance_action('select_file')['status'] == 'opened'
+    assert opened == [note]
+    assert assistant.assistance_action('select_file', str(note))['status'] == 'blocked'
+    selected[0] = str(unsafe)
+    assert assistant.assistance_action('select_file')['status'] == 'blocked'
+    selected[0] = str(tmp_path)
+    assert assistant.assistance_action('select_folder')['status'] == 'opened'
+    selected[0] = None
+    assert assistant.assistance_action('select_file')['status'] == 'cancelled'
+
+
+def test_stopping_while_picker_is_open_prevents_open(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+    note = tmp_path / 'note.txt'
+    note.write_text('synthetic', encoding='utf-8')
+    opened, result = [], []
+    def pick(_):
+        entered.set()
+        assert release.wait(2)
+        return str(note)
+    assistant = DesktopAssistant(picker=pick, file_opener=lambda path: opened.append(path) or True)
+    assistant.start_assistance()
+    thread = threading.Thread(target=lambda: result.append(assistant.assistance_action('select_file')))
+    thread.start()
+    assert entered.wait(1)
+    assistant.stop_assistance()
+    release.set()
+    thread.join(2)
+    assert not thread.is_alive() and result[0]['status'] == 'blocked' and not opened
+
+
 def test_stop_does_not_wait_for_a_browser_request_already_in_progress():
     entered, release = threading.Event(), threading.Event()
     def slow_open(_):
