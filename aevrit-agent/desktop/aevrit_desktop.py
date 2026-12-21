@@ -207,7 +207,7 @@ def run_desktop_app() -> int:
 
     quitting = threading.Event()
     def choose_item(action):
-        kind = webview.FileDialog.OPEN if action == 'select_file' else webview.FileDialog.FOLDER
+        kind = webview.FileDialog.FOLDER if action == 'select_folder' else webview.FileDialog.OPEN
         selected = window.create_file_dialog(kind, allow_multiple=False)
         return selected[0] if selected else None
 

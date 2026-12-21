@@ -7,7 +7,7 @@ import { voiceNavigation, voiceStopCommand } from '../lib/voiceNavigation'
 import { shouldStopAfterSilence, type VoiceActivity } from '../lib/voiceActivity'
 import { desktopVoiceAction } from '../lib/desktopVoice'
 
-type DesktopAPI = { start_assistance: () => Promise<{ active: boolean }>; stop_assistance: () => Promise<unknown>; assistance_status: () => Promise<{ active: boolean; activity: { action: string; status: string }[] }>; assistance_action: (action: string, query: string) => Promise<{ status: string; reason?: string }> }
+type DesktopAPI = { start_assistance: () => Promise<{ active: boolean }>; stop_assistance: () => Promise<unknown>; assistance_status: () => Promise<{ active: boolean; activity: { action: string; status: string }[] }>; assistance_action: (action: string, query: string) => Promise<{ status: string; reason?: string; summary?: string }> }
 const desktopAPI = () => (window as unknown as { pywebview?: { api?: DesktopAPI } }).pywebview?.api
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'ready' | 'error'
@@ -44,6 +44,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
   const [conversation, setConversation] = useState(false)
   const [desktopActive, setDesktopActive] = useState(false)
   const [desktopBusy, setDesktopBusy] = useState(false)
+  const [fileSummary, setFileSummary] = useState('')
   const desktopBusyRef = useRef(false)
   const [desktopActivity, setDesktopActivity] = useState<{ action: string; status: string }[]>([])
   const desktopActiveRef = useRef(false)
@@ -108,15 +109,17 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     setDesktopActive(false)
     void desktopAPI()?.stop_assistance().catch(() => {})
   }
-  const chooseDesktopItem = async (action: 'select_file' | 'select_folder') => {
+  const chooseDesktopItem = async (action: 'select_file' | 'select_folder' | 'summarize_file') => {
     const api = desktopAPI()
     if (!desktopActiveRef.current || !api || desktopBusyRef.current) return
     desktopBusyRef.current = true
     setDesktopBusy(true)
+    setFileSummary('')
     setNotice('Choose an item in the Windows dialog, or cancel it.')
     try {
       const result = await api.assistance_action(action, '')
-      setNotice(result.status === 'opened' ? 'Selected item opened.' : `Selection ${result.status}: ${result.reason || 'check your desktop.'}`)
+      if (result.status === 'completed' && result.summary) setFileSummary(result.summary)
+      setNotice(result.status === 'opened' ? 'Selected item opened.' : result.status === 'completed' ? 'Local file summary ready.' : `Selection ${result.status}: ${result.reason || 'check your desktop.'}`)
       const status = await api.assistance_status()
       setDesktopActivity(status.activity)
     } catch { setNotice('The Windows selection dialog is unavailable.') }
@@ -178,7 +181,8 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
         void desktopAPI()?.assistance_status().then((status) => setDesktopActivity(status.activity)).catch(() => {})
         if (id !== generation.current) return
         stopConversation()
-        setNotice(result.status === 'opened' ? 'Desktop request opened. Conversation is stopped; start it again when ready.' : `Desktop request ${result.status}: ${result.reason || 'check your desktop.'}`)
+        if (result.status === 'completed' && result.summary) setFileSummary(result.summary)
+        setNotice(result.status === 'opened' ? 'Desktop request opened. Conversation is stopped; start it again when ready.' : result.status === 'completed' ? 'Local file summary ready.' : `Desktop request ${result.status}: ${result.reason || 'check your desktop.'}`)
         return
       }
       if (autoSubmitRef.current) {
@@ -309,7 +313,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
     </section>}
     <div className="flex flex-wrap items-center gap-2">
       {desktopActive ? <Button size="sm" variant="danger" onClick={stopDesktop}>Stop desktop assistance</Button> : <Button size="sm" variant="secondary" onClick={() => { const api = desktopAPI(); if (!api) { setNotice('Desktop assistance is available only in the AEVRIT desktop app.'); return }; void api.start_assistance().then((result) => { desktopActiveRef.current = result.active; setDesktopActive(result.active); setDesktopActivity([]); setNotice('Desktop assistance active for five minutes: open a selected file or folder, Calculator, Notepad, LinkedIn or search Google by voice. Search text is sent to Google.') }).catch(() => setNotice('Desktop assistance unavailable.')) }}>Start desktop assistance</Button>}
-      {desktopActive && <><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_file')}>Choose file</Button><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_folder')}>Choose folder</Button></>}
+      {desktopActive && <><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_file')}>Choose file</Button><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('select_folder')}>Choose folder</Button><Button size="sm" variant="ghost" disabled={desktopBusy} onClick={() => void chooseDesktopItem('summarize_file')}>Summarize text file</Button></>}
       {!studioOpen && (conversation ? <Button size="sm" variant="danger" onClick={stopConversation}>Stop conversation</Button> : <Button size="sm" variant="secondary" disabled={phase === 'requesting' || phase === 'recording' || phase === 'transcribing' || processing} onClick={beginConversation}>Start conversation</Button>)}
       {phase === 'recording' ? <Button size="sm" variant="secondary" onClick={() => void finish()}>Stop recording</Button> : <Button size="sm" variant="secondary" onClick={() => void start()} disabled={conversation || speaking || phase === 'requesting' || phase === 'transcribing' || processing}>Start microphone</Button>}
       {(phase === 'requesting' || phase === 'recording' || phase === 'transcribing') && <Button size="sm" variant="ghost" onClick={() => conversationRef.current ? stopConversation() : cancel()}>Cancel voice</Button>}
@@ -319,8 +323,9 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSubmit} onChange={(event) => setAutoSubmit(event.target.checked)} /> Send recognized speech automatically</label>
       <label className="inline-flex items-center gap-2 text-xs text-[var(--obs-text-secondary)]"><input type="checkbox" disabled={conversation} checked={autoSpeak} onChange={(event) => { pendingReply.current = false; seenResponse.current = responseId; setAutoSpeak(event.target.checked); if (!event.target.checked) stopSpeaking() }} /> Speak new replies</label>
     </div>
-    {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · selected files and folders, Calculator, Notepad, LinkedIn, Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening a file or folder you select, Calculator, Notepad and LinkedIn, and Google searches for five minutes. Search words are sent to Google.</p>}
+    {desktopActive ? <p role="status" className="text-xs text-[var(--obs-cyan)]">Desktop assistance active · selected files and folders, local text summaries, Calculator, Notepad, LinkedIn, Google search · expires after 5 minutes</p> : <p className="text-xs text-[var(--obs-text-muted)]">Desktop assistance permits opening a file or folder you select, local summaries of UTF-8 text and Markdown files up to 20 KB, Calculator, Notepad and LinkedIn, and Google searches for five minutes. Search words are sent to Google.</p>}
     {desktopActivity.length > 0 && <div aria-label="Recent desktop activity" className="text-xs text-[var(--obs-text-muted)]">Recent desktop activity {desktopActivity.map((item, index) => <span key={index}> · {item.action}: {item.status}</span>)}</div>}
+    {fileSummary && <section aria-label="Local file summary" className="rounded-lg border border-[var(--obs-line)] p-3 text-sm text-[var(--obs-text)]"><div className="flex items-center justify-between gap-2"><strong>Local file summary</strong><Button size="sm" variant="ghost" onClick={() => setFileSummary('')}>Dismiss</Button></div><p className="mt-2 whitespace-pre-wrap">{fileSummary}</p><p className="mt-2 text-xs text-[var(--obs-text-muted)]">Generated locally from your selected file; verify against the source. Not saved to chat or Knowledge.</p></section>}
     <p role="status" className="text-xs text-[var(--obs-text-muted)]">{notice} {autoSubmit ? 'Recognized speech sends automatically; external actions remain subject to existing restrictions. ' : ''}Sending uses the selected agent mode and saves chat history.</p>
   </div>
 }

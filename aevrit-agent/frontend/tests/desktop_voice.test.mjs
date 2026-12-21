@@ -9,6 +9,8 @@ test('accepts only bounded complete browser commands', () => {
   assert.deepEqual(desktopVoiceAction('Open the notepad'), { action: 'notepad', query: '' })
   assert.deepEqual(desktopVoiceAction('Open a file'), { action: 'select_file', query: '' })
   assert.deepEqual(desktopVoiceAction('Open folder'), { action: 'select_folder', query: '' })
+  assert.deepEqual(desktopVoiceAction('Summarize my notes'), { action: 'summarize_file', query: '' })
+  assert.equal(desktopVoiceAction('Summarize file C:\\secrets.txt'), null)
   assert.equal(desktopVoiceAction('Open file C:\\secrets.txt'), null)
   assert.equal(desktopVoiceAction('Open calculator and delete files'), null)
   assert.equal(desktopVoiceAction('Open LinkedIn and publish a post'), null)
