@@ -114,3 +114,5 @@ The Windows launcher derives a cache-busting query parameter from the qualified 
 
 ### Internship deadline drafting
 The scheduler registers the restored local deadline-draft workflow. A persistent opportunity marker prevents repeat creation after draft deletion. The workflow creates editable local drafts and does not write Google Calendar events.
+
+The shared shell exposes the current workspace as a presentation-only data attribute for scoped visual styling. Voice styling reflects existing runtime state; no service contracts changed.

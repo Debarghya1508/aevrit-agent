@@ -131,3 +131,42 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Workspace polish: quiet graphite surfaces and task-specific hierarchy. */
+.obs-main { background: linear-gradient(155deg, #0a0d12 0%, #0b0d11 54%, #0d1018 100%); overscroll-behavior: contain; }
+.obs-primary-nav button { border-radius: 8px; transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease; }
+.obs-primary-nav button[aria-current=page] { background: linear-gradient(90deg, #1c3039, #19232c); box-shadow: inset 0 0 0 1px rgba(125,220,250,.14); }
+.obs-command-hero { border-color: rgba(154,191,207,.18); background: radial-gradient(ellipse at 83% 45%, rgba(65,151,186,.16), transparent 45%), linear-gradient(125deg, #131a21, #10131c 70%, #151827); box-shadow: 0 16px 44px rgba(0,0,0,.22); }
+.obs-command-hero::after { opacity: .55; }
+.obs-command-content h1 { max-width: 15ch; text-wrap: balance; }
+.obs-command-composer { background: rgba(7,11,16,.76); border-color: rgba(185,211,223,.22); }
+.obs-command-shortcuts button { border-radius: 8px; }
+.obs-command-core { position: relative; }
+.obs-home-content .aevrit-panel { padding-bottom: 22px; }
+.obs-home-content li { transition: background-color 150ms ease; }
+.obs-home-content li:hover { background-color: rgba(125,220,250,.025); }
+.obs-chat-shell { border-color: rgba(179,204,216,.16); box-shadow: 0 14px 38px rgba(0,0,0,.18); }
+.obs-conversation { background: linear-gradient(155deg, #0c1117, #0a0d12 60%); }
+.obs-message-user { background: linear-gradient(135deg, #1c3039, #17232d); border-color: #36515e; }
+.obs-message-response { line-height: 1.7; }
+.obs-chat-composer { background: linear-gradient(180deg, #111820, #10151b); }
+.obs-chat-composer textarea:focus { border-color: var(--obs-border-focus); box-shadow: 0 0 0 2px rgba(125,220,250,.1); }
+.obs-voice-studio { background: radial-gradient(ellipse at 15% 50%, rgba(88,153,181,.12), transparent 46%), #0b1016; transition: border-color 180ms ease, background-color 180ms ease; }
+.obs-voice-studio[data-state=processing] { border-color: rgba(125,220,250,.45); }
+.obs-voice-studio[data-state=error] { border-color: rgba(240,120,136,.5); }
+.obs-main[data-page=inbox] .aevrit-panel, .obs-main[data-page=mail] .aevrit-panel,
+.obs-main[data-page=career] .aevrit-panel, .obs-main[data-page=calendar] .aevrit-panel,
+.obs-main[data-page=connect] .aevrit-panel, .obs-main[data-page=settings] .aevrit-panel { background: linear-gradient(145deg, #131920, #11151b); border-color: rgba(181,202,213,.12); }
+.obs-main[data-page=inbox] table, .obs-main[data-page=career] table { width: 100%; }
+.obs-main input, .obs-main select, .obs-main textarea { min-width: 0; }
+.obs-main button:focus-visible, .obs-primary-nav button:focus-visible { outline: 2px solid var(--obs-cyan); outline-offset: 2px; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .obs-primary-nav button:hover:not([aria-current=page]) { transform: translateX(2px); }
+  .obs-command-shortcuts button:hover { transform: translateY(-1px); }
+}
+@media (max-width: 767px) {
+  .obs-agent-workspace { height: calc(100dvh - 8rem); min-height: 360px; }
+  .obs-chat-composer { max-height: 58%; overflow-y: auto; overscroll-behavior: contain; }
+  .obs-voice-studio { padding: 1rem; }
+  .obs-command-hero { gap: 16px; }
+}

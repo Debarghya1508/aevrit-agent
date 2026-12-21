@@ -311,7 +311,7 @@ export default function VoiceControls({ onTranscript, onAutoSubmit, onNavigate, 
       </button>
       <span className="text-xs text-[var(--obs-text-muted)]" aria-live="polite">{voiceState}</span>
     </div>
-    {studioOpen && <section id="aevrit-voice-studio" aria-label="Voice studio" className="overflow-hidden rounded-xl border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-5 py-4 sm:px-7">
+    {studioOpen && <section id="aevrit-voice-studio" aria-label="Voice studio" data-state={coreState} className="obs-voice-studio overflow-hidden rounded-xl border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-5 py-4 sm:px-7">
       <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-7">
         <div className="shrink-0" aria-hidden="true"><IntelligenceCore state={coreState} lowPower={lowPowerCore} size={196} /></div>
         <div className="min-w-0 text-center sm:text-left">

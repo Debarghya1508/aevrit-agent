@@ -556,7 +556,7 @@ export default function Layout({
         </header>
 
         {/* Scrollable Workspace Content */}
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-7 lg:px-9 lg:py-7">
+        <main data-page={page} className="obs-main flex-1 overflow-y-auto px-4 py-6 sm:px-7 lg:px-9 lg:py-7">
           <div className="mx-auto max-w-6xl">{children}</div>
         </main>
 

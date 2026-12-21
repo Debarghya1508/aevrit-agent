@@ -219,3 +219,5 @@
 - Continue full populated-data workflow, accessibility and live-provider qualification for OBSIDIAN. Investigate existing failed internship Calendar automation separately.
 
 - Verify the enabled internship Calendar-draft job in production when an authorized live run is available; investigate disabled external write controls against the user's stated preferences.
+
+- Continue connected-data and accessibility qualification of polished workspaces, including screen-reader and reduced-motion checks.

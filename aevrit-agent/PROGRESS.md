@@ -211,3 +211,5 @@ Only platform needing **no paid service, no public HTTPS endpoint, and no app re
 - OBSIDIAN definitive frontend: new command composition, wider PRIME view, shared palette and responsive fixes. Desktop WebView bundle cache fixed; native window verified. Isolated regression 261 passed plus 6 desktop tests. See AEVRIT_DEFINITIVE_UI_QUALIFICATION.md.
 
 - Restored missing internship Calendar-draft workflow and scheduler registration; 266 isolated tests passed. Live brief and refresh rendered. Immediate production workflow run blocked by automatic review; live job completion remains unverified.
+
+- Refined OBSIDIAN shell, command, conversation, voice and priority workspace surfaces; isolated responsive preview checked at four sizes. Desktop build installed; live-window verification depends on reopening the minimized app.

@@ -704,7 +704,7 @@ export default function AgentChat({
   )
 
   return (
-    <div className="flex h-[calc(100vh-8.5rem)] flex-col lg:h-[calc(100vh-8.25rem)]">
+    <div className="obs-agent-workspace flex h-[calc(100vh-8.5rem)] flex-col lg:h-[calc(100vh-8.25rem)]">
       {/* Workspace Header */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/8 pb-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -887,7 +887,7 @@ export default function AgentChat({
           )}
 
           {/* Command Composer */}
-          <div className="border-t border-slate-200/8 bg-[#080B10] px-4 py-3 sm:px-8">
+          <div className="obs-chat-composer border-t border-slate-200/8 bg-[#080B10] px-4 py-3 sm:px-8">
             <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center gap-1 rounded border border-slate-200/10 bg-[#050609] p-0.5 font-mono-tech">
                 {(['auto', 'local', 'hermes'] as const).map((m) => (
