@@ -43,3 +43,19 @@ Playwright 1.66.1 is licensed Apache-2.0 and declared in the desktop extra.
 The Windows workflow expects Microsoft Edge at its standard installation path.
 Experimental wake-word work remains deferred. The earlier work-in-progress
 report describes an earlier Google candidate and is retained as history.
+
+## Search summary improvement
+
+Browser Pilot now extracts bounded Bing result titles and snippets instead of
+feeding page navigation to the local model. If no usable snippets are present,
+it reports that a summary is unavailable. The output includes selected snippets
+so users can compare the model's response with the search page. These snippets
+and the generated summary can be inaccurate or incomplete; the tool does not
+visit or verify the underlying sources. Search text still goes to Bing and
+summarization stays local.
+
+The normal desktop app was restarted and a typed live Python search displayed
+the local summary and snippets. The targeted isolated suite passed 17 tests,
+including synthetic Edge pages and the missing-snippets case. This live check
+did not repeat a microphone test. A separate preceding voice check confirmed
+the command routing fix.
