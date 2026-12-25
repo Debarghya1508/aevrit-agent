@@ -52,15 +52,38 @@ class Settings(BaseSettings):
     hermes_home: Path = Path.home() / "AppData" / "Local" / "hermes"
     hermes_default_model: str = "gemini-3.5-flash-lite"
 
-    # Privacy controls
+    # Privacy & Safety Controls (DRY_RUN=true globally overrides legacy live-write flags)
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
+    dry_run: bool = True  # Hard default: simulate external actions unless explicitly toggled off
 
+    # Rate limits & deduplication defaults (persisted overrides live in RuntimeConfig SQLite table)
+    daily_email_cap: int = 10
+    daily_job_app_cap: int = 15
+    professor_cooldown_days: int = 30
+    followup_delay_days: int = 10
+
+    # Cloud LLM provider API keys (optional; loaded strictly from env)
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+
+    # Cryptographic approval HMAC key (never falls back to a hardcoded literal)
+    approval_hmac_key: str = ""
+
+    # Telegram quick-approve bridge (fail-closed if allowed chat IDs are empty)
+    telegram_bot_token: str = ""
+    telegram_allowed_chat_ids: str = ""
+
+    # Legacy live-write flags (still gated by dry_run=False and Approval Centre)
     calendar_writes_enabled: bool = False
     linkedin_publishes_enabled: bool = False
     calendar_write_policy_file: Path = BASE_DIR / "data" / "calendar_write_policy.json"
 
-    # Generated documents, tokens & Hermes project skills directories
+    # Config, profile, generated documents, screenshots, tokens & Hermes skills directories
+    config_dir: Path = BASE_DIR / "config"
+    models_config_file: Path = BASE_DIR / "config" / "models.yaml"
+    user_profile_file: Path = BASE_DIR / "data" / "user_profile.yaml"
     documents_dir: Path = BASE_DIR / "data" / "documents"
+    screenshots_dir: Path = BASE_DIR / "data" / "screenshots"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
     token_dir: Path = BASE_DIR / "secrets" / "tokens"
 
@@ -72,10 +95,22 @@ class Settings(BaseSettings):
     def calendar_scope_list(self) -> list[str]:
         return [s.strip() for s in self.calendar_scopes.split(",") if s.strip()]
 
+    @property
+    def telegram_allowed_chat_id_list(self) -> list[str]:
+        return [s.strip() for s in self.telegram_allowed_chat_ids.split(",") if s.strip()]
+
+    @property
+    def effective_calendar_writes_enabled(self) -> bool:
+        return (not self.dry_run) and bool(self.calendar_writes_enabled)
+
+    @property
+    def effective_linkedin_publishes_enabled(self) -> bool:
+        return (not self.dry_run) and bool(self.linkedin_publishes_enabled)
+
 
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    for sub in ("data", "logs", "secrets", "secrets/tokens", "data/documents"):
+    for sub in ("config", "data", "data/documents", "data/screenshots", "logs", "secrets", "secrets/tokens"):
         (BASE_DIR / sub).mkdir(parents=True, exist_ok=True)
     return settings

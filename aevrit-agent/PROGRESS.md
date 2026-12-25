@@ -283,3 +283,11 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
 - Calendar writing was explicitly enabled; LinkedIn post preparation and account-bound local review were added and activated. Provider execution was tested only with mocks. Local review sessions do not independently authenticate a human.
 
 - Agents now exclude demo-labelled opportunities, distinguish suggestions from created drafts, report partial failures, count verified skills correctly, and use local AI synthesis when cloud processing is disabled. Existing mission records remain preserved pending explicit classification.
+
+## JARVIS-Hermes Phase 1 (feat/jarvis-hermes)
+
+- Merged JARVIS-Hermes safety invariants into root `AGENTS.md`, added `AEVRIT_DRY_RUN=true` default (globally overriding legacy live-write flags), rate-limit/cooldown defaults, `config/models.yaml`, and `data/user_profile.yaml`.
+- Added additive `Approval` columns and new SQLite tables (`used_approval_nonces`, `approval_events`, `runtime_config`, `llm_usage_logs`, `professor_contacts` with `followup_due_at`/`last_thread_id`, `paper_sources`, `job_application_runs`) with idempotent migrations.
+- Upgraded `backend/security/approval_token.py` to UUID string IDs, SQLite-persisted nonces, and fail-closed HMAC key resolution (no hardcoded fallback).
+- Built `backend/llm_router/` (Hermes/Ollama, Gemini, OpenAI, failover, explicit cloud-block warnings, `LLMUsageLog` cost logging) and wired `backend/routing/router.py` as the single routing facade.
+- Verified with `pytest`: **327 passed, 2 skipped, 2 deselected** (including 10 new Phase 1 tests).

@@ -75,6 +75,16 @@ def init_db() -> None:
             "knowledge_chunks": [
                 ("embedding_model", "VARCHAR(96) DEFAULT 'hashed-subword-128d'"),
             ],
+            "approvals": [
+                ("agent_type", "VARCHAR(32) DEFAULT 'system_action'"),
+                ("priority", "VARCHAR(16) DEFAULT 'normal'"),
+                ("match_score", "FLOAT NULL"),
+                ("model_used", "VARCHAR(96) NULL"),
+                ("summary", "TEXT NULL"),
+                ("approval_token", "VARCHAR(256) NULL"),
+                ("execution_result", "JSON NULL"),
+                ("user_feedback", "TEXT NULL"),
+            ],
             "task_plans": [
                 ("replan_count", "INTEGER DEFAULT 0"),
                 ("max_replans", "INTEGER DEFAULT 2"),

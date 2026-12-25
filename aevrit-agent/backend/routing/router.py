@@ -254,3 +254,46 @@ def list_route_logs(limit: int = 30) -> list[dict[str, Any]]:
             }
             for r in rows
         ]
+
+
+async def complete_with_router(
+    agent_type: str,
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    response_json: bool = False,
+    allow_cloud_override: bool | None = None,
+) -> dict[str, Any]:
+    """Single routing facade delegating completion requests to backend/llm_router/."""
+    from backend.llm_router import LLMRouter
+
+    result = await LLMRouter().complete(
+        agent_type,
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        response_json=response_json,
+        allow_cloud_override=allow_cloud_override,
+    )
+    return {
+        "ok": result.ok,
+        "text": result.text,
+        "provider": result.provider,
+        "model": result.model,
+        "prompt_tokens": result.prompt_tokens,
+        "completion_tokens": result.completion_tokens,
+        "estimated_cost_usd": result.estimated_cost_usd,
+        "latency_ms": result.latency_ms,
+        "fallback_used": result.fallback_used,
+        "error": result.error,
+        "warnings": result.warnings,
+        "cloud_blocked": result.cloud_blocked,
+    }
+
+
+def get_llm_usage_summary(limit: int = 50) -> dict[str, Any]:
+    """Delegate usage/cost aggregation to backend/llm_router/."""
+    from backend.llm_router import get_usage_summary
+
+    return get_usage_summary(limit=limit)
