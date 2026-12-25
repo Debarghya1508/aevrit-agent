@@ -1067,6 +1067,140 @@ def update_user_profile_yaml(
     return {"saved": True, "path": str(path), "parsed": parsed}
 
 
+# ---------------------------------------------------------------------------
+# Phase 4: Job Hunter & Auto-Apply Agent + Screenshot Artifacts
+# ---------------------------------------------------------------------------
+
+class JobDiscoverIn(BaseModel):
+    greenhouse_boards: list[str] | None = None
+    lever_boards: list[str] | None = None
+    ashby_boards: list[str] | None = None
+    rss_feeds: list[str] | None = None
+    career_pages: list[str] | None = None
+    apply_profile_filters: bool = True
+
+
+class JobScoreStageIn(BaseModel):
+    opportunity_ids: list[int] | None = None
+    min_match_score: float | None = None
+    limit: int = 10
+    resume_pdf_path: str | None = None
+
+
+class JobTrackGmailIn(BaseModel):
+    max_results: int = 20
+
+
+@app.post("/api/job-hunter/discover")
+async def job_hunter_discover(req: JobDiscoverIn | None = None) -> dict[str, Any]:
+    """Discover roles from public ATS APIs (Greenhouse/Lever/Ashby), RSS feeds, and public pages."""
+    from backend.agents.job_hunter import discovery as job_discovery
+
+    body = req or JobDiscoverIn()
+    return await job_discovery.discover_jobs(
+        greenhouse_boards=body.greenhouse_boards,
+        lever_boards=body.lever_boards,
+        ashby_boards=body.ashby_boards,
+        rss_feeds=body.rss_feeds,
+        career_pages=body.career_pages,
+        apply_profile_filters=body.apply_profile_filters,
+    )
+
+
+@app.post("/api/job-hunter/score-and-stage")
+async def job_hunter_score_and_stage(
+    req: JobScoreStageIn | None = None,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Score discovered opportunities via LLMRouter (Gemini primary) and stage Approvals."""
+    from backend.agents.job_hunter import scorer as job_scorer
+    from backend.agents.job_hunter.profile_loader import ResumeUploadError
+
+    body = req or JobScoreStageIn()
+    sess = _get_human_session(request) if request is not None else None
+    account_email = sess.get("account_email") if sess else None
+    try:
+        return await job_scorer.score_and_stage_opportunities(
+            opportunity_ids=body.opportunity_ids,
+            min_match_score=body.min_match_score,
+            limit=body.limit,
+            account_email=account_email,
+            resume_pdf_path=body.resume_pdf_path,
+        )
+    except ResumeUploadError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/job-hunter/runs")
+def job_hunter_runs(limit: int = 50) -> dict[str, Any]:
+    """List recent JobApplicationRun records (dry-run & live)."""
+    from backend.database.models import JobApplicationRun
+    from sqlalchemy import select as _select
+
+    with session_scope() as session:
+        rows = session.execute(
+            _select(JobApplicationRun).order_by(JobApplicationRun.started_at.desc()).limit(max(1, min(limit, 200)))
+        ).scalars().all()
+        runs = [
+            {
+                "id": r.id,
+                "opportunity_id": r.opportunity_id,
+                "approval_id": r.approval_id,
+                "application_url": r.application_url,
+                "ats_type": r.ats_type,
+                "status": r.status,
+                "dry_run": bool(r.dry_run),
+                "screenshot_paths": r.screenshot_paths or [],
+                "form_fields": r.form_fields or {},
+                "handoff_reason": r.handoff_reason,
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+            }
+            for r in rows
+        ]
+    return {"runs": runs}
+
+
+@app.post("/api/job-hunter/track-gmail")
+async def job_hunter_track_gmail(req: JobTrackGmailIn | None = None) -> dict[str, Any]:
+    """Scan read-only Gmail for tracked job application status updates idempotently."""
+    from backend.agents.job_hunter import gmail_tracker
+
+    body = req or JobTrackGmailIn()
+    return await gmail_tracker.track_gmail_applications(max_results=body.max_results)
+
+
+@app.get("/api/artifacts/screenshots/{filename}")
+def get_artifact_screenshot(filename: str):
+    """Serve PNG/JPG screenshots inside `data/screenshots/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    # Reject any path separator, null byte, or parent-directory reference immediately.
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid screenshot filename.")
+
+    allowed_exts = {".png", ".jpg", ".jpeg"}
+    base_dir = SETTINGS.screenshots_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() not in allowed_exts:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Screenshot not found.")
+
+    media_type = "image/png" if candidate.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(path=str(candidate), media_type=media_type, filename=candidate.name)
+
+
 @app.post("/api/approvals/{approval_id}/execute")
 def execute_approval(
     approval_id: str,
@@ -1153,6 +1287,25 @@ def execute_approval(
             raise HTTPException(status_code=400, detail=str(e))
         except Exception:
             raise HTTPException(status_code=502, detail="Execution failed. Review the action status before retrying.")
+
+    if action_type == "job_apply":
+        from backend.agents.job_hunter import executor as job_executor
+        from backend.agents.job_hunter.profile_loader import ResumeUploadError
+
+        try:
+            return job_executor.execute_job_apply_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except GuardViolationError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except (ResumeUploadError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Job application execution failed. Review status before retrying.")
 
     exec_approval_id = None
     try:

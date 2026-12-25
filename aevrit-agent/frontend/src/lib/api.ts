@@ -310,3 +310,59 @@ export interface UserProfileYamlData {
   content: string
   parsed: Record<string, unknown>
 }
+
+export interface JobApplicationRunData {
+  id: number
+  opportunity_id: number
+  approval_id: string
+  application_url: string
+  ats_type: string | null
+  status: string
+  dry_run: boolean
+  screenshot_paths: string[]
+  form_fields: Record<string, unknown>
+  handoff_reason: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface JobDiscoverResult {
+  discovered: number
+  stored: number
+  duplicates_skipped: number
+  total_fetched: number
+  filtered_out: number
+  errors: Array<{ source: string; error: string }>
+}
+
+export interface JobScoreStageResult {
+  threshold: number
+  staged_count: number
+  staged: Array<{
+    approval_id: string
+    opportunity_id: number
+    title: string
+    company: string | null
+    match_score: number
+    model_used: string
+    application_url: string
+    resume_warning?: string | null
+  }>
+  skipped_low_score: Array<{ opportunity_id: number; title: string; match_score: number }>
+  skipped_duplicates: Array<{ opportunity_id: number; title: string; reason: string }>
+  errors: Array<{ opportunity_id: number; title: string; error: string }>
+}
+
+export interface JobTrackGmailResult {
+  checked: number
+  updated: number
+  skipped_duplicates: number
+  events: Array<{
+    message_id: string
+    application_id: number
+    company: string
+    classification: string
+    new_status: string
+    model_used: string
+  }>
+}

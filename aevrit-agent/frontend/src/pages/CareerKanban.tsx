@@ -1,6 +1,6 @@
 /** Career Pipeline — stage-based application board with feedback loop. */
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../lib/api'
+import { api, type JobApplicationRunData, type JobDiscoverResult, type JobScoreStageResult, type JobTrackGmailResult } from '../lib/api'
 import {
   Banner,
   Button,
@@ -118,6 +118,24 @@ export default function CareerKanban() {
   const [weights, setWeights] = useState<RankingWeights | null>(null)
   const [showWeights, setShowWeights] = useState(false)
   const [opportunityDetail, setOpportunityDetail] = useState<ApplicationItem | null>(null)
+  const [runsByOpp, setRunsByOpp] = useState<Record<number, JobApplicationRunData>>({})
+  const [notice, setNotice] = useState<string | null>(null)
+  const [actionBusy, setActionBusy] = useState<string>('')
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const res = await api.get<{ runs: JobApplicationRunData[] }>('/job-hunter/runs?limit=100')
+      const map: Record<number, JobApplicationRunData> = {}
+      for (const r of res.runs || []) {
+        if (r.opportunity_id && !map[r.opportunity_id]) {
+          map[r.opportunity_id] = r
+        }
+      }
+      setRunsByOpp(map)
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   const loadBoard = useCallback(async () => {
     setLoading(true)
@@ -192,7 +210,8 @@ export default function CareerKanban() {
   useEffect(() => {
     void loadBoard()
     void loadWeights()
-  }, [loadBoard, loadWeights])
+    void loadRuns()
+  }, [loadBoard, loadWeights, loadRuns])
 
   useEffect(() => {
     if (!opportunityDetail) return
@@ -211,6 +230,70 @@ export default function CareerKanban() {
         actions={
           <>
             <Button
+              variant="secondary"
+              size="sm"
+              loading={actionBusy === 'discover'}
+              disabled={actionBusy !== ''}
+              onClick={async () => {
+                setActionBusy('discover')
+                setErr(null)
+                try {
+                  const r = await api.post<JobDiscoverResult>('/job-hunter/discover', {})
+                  setNotice(`ATS discover: ${r.stored} saved, ${r.duplicates_skipped} duplicates skipped.`)
+                  await loadBoard()
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setActionBusy('')
+                }
+              }}
+            >
+              <Target size={14} /> Discover ATS
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={actionBusy === 'score'}
+              disabled={actionBusy !== ''}
+              onClick={async () => {
+                setActionBusy('score')
+                setErr(null)
+                try {
+                  const r = await api.post<JobScoreStageResult>('/job-hunter/score-and-stage', { limit: 10 })
+                  setNotice(`Staged ${r.staged_count} approval(s) (threshold ${r.threshold}).`)
+                  await loadBoard()
+                  await loadRuns()
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setActionBusy('')
+                }
+              }}
+            >
+              <Star size={14} /> Score &amp; Stage
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={actionBusy === 'gmail'}
+              disabled={actionBusy !== ''}
+              onClick={async () => {
+                setActionBusy('gmail')
+                setErr(null)
+                try {
+                  const r = await api.post<JobTrackGmailResult>('/job-hunter/track-gmail', { max_results: 20 })
+                  setNotice(`Gmail tracker: ${r.updated} updated, ${r.skipped_duplicates} duplicates skipped.`)
+                  await loadBoard()
+                } catch (e) {
+                  setErr(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setActionBusy('')
+                }
+              }}
+            >
+              <Send size={14} /> Track Gmail
+            </Button>
+            <Button
               variant={showWeights ? 'primary' : 'secondary'}
               size="sm"
               onClick={() => setShowWeights((v) => !v)}
@@ -223,6 +306,7 @@ export default function CareerKanban() {
               onClick={() => {
                 void loadBoard()
                 void loadWeights()
+                void loadRuns()
               }}
               loading={loading}
             >
@@ -235,6 +319,11 @@ export default function CareerKanban() {
       {err && (
         <Banner tone="error" onDismiss={() => setErr(null)}>
           {err}
+        </Banner>
+      )}
+      {notice && (
+        <Banner tone="success" onDismiss={() => setNotice(null)}>
+          {notice}
         </Banner>
       )}
 
@@ -337,13 +426,28 @@ export default function CareerKanban() {
                             {new Date(app.opportunity.deadline).toLocaleDateString()}
                           </p>
                         )}
-                        {app.opportunity.score && (
-                          <div className="mt-2">
-                            <StatusBadge tone="accent" className="font-mono-tech tabular-nums">
-                              Score {Math.round(app.opportunity.score.total * 100)}%
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {app.opportunity.source && (
+                            <StatusBadge tone="cool" className="font-mono-tech uppercase text-[10px]">
+                              {app.opportunity.source}
                             </StatusBadge>
-                          </div>
-                        )}
+                          )}
+                          {app.opportunity.score && (
+                            <StatusBadge tone="accent" className="font-mono-tech tabular-nums">
+                              Fit {Math.round(app.opportunity.score.total > 1 ? app.opportunity.score.total : app.opportunity.score.total * 100)}%
+                            </StatusBadge>
+                          )}
+                          {runsByOpp[app.opportunity.id]?.dry_run && (
+                            <StatusBadge tone="neutral" className="font-mono-tech text-[10px]">
+                              DRY_RUN
+                            </StatusBadge>
+                          )}
+                          {runsByOpp[app.opportunity.id]?.status === 'needs_human_handoff' && (
+                            <StatusBadge tone="warn" className="font-mono-tech text-[10px]">
+                              handoff
+                            </StatusBadge>
+                          )}
+                        </div>
 
                         <div
                           className="mt-2.5 flex flex-wrap gap-1 border-t border-slate-400/10 pt-2"

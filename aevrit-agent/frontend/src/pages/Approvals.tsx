@@ -580,11 +580,25 @@ export default function Approvals() {
                     'No screenshots captured yet. Playwright dry-run/live runs attach verification screenshots here.'
                   ) : (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {screenshots.map((p, idx) => (
-                        <div key={idx} className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-2 font-mono-tech text-[11px] break-all">
-                          {p}
-                        </div>
-                      ))}
+                      {screenshots.map((p, idx) => {
+                        const filename = String(p).split(/[\\/]/).pop() || ''
+                        const imgUrl = `/api/artifacts/screenshots/${encodeURIComponent(filename)}`
+                        return (
+                          <div key={idx} className="space-y-1.5 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-2">
+                            <a href={imgUrl} target="_blank" rel="noreferrer" className="block overflow-hidden rounded border border-[var(--obs-line-subtle)]">
+                              <img
+                                src={imgUrl}
+                                alt={`Execution screenshot ${filename}`}
+                                className="max-h-64 w-full object-contain bg-black/40"
+                                loading="lazy"
+                              />
+                            </a>
+                            <div className="font-mono-tech text-[10px] break-all text-[var(--obs-text-muted)]">
+                              {filename}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>

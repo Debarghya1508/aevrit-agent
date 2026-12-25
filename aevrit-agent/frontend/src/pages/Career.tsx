@@ -1,6 +1,13 @@
 /** Aevrit Career Hub — discovery, eligibility, ranking, tailoring, tracking & local follow-up drafts. */
 import { useCallback, useEffect, useState } from 'react'
-import { api, type GeneratedDocument, type ScoredOpportunity } from '../lib/api'
+import {
+  api,
+  type GeneratedDocument,
+  type JobDiscoverResult,
+  type JobScoreStageResult,
+  type JobTrackGmailResult,
+  type ScoredOpportunity,
+} from '../lib/api'
 import {
   Banner,
   Button,
@@ -42,6 +49,11 @@ const SOURCE_TONE: Record<string, 'accent' | 'ok' | 'cool' | 'warn'> = {
   gmail: 'accent',
   public_feed: 'ok',
   google_xray: 'ok',
+  greenhouse: 'ok',
+  lever: 'cool',
+  ashby: 'accent',
+  rss: 'ok',
+  generic: 'warn',
   manual: 'cool',
   synthetic_fixture: 'warn',
 }
@@ -503,6 +515,61 @@ export default function Career() {
     }
   }
 
+  const discoverAts = async () => {
+    setBusy('discover_ats')
+    setErr('')
+    setNotice('')
+    try {
+      const r = await api.post<JobDiscoverResult>('/job-hunter/discover', {})
+      setNotice(
+        `ATS discovery fetched ${r.total_fetched} roles (${r.stored} saved, ${r.duplicates_skipped} duplicates skipped, ${r.filtered_out} filtered).`
+      )
+      await loadOpps()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const scoreAndStageJobs = async () => {
+    setBusy('score_stage')
+    setErr('')
+    setNotice('')
+    try {
+      const r = await api.post<JobScoreStageResult>('/job-hunter/score-and-stage', {
+        limit: 10,
+      })
+      setNotice(
+        `Scored & staged ${r.staged_count} approval(s) (threshold ${r.threshold}; ${r.skipped_low_score.length} below threshold, ${r.skipped_duplicates.length} duplicates).`
+      )
+      await loadOpps()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const trackGmailJobs = async () => {
+    setBusy('track_gmail')
+    setErr('')
+    setNotice('')
+    try {
+      const r = await api.post<JobTrackGmailResult>('/job-hunter/track-gmail', {
+        max_results: 20,
+      })
+      setNotice(
+        `Gmail tracker checked ${r.checked} message(s): ${r.updated} application(s) updated, ${r.skipped_duplicates} already processed.`
+      )
+      await loadOpps()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
   return (
     <div className="space-y-5 animate-slide-up">
       <PageHeader
@@ -512,6 +579,33 @@ export default function Career() {
           <>
             <Button variant="secondary" size="sm" onClick={() => setShowAdd((v) => !v)}>
               <Plus size={14} /> Add / Paste JD
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void discoverAts()}
+              disabled={busy !== ''}
+              loading={busy === 'discover_ats'}
+            >
+              <Globe size={14} /> Discover ATS
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void scoreAndStageJobs()}
+              disabled={busy !== ''}
+              loading={busy === 'score_stage'}
+            >
+              <Sparkles size={14} /> Score &amp; Stage
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void trackGmailJobs()}
+              disabled={busy !== ''}
+              loading={busy === 'track_gmail'}
+            >
+              <MailPlus size={14} /> Track Gmail
             </Button>
             <Button
               variant={showXRay ? 'primary' : 'secondary'}
