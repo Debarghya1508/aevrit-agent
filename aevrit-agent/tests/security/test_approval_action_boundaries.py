@@ -57,7 +57,21 @@ def test_social_routes_cannot_bypass_approval_even_if_flags_are_on(monkeypatch):
 
 def test_gmail_timeout_is_unknown_and_cannot_be_replayed(monkeypatch):
     init_db()
+    monkeypatch.setenv("AEVRIT_APPROVAL_HMAC_KEY", "test-hmac-key-boundaries-0123456789")
     monkeypatch.setattr(main, "SENDS_ENABLED", True)
+    monkeypatch.setattr(
+        main.runtime_config_svc,
+        "get_runtime_config",
+        lambda: {
+            "dry_run": False,
+            "daily_email_cap": 100,
+            "daily_job_app_cap": 100,
+            "professor_cooldown_days": 30,
+            "followup_delay_days": 10,
+            "effective_calendar_writes_enabled": False,
+            "effective_linkedin_publishes_enabled": False,
+        },
+    )
     calls = []
     def timeout(*args, **kwargs):
         calls.append(True)
@@ -65,14 +79,14 @@ def test_gmail_timeout_is_unknown_and_cannot_be_replayed(monkeypatch):
     monkeypatch.setattr(main.gmail, "send_approved", timeout)
     payload = {"to": "recipient@example.test", "subject": uuid.uuid4().hex, "body": "synthetic", "thread_id": None}
     approval = service.request_approval("gmail_send", payload, account_email="user@example.test")
-    service.decide(approval["id"], "approve")
+    service.decide(approval["id"], "approve", actor="user@example.test")
     with pytest.raises(main.HTTPException) as error:
         main.execute_approval(approval["id"], human_session={"account_email": "user@example.test"})
     assert error.value.status_code == 502
     record = next(a for a in service.list_approvals() if a["id"] == approval["id"])
     assert record["status"] == "outcome_unknown"
     retry = service.request_approval("gmail_send", payload, account_email="user@example.test")
-    service.decide(retry["id"], "approve")
+    service.decide(retry["id"], "approve", actor="user@example.test")
     with pytest.raises(main.HTTPException) as error:
         main.execute_approval(retry["id"], human_session={"account_email": "user@example.test"})
     assert error.value.status_code == 409

@@ -40,6 +40,20 @@ def calendar_mocks(monkeypatch):
             return Request()
 
     monkeypatch.setattr(service, "_service", lambda: Calendar())
+    monkeypatch.setenv("AEVRIT_APPROVAL_HMAC_KEY", "test-hmac-key-calendar-0123456789")
+    monkeypatch.setattr(
+        main.runtime_config_svc,
+        "get_runtime_config",
+        lambda: {
+            "dry_run": False,
+            "daily_email_cap": 100,
+            "daily_job_app_cap": 100,
+            "professor_cooldown_days": 30,
+            "followup_delay_days": 10,
+            "effective_calendar_writes_enabled": True,
+            "effective_linkedin_publishes_enabled": False,
+        },
+    )
     return main, service, calls
 
 
@@ -55,7 +69,7 @@ def test_calendar_event_requires_approval_and_executes_once(calendar_mocks):
     with pytest.raises(HTTPException):
         main.execute_approval(request["approval_id"], human_session=session)
     assert calls == []
-    main.approvals.decide(request["approval_id"], "approve")
+    main.approvals.decide(request["approval_id"], "approve", actor="user@example.test")
     result = main.execute_approval(request["approval_id"], human_session=session)
     assert result["executed"] is True and len(calls) == 1
     with pytest.raises(HTTPException):
@@ -68,7 +82,7 @@ def test_changed_draft_is_not_created(calendar_mocks):
     session = {"account_email": "user@example.test"}
     draft = service.draft_create("Synthetic changed draft", "2030-04-21")
     request = main.calendar_drafts_approve_create(draft["id"], human_session=session)
-    main.approvals.decide(request["approval_id"], "approve")
+    main.approvals.decide(request["approval_id"], "approve", actor="user@example.test")
     service.draft_update(draft["id"], title="Changed after approval")
     with pytest.raises(HTTPException):
         main.execute_approval(request["approval_id"], human_session=session)
@@ -112,7 +126,7 @@ def test_changed_calendar_account_is_not_written(calendar_mocks, monkeypatch):
     session = {"account_email": "user@example.test"}
     draft = service.draft_create("Synthetic account change", "2030-04-25")
     request = main.calendar_drafts_approve_create(draft["id"], human_session=session)
-    main.approvals.decide(request["approval_id"], "approve")
+    main.approvals.decide(request["approval_id"], "approve", actor="user@example.test")
 
     class DifferentAccount:
         def calendars(self):

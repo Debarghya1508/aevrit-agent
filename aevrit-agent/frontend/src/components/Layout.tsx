@@ -14,6 +14,7 @@ import {
   Cpu,
   Database,
   Globe,
+  GraduationCap,
   Inbox,
   Kanban,
   LayoutDashboard,
@@ -66,6 +67,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'career', label: 'Career Intelligence', icon: Briefcase },
       { id: 'kanban', label: 'Application Pipeline', icon: Kanban },
+      { id: 'professors', label: 'Professor CRM', icon: GraduationCap },
       { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
     ],
   },

@@ -291,3 +291,12 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
 - Upgraded `backend/security/approval_token.py` to UUID string IDs, SQLite-persisted nonces, and fail-closed HMAC key resolution (no hardcoded fallback).
 - Built `backend/llm_router/` (Hermes/Ollama, Gemini, OpenAI, failover, explicit cloud-block warnings, `LLMUsageLog` cost logging) and wired `backend/routing/router.py` as the single routing facade.
 - Verified with `pytest`: **327 passed, 2 skipped, 2 deselected** (including 10 new Phase 1 tests).
+
+## JARVIS-Hermes Phase 2 (feat/jarvis-hermes)
+
+- Verified `secrets/` and `data/` (covering `data/screenshots/`) are ignored in `aevrit-agent/.gitignore`.
+- Added persisted `RuntimeConfig` service (`backend/core/runtime_config.py`) and `GET/PATCH /api/config/runtime` endpoints; rejects `dry_run=false` (HTTP 400) if `AEVRIT_APPROVAL_HMAC_KEY` is not explicitly configured in env.
+- Added live safety guards (`backend/approvals/guards.py`: 30-day professor cooldown, daily outbound email/job caps, normalized duplicate job URL blocking, `PaperSource` citation grounding) and hard approval gate (`backend/approvals/executor.py`: `assert_executable_approval()` raising `PermissionError` on any violation).
+- Upgraded `backend/approvals/service.py` with expanded state machine, `ApprovalEvent` persistence + SSE/WS pub-sub, inline edit (`PATCH /api/approvals/{id}`, HTTP 409 on non-pending, clears stale token), atomic `Edit & Approve` (`BEGIN IMMEDIATE` transaction), `Reject + Teach Agent` memory writes tagged by `agent_type`, and `/api/models/usage`.
+- Upgraded Vite + React 19 HUD: split-pane `Approvals.tsx` (filters, badges, inline editor, `Edit & Approve`, `Reject + Teach Agent` modal, live SSE log stream, screenshot slot), new `ProfessorCRM.tsx` route/nav link, `Models.tsx` (router cost telemetry + cloud-disabled warning), and `Settings.tsx` (persistent `DRY_RUN` banner + live `RuntimeConfig` editor).
+- Verified full backend suite (`pytest -q`): **346 passed, 2 skipped, 2 deselected** (0 failed, including 19 new Phase 2 tests); frontend production build (`npm run build`): **passed (797 ms, 0 errors)**.

@@ -84,13 +84,96 @@ export interface Deadline {
   source_snippet?: string | null
 }
 
+export interface GroundedSourceItem {
+  source_api: string
+  external_id: string
+  title?: string
+  year?: number | null
+  url?: string | null
+}
+
+export interface ApprovalPayload {
+  to?: string
+  subject?: string
+  body?: string
+  application_url?: string
+  form_fields?: Record<string, string>
+  grounded_sources?: GroundedSourceItem[]
+  [key: string]: unknown
+}
+
 export interface Approval {
   id: string
   action_type: string
+  agent_type?: string
+  priority?: string
+  match_score?: number | null
+  model_used?: string | null
+  summary?: string | null
+  payload_hash?: string
+  has_approval_token?: boolean
+  execution_result?: {
+    dry_run?: boolean
+    simulated?: boolean
+    message?: string
+    screenshot_paths?: string[]
+    error?: string
+    [key: string]: unknown
+  } | null
+  user_feedback?: string | null
+  recipient?: string | null
   status: string
-  payload: { to: string; subject: string; body: string }
+  payload: ApprovalPayload
   created_at: string
   decided_at?: string | null
+  executed_at?: string | null
+}
+
+export interface ApprovalEventItem {
+  id: number
+  approval_id: string
+  level: string
+  stage: string
+  message: string
+  meta?: Record<string, unknown>
+  created_at: string | null
+}
+
+export interface RuntimeConfigData {
+  dry_run: boolean
+  daily_email_cap: number
+  daily_job_app_cap: number
+  professor_cooldown_days: number
+  followup_delay_days: number
+  allow_cloud_processing: boolean
+  hmac_key_configured: boolean
+  effective_calendar_writes_enabled: boolean
+  effective_linkedin_publishes_enabled: boolean
+  updated_at: string | null
+}
+
+export interface LLMUsageSummary {
+  total_requests: number
+  total_cost_usd: number
+  total_prompt_tokens: number
+  total_completion_tokens: number
+  by_provider?: Record<string, { requests: number; cost_usd: number; tokens: number }>
+  recent?: Array<{
+    id: number
+    agent_type: string
+    provider: string
+    model: string
+    prompt_tokens: number
+    completion_tokens: number
+    estimated_cost_usd: number
+    latency_ms: number
+    fallback_used: boolean
+    success: boolean
+    error?: string | null
+    created_at?: string | null
+  }>
+  allow_cloud_processing?: boolean
+  cloud_warning?: string
 }
 
 export interface ScoredOpportunity {

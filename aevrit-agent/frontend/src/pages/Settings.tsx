@@ -1,6 +1,6 @@
 /** Settings — user preferences, ranking weights, integrations & local data export. */
 import { useCallback, useEffect, useState } from 'react'
-import { api, type GmailStatus } from '../lib/api'
+import { api, type GmailStatus, type RuntimeConfigData } from '../lib/api'
 import {
   Banner,
   Button,
@@ -43,6 +43,11 @@ export default function Settings() {
   const [weights, setWeights] = useState<Record<string, number> | null>(null)
   const [gmail, setGmail] = useState<GmailStatus | null>(null)
   const [calendar, setCalendar] = useState<CalendarStatus | null>(null)
+  const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfigData | null>(null)
+  const [rtEmailCap, setRtEmailCap] = useState(10)
+  const [rtJobCap, setRtJobCap] = useState(15)
+  const [rtCooldownDays, setRtCooldownDays] = useState(30)
+  const [rtFollowupDays, setRtFollowupDays] = useState(10)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -52,13 +57,14 @@ export default function Settings() {
     setLoading(true)
     setErr(null)
     try {
-      const [prefRes, wRes, gmRes, calRes] = await Promise.allSettled([
+      const [prefRes, wRes, gmRes, calRes, rtRes] = await Promise.allSettled([
         api.get<{ preferences: Record<string, { value: string; learned_from?: string }> }>(
           '/preferences'
         ),
         api.get<{ weights: Record<string, number> }>('/career/ranking/weights'),
         api.get<GmailStatus>('/gmail/auth/status'),
         api.get<CalendarStatus>('/calendar/auth/status'),
+        api.get<RuntimeConfigData>('/config/runtime'),
       ])
 
       if (prefRes.status === 'fulfilled') {
@@ -76,6 +82,13 @@ export default function Settings() {
       if (wRes.status === 'fulfilled') setWeights(wRes.value.weights)
       if (gmRes.status === 'fulfilled') setGmail(gmRes.value)
       if (calRes.status === 'fulfilled') setCalendar(calRes.value)
+      if (rtRes.status === 'fulfilled') {
+        setRuntimeCfg(rtRes.value)
+        setRtEmailCap(rtRes.value.daily_email_cap)
+        setRtJobCap(rtRes.value.daily_job_app_cap)
+        setRtCooldownDays(rtRes.value.professor_cooldown_days)
+        setRtFollowupDays(rtRes.value.followup_delay_days)
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -98,6 +111,25 @@ export default function Settings() {
         [key]: { key, value, approved: true },
       }))
       setSuccess(`Saved preference "${key}".`)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveRuntimeConfig = async (patch: Partial<RuntimeConfigData>) => {
+    setSaving(true)
+    setErr(null)
+    setSuccess(null)
+    try {
+      const updated = await api.patch<RuntimeConfigData>('/config/runtime', patch)
+      setRuntimeCfg(updated)
+      setRtEmailCap(updated.daily_email_cap)
+      setRtJobCap(updated.daily_job_app_cap)
+      setRtCooldownDays(updated.professor_cooldown_days)
+      setRtFollowupDays(updated.followup_delay_days)
+      setSuccess('Runtime safety configuration saved to SQLite (persists across restarts).')
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -140,6 +172,15 @@ export default function Settings() {
         subtitle="Manage preferences, career ranking weights, privacy status, and local data exports."
       />
 
+      {runtimeCfg && (
+        <Banner tone={runtimeCfg.dry_run ? 'success' : 'warn'}>
+          <strong>{runtimeCfg.dry_run ? 'DRY_RUN SAFETY MODE ACTIVE:' : 'LIVE EXECUTION MODE ACTIVE:'}</strong>{' '}
+          {runtimeCfg.dry_run
+            ? 'All external emails and job applications are simulated without dispatching or clicking final submit.'
+            : 'Approved actions will dispatch real external side effects under the hard cryptographic gate.'}
+        </Banner>
+      )}
+
       {err && (
         <Banner tone="error" onDismiss={() => setErr(null)}>
           {err}
@@ -155,6 +196,93 @@ export default function Settings() {
         <LoadingState label="Loading settings…" />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Runtime Safety & Rate Limits */}
+          <Panel className="lg:col-span-2">
+            <PanelHeader
+              title="Runtime Safety & Rate Limits"
+              subtitle="Persisted in SQLite runtime_config table — overrides survive server restarts."
+              icon={<ShieldCheck size={15} className="text-[var(--obs-cyan)]" />}
+              actions={
+                runtimeCfg ? (
+                  <StatusBadge tone={runtimeCfg.hmac_key_configured ? 'ok' : 'warn'}>
+                    {runtimeCfg.hmac_key_configured ? 'HMAC Key Configured' : 'HMAC Key Missing (Live Blocked)'}
+                  </StatusBadge>
+                ) : null
+              }
+            />
+            <div className="space-y-4 p-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Daily Email Cap</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={rtEmailCap}
+                    onChange={(e) => setRtEmailCap(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Daily Job App Cap</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={rtJobCap}
+                    onChange={(e) => setRtJobCap(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Professor Cooldown (days)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={rtCooldownDays}
+                    onChange={(e) => setRtCooldownDays(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Follow-up Delay (days)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={rtFollowupDays}
+                    onChange={(e) => setRtFollowupDays(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={saving}
+                  onClick={() =>
+                    void saveRuntimeConfig({
+                      daily_email_cap: rtEmailCap,
+                      daily_job_app_cap: rtJobCap,
+                      professor_cooldown_days: rtCooldownDays,
+                      followup_delay_days: rtFollowupDays,
+                    })
+                  }
+                >
+                  <Save size={13} /> Save Rate Limits
+                </Button>
+                {runtimeCfg && (
+                  <Button
+                    variant={runtimeCfg.dry_run ? 'danger' : 'success'}
+                    size="sm"
+                    loading={saving}
+                    onClick={() => void saveRuntimeConfig({ dry_run: !runtimeCfg.dry_run })}
+                  >
+                    {runtimeCfg.dry_run ? 'Disable DRY_RUN (Go Live)' : 'Enable DRY_RUN (Safe Mode)'}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Panel>
+
           {/* Personal & Career Preferences */}
           <Panel>
             <PanelHeader

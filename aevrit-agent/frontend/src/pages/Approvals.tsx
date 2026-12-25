@@ -1,10 +1,17 @@
-/** Approval Centre — human-in-the-loop review for all external actions. */
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Approval, type GmailStatus } from '../lib/api'
+/** Split-Pane Approval Centre — hard-gated human review, inline edit & approve, Reject + Teach, and live SSE logs. */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  api,
+  type Approval,
+  type ApprovalEventItem,
+  type GmailStatus,
+  type RuntimeConfigData,
+} from '../lib/api'
 import {
   Banner,
   Button,
   EmptyState,
+  Input,
   PageHeader,
   Panel,
   PanelHeader,
@@ -12,33 +19,62 @@ import {
 } from '../components/ui'
 import {
   AlertCircle,
+  BookOpen,
   Check,
   CheckCircle2,
+  Edit3,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   Shield,
   ShieldAlert,
+  Sparkles,
+  Terminal,
   UserCheck,
   X,
 } from 'lucide-react'
 
+const AGENT_FILTER_OPTIONS = ['all', 'professor_email', 'followup_email', 'job_apply', 'system_action'] as const
+const PRIORITY_FILTER_OPTIONS = ['all', 'urgent', 'high', 'normal', 'low'] as const
+const STATUS_FILTER_OPTIONS = ['all', 'pending', 'approved', 'executing', 'succeeded', 'needs_human_handoff', 'rejected', 'failed'] as const
+
 export default function Approvals() {
   const [approvals, setApprovals] = useState<Approval[]>([])
-  const [humanSession, setHumanSession] = useState<{
-    valid: boolean
-    account_email?: string
-  } | null>(null)
+  const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfigData | null>(null)
+  const [humanSession, setHumanSession] = useState<{ valid: boolean; account_email?: string } | null>(null)
   const [checkingSession, setCheckingSession] = useState(false)
-  const [busyId, setBusyId] = useState<string | null>(null)
+
+  // Filters
+  const [agentFilter, setAgentFilter] = useState<string>('all')
+  const [priorityFilter, setPriorityFilter] = useState<string>('all')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+
+  // Selection & inline editing
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editSubject, setEditSubject] = useState('')
+  const [editTo, setEditTo] = useState('')
+  const [editBody, setEditBody] = useState('')
+  const [dirty, setDirty] = useState(false)
+
+  // Reject + Teach Agent modal
+  const [rejectModalOpen, setRejectModalOpen] = useState(false)
+  const [rejectFeedback, setRejectFeedback] = useState('')
+  const [teachAgent, setTeachAgent] = useState(true)
+
+  // Live SSE events
+  const [events, setEvents] = useState<ApprovalEventItem[]>([])
+  const eventSourceRef = useRef<EventSource | null>(null)
+
+  const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+
+  const selected = approvals.find((a) => a.id === selectedId) || approvals[0] || null
 
   const checkHumanSession = useCallback(async () => {
     setCheckingSession(true)
     try {
-      const res = await api.get<{ valid: boolean; account_email?: string }>(
-        '/human/session/status'
-      )
+      const res = await api.get<{ valid: boolean; account_email?: string }>('/human/session/status')
       setHumanSession(res)
     } catch {
       setHumanSession({ valid: false })
@@ -52,14 +88,10 @@ export default function Approvals() {
     setErr('')
     try {
       const gmail_status = await api.get<GmailStatus>('/gmail/auth/status')
-      await api.post<{ expires_in: number }>('/human/session/init', {
-        gmail_status,
-      })
+      await api.post<{ expires_in: number }>('/human/session/init', { gmail_status })
       await checkHumanSession()
     } catch {
-      setErr(
-        'Human session initialization failed. Ensure Gmail is connected or retry browser authentication.'
-      )
+      setErr('Human session initialization failed. Ensure Gmail is connected or retry browser authentication.')
     } finally {
       setCheckingSession(false)
     }
@@ -67,272 +99,577 @@ export default function Approvals() {
 
   const loadApprovals = useCallback(async () => {
     try {
-      const res = await api.get<{ approvals: Approval[] }>('/approvals')
+      const params = new URLSearchParams()
+      if (agentFilter !== 'all') params.set('agent_type', agentFilter)
+      if (priorityFilter !== 'all') params.set('priority', priorityFilter)
+      if (statusFilter !== 'all') params.set('status', statusFilter)
+      const qs = params.toString()
+      const res = await api.get<{ approvals: Approval[]; runtime_config?: RuntimeConfigData }>(
+        `/approvals${qs ? `?${qs}` : ''}`
+      )
       setApprovals(res.approvals || [])
+      if (res.runtime_config) setRuntimeCfg(res.runtime_config)
     } catch (e) {
-      const msgText = e instanceof Error ? e.message : String(e)
-      // 401 is expected before browser human-session authentication; the session card explains this.
-      if (!msgText.includes('401') && !msgText.toLowerCase().includes('human authorization')) {
-        setErr(msgText)
+      const text = e instanceof Error ? e.message : String(e)
+      if (!text.includes('401') && !text.toLowerCase().includes('human authorization')) {
+        setErr(text)
       }
     }
-  }, [])
+  }, [agentFilter, priorityFilter, statusFilter])
 
   useEffect(() => {
     void loadApprovals()
     void checkHumanSession()
   }, [loadApprovals, checkHumanSession])
 
-  const approveAndSend = async (id: string) => {
-    setBusyId(id)
-    setErr('')
-    setMsg('')
-    try {
-      await api.post(`/approvals/${id}/decision`, { decision: 'approve' })
-      await api.post(`/approvals/${id}/execute`)
-      setMsg(`Approval ${id} approved and executed.`)
-      await loadApprovals()
-    } catch (e) {
-      const s = e instanceof Error ? e.message : String(e)
-      setErr(s)
-      if (s.includes('401') || s.includes('Human authorization')) {
-        await checkHumanSession()
-      }
-    } finally {
-      setBusyId(null)
-    }
-  }
+  // Sync editor fields when selected approval changes
+  useEffect(() => {
+    if (!selected) return
+    setEditSubject(String(selected.payload?.subject || ''))
+    setEditTo(String(selected.payload?.to || selected.recipient || ''))
+    setEditBody(String(selected.payload?.body || ''))
+    setDirty(false)
+  }, [selected?.id, selected?.payload_hash])
 
-  const reject = async (id: string) => {
-    setBusyId(id)
+  // Subscribe to SSE live event stream for selected approval
+  useEffect(() => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+      eventSourceRef.current = null
+    }
+    if (!selected?.id || !humanSession?.valid) {
+      setEvents([])
+      return
+    }
+    const id = selected.id
+    setEvents([])
+    try {
+      const es = new EventSource(`/api/approvals/${id}/stream`, { withCredentials: true })
+      eventSourceRef.current = es
+      es.onmessage = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.data) as ApprovalEventItem
+          setEvents((prev) => (prev.some((p) => p.id === parsed.id) ? prev : [...prev, parsed]))
+        } catch {
+          // ignore malformed keepalives
+        }
+      }
+      es.onerror = () => {
+        es.close()
+      }
+    } catch {
+      // Fallback: leave empty if EventSource unsupported
+    }
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close()
+        eventSourceRef.current = null
+      }
+    }
+  }, [selected?.id, humanSession?.valid])
+
+  const saveInlineEdit = async () => {
+    if (!selected) return
+    setBusy(true)
     setErr('')
     setMsg('')
     try {
-      await api.post(`/approvals/${id}/decision`, { decision: 'reject' })
-      setMsg(`Approval ${id} rejected.`)
+      await api.patch(`/approvals/${selected.id}`, {
+        payload: { to: editTo, subject: editSubject, body: editBody },
+      })
+      setDirty(false)
+      setMsg('Draft updated. Canonical payload hash recomputed and prior token invalidated.')
       await loadApprovals()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusyId(null)
+      setBusy(false)
     }
   }
 
-  const pending = approvals.filter((a) => a.status === 'pending')
-  const history = approvals.filter((a) => a.status !== 'pending')
+  const editAndApprove = async () => {
+    if (!selected) return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      await api.post(`/approvals/${selected.id}/edit-and-approve`, {
+        payload: { to: editTo, subject: editSubject, body: editBody },
+      })
+      setDirty(false)
+      setMsg('Draft atomically updated, approved, and signed with a fresh HMAC token.')
+      await loadApprovals()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const approveAndExecute = async () => {
+    if (!selected) return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      if (selected.status === 'pending') {
+        await api.post(`/approvals/${selected.id}/decision`, { decision: 'approve' })
+      }
+      const res = await api.post<{ executed: boolean; dry_run?: boolean }>(`/approvals/${selected.id}/execute`)
+      setMsg(
+        res.dry_run
+          ? `Approval ${selected.id.slice(0, 8)} simulated successfully (DRY_RUN=true).`
+          : `Approval ${selected.id.slice(0, 8)} approved and executed.`
+      )
+      await loadApprovals()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmReject = async () => {
+    if (!selected) return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      await api.post(`/approvals/${selected.id}/decision`, {
+        decision: 'reject',
+        user_feedback: rejectFeedback.trim() || undefined,
+        teach_agent: teachAgent && Boolean(rejectFeedback.trim()),
+      })
+      setRejectModalOpen(false)
+      setRejectFeedback('')
+      setMsg(
+        teachAgent && rejectFeedback.trim()
+          ? 'Rejected and saved feedback into agent memory.'
+          : 'Approval rejected.'
+      )
+      await loadApprovals()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const statusTone = (status: string) => {
+    if (status === 'succeeded' || status === 'completed' || status === 'approved') return 'ok'
+    if (status === 'pending' || status === 'needs_human_handoff' || status === 'executing') return 'warn'
+    if (status === 'rejected' || status === 'failed') return 'danger'
+    return 'neutral'
+  }
+
+  const groundedSources = Array.isArray(selected?.payload?.grounded_sources)
+    ? selected.payload.grounded_sources
+    : []
+
+  const screenshots = Array.isArray(selected?.execution_result?.screenshot_paths)
+    ? selected.execution_result.screenshot_paths
+    : []
 
   return (
     <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Approval Centre"
-        subtitle="Review each external action before execution. This local browser session does not independently verify human identity."
+        subtitle="Cryptographically gated human-in-the-loop review with inline editing, citation checks, and live SSE execution logs."
         meta={
-          humanSession?.valid ? (
-            <StatusBadge tone="ok" dot>
-              Local review session active ({humanSession.account_email || 'local'})
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={runtimeCfg?.dry_run === false ? 'danger' : 'ok'} dot>
+              {runtimeCfg?.dry_run === false ? 'LIVE MODE' : 'DRY_RUN SAFE'}
             </StatusBadge>
-          ) : (
-            <StatusBadge tone="warn" dot>
-              Review session required
-            </StatusBadge>
-          )
+            {humanSession?.valid ? (
+              <StatusBadge tone="ok" dot>
+                {humanSession.account_email || 'session active'}
+              </StatusBadge>
+            ) : (
+              <StatusBadge tone="warn" dot>
+                Review session required
+              </StatusBadge>
+            )}
+          </div>
         }
         actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              void loadApprovals()
-              void checkHumanSession()
-            }}
-          >
+          <Button variant="secondary" size="sm" onClick={() => { void loadApprovals(); void checkHumanSession() }}>
             <RefreshCw size={13} /> Refresh
           </Button>
         }
       />
 
-      {err && (
-        <Banner tone="error" onDismiss={() => setErr('')}>
-          {err}
-        </Banner>
-      )}
-      {msg && (
-        <Banner tone="success" onDismiss={() => setMsg('')}>
-          {msg}
-        </Banner>
-      )}
+      {err && <Banner tone="error" onDismiss={() => setErr('')}>{err}</Banner>}
+      {msg && <Banner tone="success" onDismiss={() => setMsg('')}>{msg}</Banner>}
 
       {/* Human Session Gate */}
-      <Panel>
-        <PanelHeader
-          title="Local Review Session"
-          icon={<Shield size={15} className="text-[var(--obs-cyan)]" />}
-          actions={
-            checkingSession ? <Loader2 size={14} className="animate-spin text-[var(--obs-text-muted)]" /> : null
-          }
-        />
-        <div className="p-5">
-          {humanSession?.valid ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-sm text-[var(--obs-ok)]">
-                <UserCheck size={16} />
-                <span>
-                  Review session for{' '}
-                  <strong className="font-medium">
-                    {humanSession.account_email || 'local account'}
-                  </strong>
-                </span>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={async () => {
-                  await api.del('/human/session')
-                  await checkHumanSession()
-                }}
-              >
-                Lock Session
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2.5 text-sm text-[var(--obs-warn)]">
-                <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                <div>
-                  <div className="font-medium">A local review session is required before approving actions</div>
-                  <p className="mt-1 text-xs text-[var(--obs-text-muted)]">
-                    Start a temporary local review session. Another process running as this user
-                    may also be able to create one; this is not independent identity verification.
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void initHumanSession()}
-                loading={checkingSession}
-              >
-                <UserCheck size={14} /> Start review session
-              </Button>
-            </div>
-          )}
-        </div>
-      </Panel>
-
-      {/* Pending Approvals */}
-      <Panel>
-        <PanelHeader
-          title={`Pending Approvals (${pending.length})`}
-          icon={
-            <ShieldAlert
-              size={15}
-              className={pending.length > 0 ? 'text-[var(--obs-warn)]' : 'text-[var(--obs-ok)]'}
-            />
-          }
-        />
-        <div className="p-5">
-          {pending.length === 0 ? (
-            <EmptyState
-              icon={<CheckCircle2 size={24} className="text-[var(--obs-ok)]" />}
-              title="No pending approvals"
-              description="External actions proposed by AEVRIT or composed in Aevrit Mail will appear here for review."
-            />
-          ) : (
-            <ul className="space-y-3">
-              {pending.map((a) => (
-                <li
-                  key={a.id}
-                  className="space-y-3 rounded-xl border border-[var(--obs-warn)]/25 bg-[var(--obs-elevated)] p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusBadge tone="warn">{a.action_type}</StatusBadge>
-                        <span className="font-mono-tech text-[11px] text-[var(--obs-text-muted)]">{a.id}</span>
-                      </div>
-                      <h3 className="mt-1.5 text-sm font-semibold text-[var(--obs-text)]">
-                        {a.payload.subject || '(No subject)'}
-                      </h3>
-                      <div className="mt-0.5 text-xs text-[var(--obs-text-muted)]">
-                        Recipient: <span className="text-[var(--obs-text-secondary)]">{a.payload.to}</span>
-                      </div>
-                    </div>
-                    <span className="text-xs text-[var(--obs-text-muted)] tabular-nums">
-                      {new Date(a.created_at).toLocaleString()}
-                    </span>
-                  </div>
-
-                  <div className="whitespace-pre-wrap rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-nav)] p-3 text-xs leading-relaxed text-[var(--obs-text-secondary)] break-words">
-                    {a.payload.body}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {humanSession?.valid ? (
-                      <>
-                        <Button
-                          variant="success"
-                          size="sm"
-                          onClick={() => void approveAndSend(a.id)}
-                          loading={busyId === a.id}
-                        >
-                          <Check size={13} /> Approve &amp; Execute
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => void reject(a.id)}
-                          disabled={busyId === a.id}
-                        >
-                          <X size={13} /> Reject
-                        </Button>
-                      </>
-                    ) : (
-                      <Button variant="secondary" size="sm" disabled>
-                        <Check size={13} /> Approve &amp; Execute (authentication required)
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Panel>
-
-      {/* Approval Audit History */}
-      {history.length > 0 && (
+      {!humanSession?.valid && (
         <Panel>
-          <PanelHeader title={`Recent Decisions (${history.length})`} />
-          <div className="divide-y divide-[var(--obs-line-subtle)] p-5">
-            {history.slice(0, 15).map((a) => (
-              <div
-                key={a.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0 text-xs"
-              >
-                <div className="min-w-0">
-                  <span className="font-medium text-[var(--obs-text)]">{a.payload.subject}</span>
-                  <span className="ml-2 text-[var(--obs-text-muted)]">to {a.payload.to}</span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <StatusBadge
-                    tone={
-                      a.status === 'executed' || a.status === 'approved'
-                        ? 'ok'
-                        : a.status === 'rejected'
-                          ? 'danger'
-                          : 'neutral'
-                    }
-                  >
-                    {a.status}
-                  </StatusBadge>
-                  <span className="text-[var(--obs-text-muted)] tabular-nums">
-                    {new Date(a.decided_at || a.created_at).toLocaleDateString()}
-                  </span>
-                </div>
+          <PanelHeader
+            title="Local Review Session"
+            icon={<Shield size={15} className="text-[var(--obs-cyan)]" />}
+            actions={checkingSession ? <Loader2 size={14} className="animate-spin text-[var(--obs-text-muted)]" /> : null}
+          />
+          <div className="space-y-3 p-5">
+            <div className="flex items-start gap-2.5 text-sm text-[var(--obs-warn)]">
+              <AlertCircle size={16} className="mt-0.5 shrink-0" />
+              <div>
+                <div className="font-medium">Start a local review session to inspect, edit, and approve actions</div>
+                <p className="mt-1 text-xs text-[var(--obs-text-muted)]">
+                  Approval tokens are HMAC-signed and single-use inside SQLite.
+                </p>
               </div>
-            ))}
+            </div>
+            <Button variant="primary" size="sm" onClick={() => void initHumanSession()} loading={checkingSession}>
+              <UserCheck size={14} /> Start review session
+            </Button>
           </div>
         </Panel>
+      )}
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 text-xs">
+        <select
+          aria-label="Filter by agent type"
+          value={agentFilter}
+          onChange={(e) => setAgentFilter(e.target.value)}
+          className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1.5 text-[var(--obs-text)]"
+        >
+          {AGENT_FILTER_OPTIONS.map((opt) => (
+            <option key={opt} value={opt}>
+              Agent: {opt}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter by priority"
+          value={priorityFilter}
+          onChange={(e) => setPriorityFilter(e.target.value)}
+          className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1.5 text-[var(--obs-text)]"
+        >
+          {PRIORITY_FILTER_OPTIONS.map((opt) => (
+            <option key={opt} value={opt}>
+              Priority: {opt}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1.5 text-[var(--obs-text)]"
+        >
+          {STATUS_FILTER_OPTIONS.map((opt) => (
+            <option key={opt} value={opt}>
+              Status: {opt}
+            </option>
+          ))}
+        </select>
+        {humanSession?.valid && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={async () => {
+              await api.del('/human/session')
+              await checkHumanSession()
+            }}
+          >
+            Lock Session
+          </Button>
+        )}
+      </div>
+
+      {/* Split-Pane Layout */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left Queue Pane */}
+        <Panel className="lg:col-span-4">
+          <PanelHeader
+            title={`Queue (${approvals.length})`}
+            icon={<ShieldAlert size={15} className="text-[var(--obs-warn)]" />}
+          />
+          <div className="max-h-[680px] divide-y divide-[var(--obs-line-subtle)] overflow-y-auto">
+            {approvals.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<CheckCircle2 size={22} className="text-[var(--obs-ok)]" />}
+                  title="Queue is empty"
+                  description="Proposed outreach emails, follow-ups, and job applications appear here for review."
+                />
+              </div>
+            ) : (
+              approvals.map((a) => {
+                const isSelected = selected?.id === a.id
+                const citCount = Array.isArray(a.payload?.grounded_sources) ? a.payload.grounded_sources.length : 0
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setSelectedId(a.id)}
+                    className={`w-full p-3.5 text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--obs-interactive)] border-l-2 border-l-[var(--obs-cyan)]'
+                        : 'hover:bg-[var(--obs-elevated)]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <StatusBadge tone={statusTone(a.status)}>{a.status}</StatusBadge>
+                      <span className="font-mono-tech text-[10px] uppercase text-[var(--obs-text-muted)]">
+                        {a.agent_type || a.action_type}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 truncate text-xs font-medium text-[var(--obs-text)]">
+                      {String(a.payload?.subject || a.summary || a.action_type)}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--obs-text-muted)]">
+                      {String(a.payload?.to || a.recipient || a.payload?.application_url || '')}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tech text-[var(--obs-text-muted)]">
+                      {a.match_score != null && (
+                        <span className="rounded bg-[var(--obs-canvas)] px-1.5 py-0.5 text-[var(--obs-cyan)]">
+                          Fit {Math.round(a.match_score)}%
+                        </span>
+                      )}
+                      {a.model_used && (
+                        <span className="rounded bg-[var(--obs-canvas)] px-1.5 py-0.5 truncate max-w-[120px]">
+                          {a.model_used}
+                        </span>
+                      )}
+                      {citCount > 0 && (
+                        <span className="rounded bg-[var(--obs-canvas)] px-1.5 py-0.5 text-[var(--obs-ok)]">
+                          {citCount} cited
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )
+              })
+            )}
+          </div>
+        </Panel>
+
+        {/* Right Detail / Editor / SSE Pane */}
+        <div className="space-y-4 lg:col-span-8">
+          {!selected ? (
+            <Panel>
+              <div className="p-10">
+                <EmptyState
+                  title="Select an approval request"
+                  description="Choose an item from the queue to inspect payload fields, grounded citations, live logs, or execute."
+                />
+              </div>
+            </Panel>
+          ) : (
+            <>
+              <Panel>
+                <PanelHeader
+                  title={String(selected.payload?.subject || selected.summary || selected.action_type)}
+                  subtitle={`ID: ${selected.id} • Hash: ${(selected.payload_hash || '').slice(0, 12)}…`}
+                  actions={
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge tone={statusTone(selected.status)}>{selected.status}</StatusBadge>
+                      {selected.priority && (
+                        <StatusBadge tone={selected.priority === 'urgent' ? 'danger' : 'neutral'}>
+                          {selected.priority}
+                        </StatusBadge>
+                      )}
+                      {selected.has_approval_token && <StatusBadge tone="ok">HMAC signed</StatusBadge>}
+                    </div>
+                  }
+                />
+                <div className="space-y-4 p-5">
+                  {/* Inline Editor */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Recipient / Target</label>
+                      <Input
+                        value={editTo}
+                        disabled={selected.status !== 'pending'}
+                        onChange={(e) => {
+                          setEditTo(e.target.value)
+                          setDirty(true)
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">Subject</label>
+                      <Input
+                        value={editSubject}
+                        disabled={selected.status !== 'pending'}
+                        onChange={(e) => {
+                          setEditSubject(e.target.value)
+                          setDirty(true)
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--obs-text-muted)]">
+                      Body / Draft Content {selected.status === 'pending' ? '(editable)' : '(locked)'}
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={editBody}
+                      disabled={selected.status !== 'pending'}
+                      onChange={(e) => {
+                        setEditBody(e.target.value)
+                        setDirty(true)
+                      }}
+                      className="w-full rounded-lg border border-[var(--obs-line)] bg-[var(--obs-nav)] p-3 text-xs leading-relaxed text-[var(--obs-text-secondary)] focus:border-[var(--obs-cyan)] focus:outline-none disabled:opacity-70"
+                    />
+                  </div>
+
+                  {/* Grounded Citations */}
+                  {groundedSources.length > 0 && (
+                    <div className="rounded-lg border border-[var(--obs-ok)]/25 bg-[var(--obs-elevated)] p-3 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--obs-ok)]">
+                        <BookOpen size={13} /> Verified Grounded Citations ({groundedSources.length})
+                      </div>
+                      <ul className="space-y-1 text-[11px] text-[var(--obs-text-secondary)]">
+                        {groundedSources.map((src, i) => (
+                          <li key={i} className="font-mono-tech">
+                            [{src.source_api}:{src.external_id}] {src.title || ''} {src.year ? `(${src.year})` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* User Feedback Banner */}
+                  {selected.user_feedback && (
+                    <div className="rounded-lg border border-[var(--obs-warn)]/30 bg-[var(--obs-elevated)] p-3 text-xs text-[var(--obs-text-secondary)]">
+                      <strong className="text-[var(--obs-warn)]">Rejection Feedback:</strong> {selected.user_feedback}
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  {humanSession?.valid && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {selected.status === 'pending' && dirty && (
+                        <>
+                          <Button variant="secondary" size="sm" onClick={() => void saveInlineEdit()} loading={busy}>
+                            <Edit3 size={13} /> Save Draft
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => void editAndApprove()} loading={busy}>
+                            <Sparkles size={13} /> Edit &amp; Approve
+                          </Button>
+                        </>
+                      )}
+                      {(selected.status === 'pending' || selected.status === 'approved') && (
+                        <Button variant="success" size="sm" onClick={() => void approveAndExecute()} loading={busy}>
+                          <Check size={13} /> {runtimeCfg?.dry_run === false ? 'Approve & Execute' : 'Approve & Simulate (DRY_RUN)'}
+                        </Button>
+                      )}
+                      {selected.status === 'pending' && (
+                        <Button variant="danger" size="sm" onClick={() => setRejectModalOpen(true)} disabled={busy}>
+                          <X size={13} /> Reject + Teach
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </Panel>
+
+              {/* Screenshot Preview Slot */}
+              <Panel>
+                <PanelHeader
+                  title="Execution Screenshots"
+                  icon={<ImageIcon size={15} className="text-[var(--obs-cyan)]" />}
+                />
+                <div className="p-4 text-xs text-[var(--obs-text-muted)]">
+                  {screenshots.length === 0 ? (
+                    'No screenshots captured yet. Playwright dry-run/live runs attach verification screenshots here.'
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {screenshots.map((p, idx) => (
+                        <div key={idx} className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-2 font-mono-tech text-[11px] break-all">
+                          {p}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Panel>
+
+              {/* Live SSE Execution Log Stream */}
+              <Panel>
+                <PanelHeader
+                  title={`Live Execution Log (${events.length})`}
+                  icon={<Terminal size={15} className="text-[var(--obs-cyan)]" />}
+                />
+                <div className="max-h-56 overflow-y-auto bg-[var(--obs-canvas)] p-3 font-mono-tech text-[11px] space-y-1">
+                  {events.length === 0 ? (
+                    <div className="text-[var(--obs-text-muted)]">Awaiting SSE events for this approval…</div>
+                  ) : (
+                    events.map((ev) => (
+                      <div key={ev.id} className="flex gap-2 leading-snug">
+                        <span className="shrink-0 text-[var(--obs-text-muted)]">
+                          {ev.created_at ? new Date(ev.created_at).toLocaleTimeString() : '--:--:--'}
+                        </span>
+                        <span
+                          className={
+                            ev.level === 'error'
+                              ? 'text-[var(--obs-critical)]'
+                              : ev.level === 'warning'
+                                ? 'text-[var(--obs-warn)]'
+                                : 'text-[var(--obs-cyan)]'
+                          }
+                        >
+                          [{ev.stage}]
+                        </span>
+                        <span className="text-[var(--obs-text-secondary)]">{ev.message}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </Panel>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Reject + Teach Agent Modal */}
+      {rejectModalOpen && selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-[var(--obs-line)] bg-[var(--obs-nav)] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[var(--obs-text)]">Reject &amp; Teach Agent</h3>
+              <button
+                type="button"
+                onClick={() => setRejectModalOpen(false)}
+                className="text-[var(--obs-text-muted)] hover:text-[var(--obs-text)] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--obs-text-muted)]">
+              Explain why you rejected this draft. If enabled below, the feedback is stored in persistent memory
+              tagged with <code className="font-mono-tech text-[var(--obs-cyan)]">{selected.agent_type || 'system_action'}</code>.
+            </p>
+            <textarea
+              rows={4}
+              value={rejectFeedback}
+              onChange={(e) => setRejectFeedback(e.target.value)}
+              placeholder="e.g., Too generic — mention my NeurIPS workshop paper and keep under 140 words."
+              className="w-full rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-3 text-xs text-[var(--obs-text)] focus:border-[var(--obs-cyan)] focus:outline-none"
+            />
+            <label className="flex items-center gap-2 text-xs text-[var(--obs-text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={teachAgent}
+                onChange={(e) => setTeachAgent(e.target.checked)}
+              />
+              Save feedback to agent memory (Teach Agent)
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setRejectModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="danger" size="sm" onClick={() => void confirmReject()} loading={busy}>
+                Confirm Rejection
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

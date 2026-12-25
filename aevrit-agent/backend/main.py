@@ -6,16 +6,17 @@ import time
 import hashlib
 import json
 
-from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends
+from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
 
 from backend.approvals import service as approvals
-from backend.approvals.service import ApprovalError
+from backend.approvals.executor import assert_executable_approval
+from backend.approvals.guards import GuardViolationError
+from backend.approvals.service import ApprovalConflictError, ApprovalError
 from backend.core.configuration import get_settings
+from backend.core import runtime_config as runtime_config_svc
 from backend.database.session import init_db, session_scope
 from backend.database.models import Approval
 from backend.integrations.gmail import auth as gmail_auth
@@ -707,31 +708,232 @@ def create_approval(req: ApprovalIn) -> dict[str, Any]:
 
 
 @app.get("/api/approvals")
-def list_approvals(status: str | None = None, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
-    return {"approvals": approvals.list_approvals(status)}
+def list_approvals(
+    status: str | None = None,
+    agent_type: str | None = None,
+    priority: str | None = None,
+    limit: int = 100,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    return {
+        "approvals": approvals.list_approvals(
+            status=status,
+            limit=limit,
+            agent_type=agent_type,
+            priority=priority,
+        ),
+        "runtime_config": runtime_config_svc.get_runtime_config(),
+    }
 
 
-class DecisionIn(BaseModel):
-    decision: str  # approve | reject | cancel
+@app.get("/api/approvals/{approval_id}")
+def get_approval_detail(
+    approval_id: str,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    item = approvals.get_approval(approval_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    item["events"] = approvals.list_approval_events(approval_id)
+    return item
 
 
-@app.post("/api/approvals/{approval_id}/decision")
-def decide_approval(approval_id: str, req: DecisionIn, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
+class ApprovalEditIn(BaseModel):
+    payload: dict[str, Any]
+    summary: str | None = None
+
+
+@app.patch("/api/approvals/{approval_id}")
+def edit_approval(
+    approval_id: str,
+    req: ApprovalEditIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
     try:
-        return approvals.decide(approval_id, req.decision)
+        return approvals.edit_approval_payload(approval_id, req.payload, summary=req.summary)
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ApprovalError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.post("/api/approvals/{approval_id}/execute")
-def execute_approval(
-    approval_id: str, 
+class EditAndApproveIn(BaseModel):
+    payload: dict[str, Any] | None = None
+    summary: str | None = None
+
+
+@app.post("/api/approvals/{approval_id}/edit-and-approve")
+def edit_and_approve_approval(
+    approval_id: str,
+    req: EditAndApproveIn,
     human_session: dict = Depends(_require_human_session),
 ) -> dict[str, Any]:
-    """Execute an approved action exactly once. Verifies binding before sending.
-    
-    SECURITY: This endpoint is disabled by default (SENDS_ENABLED=False).
-    The user must explicitly enable sends to allow this to work.
+    actor = (human_session.get("account_email") or "human:studio").strip()
+    try:
+        return approvals.edit_and_approve(
+            approval_id,
+            actor=actor,
+            payload=req.payload,
+            summary=req.summary,
+        )
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class DecisionIn(BaseModel):
+    decision: str  # approve | reject | cancel
+    user_feedback: str | None = None
+    teach_agent: bool = False
+
+
+@app.post("/api/approvals/{approval_id}/decision")
+def decide_approval(
+    approval_id: str,
+    req: DecisionIn,
+    request: Request,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    actor = (human_session.get("account_email") or "human:studio").strip()
+    client_ip = request.client.host if request.client else None
+    try:
+        return approvals.decide(
+            approval_id,
+            req.decision,
+            requester_ip=client_ip,
+            actor=actor if req.decision == "approve" else None,
+            user_feedback=req.user_feedback,
+            teach_agent=req.teach_agent,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/approvals/{approval_id}/events")
+def get_approval_events(
+    approval_id: str,
+    limit: int = 200,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    item = approvals.get_approval(approval_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    return {"approval_id": approval_id, "events": approvals.list_approval_events(approval_id, limit=limit)}
+
+
+@app.get("/api/approvals/{approval_id}/stream")
+async def stream_approval_events(
+    approval_id: str,
+    request: Request,
+    human_session: dict = Depends(_require_human_session),
+) -> StreamingResponse:
+    """Server-Sent Events stream of live execution logs for one approval."""
+    import asyncio as _asyncio
+
+    if approvals.get_approval(approval_id) is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+
+    async def event_gen():
+        backlog = approvals.list_approval_events(approval_id, limit=100)
+        for ev in backlog:
+            yield f"data: {json.dumps(ev)}\n\n"
+        queue = approvals.subscribe_events(approval_id)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await _asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {json.dumps(ev)}\n\n"
+                except _asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            approvals.unsubscribe_events(queue, approval_id)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
+@app.websocket("/ws/approvals")
+async def ws_approvals(websocket: WebSocket) -> None:
+    """WebSocket stream broadcasting approval lifecycle and execution events."""
+    import asyncio as _asyncio
+
+    await websocket.accept()
+    queue = approvals.subscribe_events(None)
+    try:
+        while True:
+            try:
+                ev = await _asyncio.wait_for(queue.get(), timeout=20.0)
+                await websocket.send_json(ev)
+            except _asyncio.TimeoutError:
+                await websocket.send_json({"type": "keepalive"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        approvals.unsubscribe_events(queue, None)
+
+
+class RuntimeConfigPatchIn(BaseModel):
+    dry_run: bool | None = None
+    daily_email_cap: int | None = None
+    daily_job_app_cap: int | None = None
+    professor_cooldown_days: int | None = None
+    followup_delay_days: int | None = None
+
+
+@app.get("/api/config/runtime")
+def get_runtime_config_endpoint() -> dict[str, Any]:
+    """Return live persisted runtime configuration (never returns raw secrets)."""
+    return runtime_config_svc.get_runtime_config()
+
+
+@app.patch("/api/config/runtime")
+def patch_runtime_config_endpoint(
+    req: RuntimeConfigPatchIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Update persisted runtime safety config. Rejects dry_run=false without explicit HMAC key."""
+    updates = req.model_dump(exclude_none=True)
+    try:
+        return runtime_config_svc.update_runtime_config(updates)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/models/usage")
+def get_models_usage_endpoint(limit: int = 50) -> dict[str, Any]:
+    """Return aggregated multi-model router token, latency, failover, and cost telemetry."""
+    summary = model_router.get_llm_usage_summary(limit=limit)
+    summary["allow_cloud_processing"] = bool(SETTINGS.allow_cloud_processing)
+    if not SETTINGS.allow_cloud_processing:
+        summary["cloud_warning"] = (
+            "AEVRIT_ALLOW_CLOUD_PROCESSING is false. Cloud providers (Gemini/OpenAI) are blocked "
+            "and router calls will fall back to local Ollama or fail with explicit warnings."
+        )
+    return summary
+
+
+@app.post("/api/approvals/{approval_id}/execute")
+def execute_approval(
+    approval_id: str,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Execute an approved action exactly once under the hard cryptographic approval gate.
+
+    Enforces:
+    - Live RuntimeConfig dry_run flag (default true: simulates without dispatching).
+    - assert_executable_approval(): status == 'approved', non-null decided_at, human actor,
+      matching canonical payload_hash, valid single-use HMAC approval_token.
+    - All Phase 2 safety guards (cooldown, daily cap, duplicate job URL, grounded citations).
     """
     with session_scope() as session:
         approval = session.get(Approval, approval_id)
@@ -739,32 +941,50 @@ def execute_approval(
             raise HTTPException(status_code=404, detail="Approval not found")
         if approval.status != "approved":
             raise HTTPException(status_code=400, detail=f"Approval not approved (status={approval.status})")
-        # Account binding: verify approval was for the same account as the human session
-        # Fails closed: must have matching account_email for both approval and session
         session_email = human_session.get("account_email")
         if not approval.account_email:
             raise HTTPException(
                 status_code=403,
-                detail="Approval has no account binding - cannot execute"
+                detail="Approval has no account binding - cannot execute",
             )
         if not session_email or approval.account_email != session_email:
             raise HTTPException(
-                status_code=403, 
-                detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}"
+                status_code=403,
+                detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}",
             )
         payload = dict(approval.payload)
         action_type = approval.action_type
         ph = approval.payload_hash
 
-    if action_type == "gmail_send" and not SENDS_ENABLED:
-        raise HTTPException(status_code=403, detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable.")
-    if action_type == "calendar_create" and not calendar_service.calendar_writes_enabled():
-        raise HTTPException(status_code=403, detail="Calendar writes are disabled.")
-    if action_type == "linkedin_post" and not PUBLISHES_ENABLED:
-        raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
-    if action_type not in {"gmail_send", "calendar_create", "linkedin_post"}:
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    dry_run = bool(rt_cfg["dry_run"])
+
+    try:
+        assert_executable_approval(
+            approval_id,
+            actor=human_session.get("account_email"),
+            payload=payload,
+            consume_token=True,
+            enforce_guards=True,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if not dry_run:
+        if action_type == "gmail_send" and not SENDS_ENABLED:
+            raise HTTPException(
+                status_code=403,
+                detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable.",
+            )
+        if action_type == "calendar_create" and not rt_cfg["effective_calendar_writes_enabled"]:
+            raise HTTPException(status_code=403, detail="Calendar writes are disabled.")
+        if action_type == "linkedin_post" and not rt_cfg["effective_linkedin_publishes_enabled"]:
+            raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
+    if action_type not in {"gmail_send", "calendar_create", "linkedin_post", "professor_email", "followup_email", "job_apply"}:
         raise HTTPException(status_code=400, detail="Unsupported action type")
-    if action_type == "linkedin_post":
+    if not dry_run and action_type == "linkedin_post":
         status = social_connect.linkedin_connection_status()
         if not status.get("connected") or not status.get("has_publish_scope") or status.get("member_urn") != payload.get("member_urn"):
             raise HTTPException(status_code=409, detail="LinkedIn account or publish permission changed; request a new approval.")
@@ -776,6 +996,22 @@ def execute_approval(
         exec_approval_id, approval_dict = approvals.begin_execution(action_type, payload, approval_id=approval_id)
         if exec_approval_id != approval_id:
             raise ApprovalError("Approval identity mismatch")
+        if dry_run:
+            approvals.append_approval_event(
+                exec_approval_id,
+                f"DRY_RUN enabled: simulating {action_type} without external dispatch.",
+                stage="dry_run",
+                meta={"action_type": action_type, "payload_hash": ph},
+            )
+            result = {
+                "dry_run": True,
+                "simulated": True,
+                "action_type": action_type,
+                "payload_hash": ph,
+                "message": "Simulated execution succeeded (DRY_RUN=true; no external side effect dispatched).",
+            }
+            approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
+            return {"executed": True, "dry_run": True, "result": result}
         if action_type == "gmail_send":
             result = gmail.send_approved(
                 payload["to"], payload["subject"], payload["body"], payload.get("thread_id")

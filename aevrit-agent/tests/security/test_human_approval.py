@@ -27,7 +27,7 @@ def _clear_test_data(_init_db):
     """Clear approval and action tables before each test (after DB init)."""
     from backend.database.session import session_scope
     from sqlalchemy import delete
-    from backend.database.models import Approval, ExternalAction
+    from backend.database.models import Approval, ApprovalEvent, ExternalAction
     from backend.core.configuration import get_settings
     import backend.main as main_module
     
@@ -36,6 +36,7 @@ def _clear_test_data(_init_db):
     main_module.SENDS_ENABLED = False
     
     with session_scope() as session:
+        session.execute(delete(ApprovalEvent))
         session.execute(delete(ExternalAction))
         session.execute(delete(Approval))
         session.commit()  # Ensure deletions are persisted
@@ -129,10 +130,20 @@ class TestHumanApprovalThreatModel:
         assert decide_resp.status_code == 200
         assert decide_resp.json()["status"] == "approved"
         
-        # But execute is blocked
-        exec_resp = client.post(f"/api/approvals/{approval_id}/execute", cookies={"human_session": cookie})
-        assert exec_resp.status_code == 403
-        assert "disabled by default" in exec_resp.json()["detail"]
+        # Under default DRY_RUN=True, real sends never occur; with DRY_RUN=False and SENDS_ENABLED=False, HTTP 403 blocks it.
+        import backend.main as main_module
+        with patch.object(main_module.runtime_config_svc, "get_runtime_config", return_value={
+            "dry_run": False,
+            "daily_email_cap": 100,
+            "daily_job_app_cap": 100,
+            "professor_cooldown_days": 30,
+            "followup_delay_days": 10,
+            "effective_calendar_writes_enabled": False,
+            "effective_linkedin_publishes_enabled": False,
+        }):
+            exec_resp = client.post(f"/api/approvals/{approval_id}/execute", cookies={"human_session": cookie})
+            assert exec_resp.status_code == 403
+            assert "disabled by default" in exec_resp.json()["detail"]
         assert SENDS_ENABLED is False  # Confirm fail-safe is active
 
     def test_wrong_account_rejected_on_execute(self, client, mock_gmail_connected):
@@ -282,8 +293,41 @@ class TestHumanApprovalAfterFix:
             cookies={"human_session": cookie},
         )
         with patch.object(gmail_service, "send_approved") as mock_send:
-            exec_resp = client.post(
+            # First verify DRY_RUN=True simulates without dispatching any real send
+            sim_resp = client.post(
                 f"/api/approvals/{approval_id}/execute",
+                cookies={"human_session": cookie},
+            )
+            assert sim_resp.status_code == 200
+            assert sim_resp.json().get("dry_run") is True
+            mock_send.assert_not_called()
+
+        # Also verify when DRY_RUN=False and SENDS_ENABLED=False, live execute is strictly 403
+        approval_resp2 = client.post("/api/approvals", json={
+            "to": "recipient2@example.com",
+            "subject": "Automated live attempt",
+            "body": "Should never be sent automatically",
+        })
+        approval_id2 = approval_resp2.json()["id"]
+        client.post(
+            f"/api/approvals/{approval_id2}/decision",
+            json={"decision": "approve"},
+            cookies={"human_session": cookie},
+        )
+        import backend.main as main_module
+        with patch.object(gmail_service, "send_approved") as mock_send, patch.object(
+            main_module.runtime_config_svc, "get_runtime_config", return_value={
+                "dry_run": False,
+                "daily_email_cap": 100,
+                "daily_job_app_cap": 100,
+                "professor_cooldown_days": 30,
+                "followup_delay_days": 10,
+                "effective_calendar_writes_enabled": False,
+                "effective_linkedin_publishes_enabled": False,
+            }
+        ):
+            exec_resp = client.post(
+                f"/api/approvals/{approval_id2}/execute",
                 cookies={"human_session": cookie},
             )
             assert exec_resp.status_code == 403
