@@ -27,7 +27,7 @@ from backend.database.models import (
     UsedApprovalNonce,
 )
 from backend.database.session import init_db, session_scope
-from mcp_servers.jarvis_tools import server as mcp_server
+from mcp_servers.aevrit_tools import server as mcp_server
 
 
 @pytest.fixture(autouse=True)

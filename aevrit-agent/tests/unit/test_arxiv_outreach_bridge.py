@@ -17,7 +17,7 @@ from backend.approvals.guards import verify_grounded_citations
 from backend.database.models import ArxivPreprint, PaperSource, ProfessorContact, ResearchBriefing
 from backend.database.session import init_db, session_scope
 from backend.integrations.telegram.bot import TelegramApprovalBot
-from mcp_servers.jarvis_tools import server as mcp_server
+from mcp_servers.aevrit_tools import server as mcp_server
 
 
 @pytest.fixture(autouse=True)

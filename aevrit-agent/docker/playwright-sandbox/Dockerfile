@@ -2,7 +2,7 @@
 # Never copies .env, SQLite DB, OAuth tokens, or repository source code.
 FROM mcr.microsoft.com/playwright/python:v1.50.0-noble
 
-RUN useradd --create-home --shell /usr/sbin/nologin --uid 10001 pwuser \
+RUN (id -u pwuser >/dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin --uid 10001 pwuser) \
     && mkdir -p /app /workspace \
     && chown -R pwuser:pwuser /app /workspace
 
