@@ -922,6 +922,151 @@ def get_models_usage_endpoint(limit: int = 50) -> dict[str, Any]:
     return summary
 
 
+# ---------------------------------------------------------------------------
+# Phase 3: Academic Professor Outreach & User Profile API
+# ---------------------------------------------------------------------------
+
+class ProfDiscoverIn(BaseModel):
+    topics: list[str] | None = None
+    institutions: list[str] | None = None
+    per_source_limit: int = 5
+
+
+class ProfUpdateIn(BaseModel):
+    email: str | None = None
+    email_verified: bool | None = None
+    homepage_url: str | None = None
+    department: str | None = None
+    notes: str | None = None
+    status: str | None = None
+
+
+class ProfDraftIn(BaseModel):
+    professor_id: int
+    resume_pdf_path: str | None = None
+    paper_count: int | None = None
+
+
+class ProfileYamlIn(BaseModel):
+    content: str
+
+
+@app.post("/api/prof-outreach/discover")
+async def prof_outreach_discover(req: ProfDiscoverIn | None = None) -> dict[str, Any]:
+    """Discover faculty & verbatim papers via OpenAlex, Semantic Scholar (429 fallback), and arXiv."""
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    body = req or ProfDiscoverIn()
+    return await prof_discovery.discover_professors(
+        topics=body.topics,
+        institutions=body.institutions,
+        per_source_limit=body.per_source_limit,
+    )
+
+
+@app.get("/api/prof-outreach/professors")
+def prof_outreach_list(status: str | None = None, verified_only: bool = False) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return {"professors": prof_discovery.list_professors(status=status, verified_only=verified_only)}
+
+
+@app.patch("/api/prof-outreach/professors/{professor_id}")
+def prof_outreach_update(professor_id: int, req: ProfUpdateIn) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    try:
+        return prof_discovery.update_professor(
+            professor_id,
+            email=req.email,
+            email_verified=req.email_verified,
+            homepage_url=req.homepage_url,
+            department=req.department,
+            notes=req.notes,
+            status=req.status,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/prof-outreach/professors/{professor_id}/papers")
+def prof_outreach_papers(professor_id: int) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return {"professor_id": professor_id, "papers": prof_discovery.list_professor_papers(professor_id)}
+
+
+@app.post("/api/prof-outreach/draft")
+async def prof_outreach_draft(
+    req: ProfDraftIn,
+    request: Request,
+) -> dict[str, Any]:
+    """Generate a grounded anti-cliché draft and stage an independent pending Approval."""
+    from backend.agents.prof_outreach import drafter as prof_drafter
+
+    sess = _get_human_session(request)
+    account_email = sess.get("account_email") if sess else None
+    try:
+        return await prof_drafter.draft_and_stage_professor_email(
+            req.professor_id,
+            account_email=account_email,
+            resume_pdf_path=req.resume_pdf_path,
+            paper_count=req.paper_count,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except prof_drafter.DraftValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/prof-outreach/crm")
+def prof_outreach_crm() -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return prof_discovery.get_crm_summary()
+
+
+@app.get("/api/profile")
+def get_user_profile_yaml() -> dict[str, Any]:
+    """Read `data/user_profile.yaml` raw text and parsed structure."""
+    import yaml as _yaml
+
+    path = SETTINGS.user_profile_file
+    if not path.exists():
+        return {"path": str(path), "content": "", "parsed": {}}
+    text = path.read_text(encoding="utf-8")
+    try:
+        parsed = _yaml.safe_load(text) or {}
+    except Exception:
+        parsed = {}
+    return {"path": str(path), "content": text, "parsed": parsed}
+
+
+@app.put("/api/profile")
+def update_user_profile_yaml(
+    req: ProfileYamlIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Validate and save `data/user_profile.yaml`."""
+    import yaml as _yaml
+
+    try:
+        parsed = _yaml.safe_load(req.content)
+        if not isinstance(parsed, dict):
+            raise ValueError("Profile YAML must be a mapping (top-level key: value pairs).")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+
+    path = SETTINGS.user_profile_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(req.content, encoding="utf-8")
+    return {"saved": True, "path": str(path), "parsed": parsed}
+
+
 @app.post("/api/approvals/{approval_id}/execute")
 def execute_approval(
     approval_id: str,
@@ -990,6 +1135,24 @@ def execute_approval(
             raise HTTPException(status_code=409, detail="LinkedIn account or publish permission changed; request a new approval.")
     if approvals.has_executed(ph) or approvals.has_uncertain_outcome(ph):
         raise HTTPException(status_code=409, detail="This action already succeeded or has an uncertain outcome; review it before retrying")
+
+    if action_type == "professor_email":
+        from backend.agents.prof_outreach import executor as prof_executor
+
+        try:
+            return prof_executor.execute_professor_email_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except (PermissionError,) as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except GuardViolationError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Execution failed. Review the action status before retrying.")
 
     exec_approval_id = None
     try:

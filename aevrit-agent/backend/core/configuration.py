@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openai_api_key: str = ""
 
+    # Academic discovery API settings (optional)
+    semantic_scholar_api_key: str = ""
+    openalex_mailto: str = ""
+
     # Cryptographic approval HMAC key (never falls back to a hardcoded literal)
     approval_hmac_key: str = ""
 

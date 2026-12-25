@@ -20,6 +20,8 @@ export const api = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
 
@@ -247,4 +249,64 @@ export interface ProfileFact {
   value: string
   provenance: string
   is_verified: boolean
+}
+
+export interface ProfessorContactData {
+  id: number
+  name: string
+  institution: string | null
+  department: string | null
+  email: string | null
+  email_verified: boolean
+  homepage_url: string | null
+  openalex_id: string | null
+  semantic_scholar_id: string | null
+  research_topics: string[]
+  status: string
+  last_contacted_at: string | null
+  cooldown_until: string | null
+  cooldown_active: boolean
+  followup_due_at: string | null
+  followup_due: boolean
+  last_thread_id: string | null
+  notes: string | null
+  paper_count: number
+  created_at: string | null
+}
+
+export interface PaperSourceData {
+  id: number
+  professor_id: number
+  source_api: string
+  external_id: string
+  title: string
+  year: number | null
+  venue: string | null
+  url: string | null
+  abstract_snippet: string | null
+  raw_response: Record<string, unknown>
+  fetched_at: string | null
+}
+
+export interface ProfCrmSummary {
+  total: number
+  by_status: Record<string, number>
+  cooldown_active: number
+  followup_due: number
+  missing_email: number
+  professors: ProfessorContactData[]
+}
+
+export interface ProfDiscoverResult {
+  discovered_professors: number
+  new_papers: number
+  sources_queried: string[]
+  semantic_scholar_rate_limited: boolean
+  warnings: string[]
+}
+
+export interface UserProfileYamlData {
+  path: string
+  content: string
+  parsed: Record<string, unknown>
 }

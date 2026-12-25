@@ -1,6 +1,6 @@
 /** Settings — user preferences, ranking weights, integrations & local data export. */
 import { useCallback, useEffect, useState } from 'react'
-import { api, type GmailStatus, type RuntimeConfigData } from '../lib/api'
+import { api, type GmailStatus, type RuntimeConfigData, type UserProfileYamlData } from '../lib/api'
 import {
   Banner,
   Button,
@@ -48,6 +48,9 @@ export default function Settings() {
   const [rtJobCap, setRtJobCap] = useState(15)
   const [rtCooldownDays, setRtCooldownDays] = useState(30)
   const [rtFollowupDays, setRtFollowupDays] = useState(10)
+  const [profileYaml, setProfileYaml] = useState('')
+  const [profilePath, setProfilePath] = useState('data/user_profile.yaml')
+  const [savingProfile, setSavingProfile] = useState(false)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -57,7 +60,7 @@ export default function Settings() {
     setLoading(true)
     setErr(null)
     try {
-      const [prefRes, wRes, gmRes, calRes, rtRes] = await Promise.allSettled([
+      const [prefRes, wRes, gmRes, calRes, rtRes, profRes] = await Promise.allSettled([
         api.get<{ preferences: Record<string, { value: string; learned_from?: string }> }>(
           '/preferences'
         ),
@@ -65,6 +68,7 @@ export default function Settings() {
         api.get<GmailStatus>('/gmail/auth/status'),
         api.get<CalendarStatus>('/calendar/auth/status'),
         api.get<RuntimeConfigData>('/config/runtime'),
+        api.get<UserProfileYamlData>('/profile'),
       ])
 
       if (prefRes.status === 'fulfilled') {
@@ -88,6 +92,10 @@ export default function Settings() {
         setRtJobCap(rtRes.value.daily_job_app_cap)
         setRtCooldownDays(rtRes.value.professor_cooldown_days)
         setRtFollowupDays(rtRes.value.followup_delay_days)
+      }
+      if (profRes.status === 'fulfilled') {
+        setProfileYaml(profRes.value.content || '')
+        setProfilePath(profRes.value.path || 'data/user_profile.yaml')
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -134,6 +142,20 @@ export default function Settings() {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const saveProfileYaml = async () => {
+    setSavingProfile(true)
+    setErr(null)
+    setSuccess(null)
+    try {
+      await api.put('/profile', { content: profileYaml })
+      setSuccess(`Saved profile YAML to ${profilePath}.`)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSavingProfile(false)
     }
   }
 
@@ -280,6 +302,30 @@ export default function Settings() {
                   </Button>
                 )}
               </div>
+            </div>
+          </Panel>
+
+          {/* User Profile YAML Editor */}
+          <Panel className="lg:col-span-2">
+            <PanelHeader
+              title="Outreach & Job Profile (YAML)"
+              subtitle={`Backed by ${profilePath} — drives discovery topics, target institutes, resume PDF path, and drafter context.`}
+              icon={<Database size={15} className="text-[var(--obs-cyan)]" />}
+              actions={
+                <Button variant="primary" size="sm" loading={savingProfile} onClick={() => void saveProfileYaml()}>
+                  <Save size={13} /> Save Profile YAML
+                </Button>
+              }
+            />
+            <div className="p-5">
+              <textarea
+                value={profileYaml}
+                onChange={(e) => setProfileYaml(e.target.value)}
+                rows={14}
+                spellCheck={false}
+                aria-label="User profile YAML"
+                className="w-full rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)] p-3 font-mono text-xs text-[var(--obs-text)] focus:border-[var(--obs-cyan)] focus:outline-none"
+              />
             </div>
           </Panel>
 
