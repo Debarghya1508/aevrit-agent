@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Terminal,
   UserCheck,
@@ -600,6 +601,56 @@ export default function Approvals() {
                   )}
 
                   {/* Resume Tailoring & PDF Diff */}
+                  {selected?.action_type === 'skill_update' && (
+                    <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-elevated)] p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--obs-text)]">
+                          <ShieldCheck size={13} className="text-[var(--obs-cyan)]" />
+                          <span>
+                            SKILL.md Diff Proposal:{' '}
+                            <code className="font-mono text-[var(--obs-cyan)]">
+                              {String(selected.payload?.skill_name || '')}
+                            </code>
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Boolean(selected.payload?.is_rollback) && (
+                            <StatusBadge tone="warn">Rollback</StatusBadge>
+                          )}
+                          {Array.isArray(selected.payload?.safety_checks_passed) &&
+                            selected.payload.safety_checks_passed.length > 0 && (
+                              <StatusBadge tone="ok">
+                                {selected.payload.safety_checks_passed.length} safety checks passed
+                              </StatusBadge>
+                            )}
+                        </div>
+                      </div>
+                      {Boolean(selected.payload?.rationale) && (
+                        <p className="text-[11px] text-[var(--obs-text-secondary)]">
+                          {String(selected.payload.rationale)}
+                        </p>
+                      )}
+                      <div className="max-h-64 overflow-auto rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)] p-2 font-mono text-[11px] leading-relaxed">
+                        {String(selected.payload?.unified_diff || '')
+                          .split('\n')
+                          .map((line, idx) => {
+                            const cls = line.startsWith('+') && !line.startsWith('+++')
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : line.startsWith('-') && !line.startsWith('---')
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : line.startsWith('@@')
+                                  ? 'text-[var(--obs-cyan)]'
+                                  : 'text-[var(--obs-text-secondary)]'
+                            return (
+                              <div key={idx} className={`whitespace-pre-wrap px-1 ${cls}`}>
+                                {line || ' '}
+                              </div>
+                            )
+                          })}
+                      </div>
+                    </div>
+                  )}
+
                   {resumeTailoring && (
                     <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-elevated)] p-3 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">

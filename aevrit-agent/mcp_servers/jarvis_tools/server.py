@@ -37,6 +37,8 @@ EXPOSED_TOOL_NAMES: tuple[str, ...] = (
     "jarvis_get_latest_briefing",
     "jarvis_list_prep_dossiers",
     "jarvis_generate_prep_dossier",
+    "jarvis_get_skill_evolution_metrics",
+    "jarvis_propose_skill_update",
 )
 
 
@@ -325,6 +327,27 @@ def jarvis_generate_prep_dossier(
     return {"ok": True, "stage_only": True, "dossier": dossier, "calendar_staging": cal_res}
 
 
+def jarvis_get_skill_evolution_metrics(limit: int = 25) -> dict[str, Any]:
+    """Read-only: return grounded edit-distance/reply/conversion telemetry & evolution runs."""
+    from backend.hermes_core.skill_evolver import compute_skill_telemetry, list_evolution_runs
+
+    return {
+        "ok": True,
+        "telemetry": compute_skill_telemetry(),
+        "runs": list_evolution_runs(limit=limit),
+    }
+
+
+def jarvis_propose_skill_update(skill_name: str) -> dict[str, Any]:
+    """Stage-only: propose a safety-validated SKILL.md diff as a pending Approval.
+
+    Never approves or writes to `.hermes/skills/` directly.
+    """
+    from backend.hermes_core.skill_evolver import propose_skill_update
+
+    return asyncio.run(propose_skill_update(skill_name))
+
+
 _TOOL_DISPATCH = {
     "jarvis_list_pending_approvals": jarvis_list_pending_approvals,
     "jarvis_stage_professor_outreach": jarvis_stage_professor_outreach,
@@ -336,6 +359,8 @@ _TOOL_DISPATCH = {
     "jarvis_get_latest_briefing": jarvis_get_latest_briefing,
     "jarvis_list_prep_dossiers": jarvis_list_prep_dossiers,
     "jarvis_generate_prep_dossier": jarvis_generate_prep_dossier,
+    "jarvis_get_skill_evolution_metrics": jarvis_get_skill_evolution_metrics,
+    "jarvis_propose_skill_update": jarvis_propose_skill_update,
 }
 
 

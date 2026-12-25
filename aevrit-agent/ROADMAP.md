@@ -298,3 +298,12 @@ Extend real-microphone tests to quiet speech, longer pauses and noisy environmen
 - Qualify independent human authentication and live provider interoperability before treating local review as a strong approval boundary.
 
 - Continue agent qualification with real user-directed objectives and confirm provenance before deleting historical mission records.
+
+
+## Phase 6 Advancement Series — Completed (`feat/jarvis-hermes`)
+
+- [x] **Phase 6A:** Dynamic 1-Page LaTeX Resume Tailor (`backend/documents/latex_tailor.py`, `latex_compiler.py`), strict escaping/command blocklist, Windows `file:///` normalization, `GET /api/artifacts/resumes/{filename}`, `POST /api/resumes/tailor-preview`, and Approvals PDF diff/toggle UI.
+- [x] **Phase 6B:** Daily arXiv Preprint Radar (`backend/agents/arxiv_radar/`), FTS5 local PDF RAG (`preprint_chunks_fts`), 5-bullet morning briefing, 48-hour grounded outreach bridge (`focus_paper_ids`), `daily_arxiv_preprint_radar` cron (`06:45`), and `ResearchRadar.tsx` HUD.
+- [x] **Phase 6C:** Hands-Free Voice HUD (`backend/voice/stt.py`, `tts.py`, `intent_router.py`), non-bypassable execution-blocking safety regex, Telegram voice memos (`sendAudio` MP3 replies + tappable cards), and `JarvisVoiceBar.tsx`.
+- [x] **Phase 6D:** Reply-Triggered Interview & Lab-Meeting Prep Dossiers (`backend/agents/prep_dossier/`), strict citation grounding on `key_papers_breakdown`, stage-only `calendar_create` prep blocks (1 block default, 2 blocks `>=36h`), fail-closed Telegram alerts, and `PrepDossiers.tsx` HUD.
+- [x] **Phase 6E:** Self-Evolving `SKILL.md` Diff Loop (`backend/hermes_core/skill_evolver.py`) with Immutable Safety-Clause Guardrail & backups/rollbacks, hardened Docker Playwright Sandbox (`docker/playwright-sandbox/`, `sandbox_runner.py`), DOM prompt-injection sanitizer, 12 stage-only MCP tools, and Approvals diff viewer + Settings panel.

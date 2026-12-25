@@ -249,52 +249,81 @@ async def fetch_rss_feed(client: httpx.AsyncClient, feed_url: str) -> list[dict[
 
 
 async def fetch_public_career_page_playwright(page_url: str, *, timeout_ms: int = 15000) -> list[dict[str, Any]]:
-    """Playwright fallback for public career pages.
+    """Playwright fallback for public career pages with Docker sandbox & prompt-injection sanitization.
 
     Strictly forbids LinkedIn scraping (logged-in or cookie-based).
     """
+    from backend.agents.job_hunter.sandbox_runner import (
+        SandboxUnavailableError,
+        detect_docker_sandbox_status,
+        run_playwright_in_sandbox,
+        sanitize_untrusted_web_text,
+    )
+    from backend.core.runtime_config import get_runtime_config
+
     host = urlsplit(page_url).netloc.lower()
     if "linkedin.com" in host:
         raise ValueError("Refusing to scrape LinkedIn via Playwright fallback (policy invariant).")
 
-    from playwright.async_api import async_playwright
+    sandbox_mode = str(get_runtime_config().get("playwright_sandbox_mode") or "auto")
+    links: list[dict[str, Any]] = []
+    used_sandbox = False
+
+    if sandbox_mode in {"auto", "docker_required"}:
+        st = detect_docker_sandbox_status()
+        if st.get("available"):
+            res = await run_playwright_in_sandbox(
+                {"action": "discover", "url": page_url, "timeout_ms": timeout_ms}
+            )
+            links = list(res.get("links") or [])
+            used_sandbox = True
+        elif sandbox_mode == "docker_required":
+            raise SandboxUnavailableError(
+                f"playwright_sandbox_mode=docker_required but Docker sandbox unavailable ({st.get('reason')})."
+            )
+
+    if not used_sandbox:
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            context = await browser.new_context(user_agent=USER_AGENT)
+            page = await context.new_page()
+            page.set_default_timeout(timeout_ms)
+            try:
+                await page.goto(page_url, wait_until="domcontentloaded")
+                links = await page.eval_on_selector_all(
+                    "a[href]",
+                    "els => els.map(e => ({text: (e.innerText || '').trim(), href: e.href}))",
+                )
+            finally:
+                await context.close()
+                await browser.close()
 
     jobs: list[dict[str, Any]] = []
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        context = await browser.new_context(user_agent=USER_AGENT)
-        page = await context.new_page()
-        page.set_default_timeout(timeout_ms)
-        try:
-            await page.goto(page_url, wait_until="domcontentloaded")
-            links = await page.eval_on_selector_all(
-                "a[href]",
-                "els => els.map(e => ({text: (e.innerText || '').trim(), href: e.href}))",
+    seen: set[str] = set()
+    for item in links or []:
+        href = normalize_url(str(item.get("href") or ""))
+        text = sanitize_untrusted_web_text(str(item.get("text") or ""), max_chars=240)
+        if not href or not text or len(text) < 4 or href in seen:
+            continue
+        if any(k in href.lower() for k in ("/job", "/jobs/", "/careers/", "/positions/", "/opening", "/role")):
+            seen.add(href)
+            jobs.append(
+                {
+                    "source": "generic",
+                    "ats_type": "generic",
+                    "source_ref": href,
+                    "company": host,
+                    "title": text[:240],
+                    "location": None,
+                    "remote": "remote" in text.lower(),
+                    "description": "",
+                    "application_url": href,
+                    "sandbox_used": used_sandbox,
+                    "sandbox_mode": sandbox_mode,
+                }
             )
-            seen: set[str] = set()
-            for item in links or []:
-                href = normalize_url(str(item.get("href") or ""))
-                text = str(item.get("text") or "").strip()
-                if not href or not text or len(text) < 4 or href in seen:
-                    continue
-                if any(k in href.lower() for k in ("/job", "/jobs/", "/careers/", "/positions/", "/opening", "/role")):
-                    seen.add(href)
-                    jobs.append(
-                        {
-                            "source": "generic",
-                            "ats_type": "generic",
-                            "source_ref": href,
-                            "company": host,
-                            "title": text[:240],
-                            "location": None,
-                            "remote": "remote" in text.lower(),
-                            "description": "",
-                            "application_url": href,
-                        }
-                    )
-        finally:
-            await context.close()
-            await browser.close()
     return jobs
 
 

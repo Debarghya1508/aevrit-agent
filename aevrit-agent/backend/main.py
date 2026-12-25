@@ -901,6 +901,7 @@ class RuntimeConfigPatchIn(BaseModel):
     voice_enabled: bool | None = None
     voice_tts_enabled: bool | None = None
     telegram_voice_reply: bool | None = None
+    playwright_sandbox_mode: str | None = None
 
 
 @app.get("/api/config/runtime")
@@ -1418,6 +1419,71 @@ def stage_prep_dossier_calendar_endpoint(dossier_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+# ── Phase 6E: Self-Evolving SKILL.md Diff Loop & Docker Playwright Sandbox ──
+
+class SkillEvolutionProposeIn(BaseModel):
+    skill_name: str
+    proposed_content_override: str | None = None
+    rationale_override: str | None = None
+
+
+@app.get("/api/skills/evolution/metrics")
+def get_skill_evolution_metrics_endpoint(limit: int = 30) -> dict[str, Any]:
+    """Return grounded SQLite edit-distance/reply/conversion telemetry & evolution run history."""
+    from backend.hermes_core.skill_evolver import (
+        AUTO_EVOLVABLE_SKILLS,
+        compute_skill_telemetry,
+        list_evolution_runs,
+    )
+
+    return {
+        "ok": True,
+        "auto_evolvable_skills": list(AUTO_EVOLVABLE_SKILLS),
+        "telemetry": compute_skill_telemetry(),
+        "runs": list_evolution_runs(limit=limit),
+    }
+
+
+@app.post("/api/skills/evolution/propose")
+async def propose_skill_evolution_endpoint(req: SkillEvolutionProposeIn) -> dict[str, Any]:
+    """Propose a minimal unified-diff SKILL.md update and stage a pending `skill_update` Approval."""
+    from backend.hermes_core.skill_evolver import SkillSafetyError, propose_skill_update
+
+    try:
+        return await propose_skill_update(
+            req.skill_name,
+            proposed_content_override=req.proposed_content_override,
+            rationale_override=req.rationale_override,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (SkillSafetyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/skills/evolution/{run_id}/rollback")
+def stage_skill_rollback_endpoint(run_id: int) -> dict[str, Any]:
+    """Stage a pending rollback `skill_update` Approval restoring a confined backup snapshot."""
+    from backend.hermes_core.skill_evolver import SkillSafetyError, stage_skill_rollback
+
+    try:
+        return stage_skill_rollback(int(run_id))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (SkillSafetyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/sandbox/status")
+def get_sandbox_status_endpoint() -> dict[str, Any]:
+    """Return Docker CLI, daemon reachability, sandbox image status, and active sandbox mode."""
+    from backend.agents.job_hunter.sandbox_runner import detect_docker_sandbox_status
+
+    return {"ok": True, **detect_docker_sandbox_status()}
+
+
 class TailorPreviewIn(BaseModel):
     approval_id: str
 
@@ -1759,6 +1825,24 @@ def execute_approval(
             raise HTTPException(status_code=400, detail=str(e))
         except Exception:
             raise HTTPException(status_code=502, detail="Job application execution failed. Review status before retrying.")
+
+    if action_type == "skill_update":
+        from backend.hermes_core.skill_evolver import SkillSafetyError, execute_skill_update_approval
+
+        try:
+            return execute_skill_update_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except (SkillSafetyError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Skill update execution failed. Review status before retrying.")
 
     exec_approval_id = None
     try:

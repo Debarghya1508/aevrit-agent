@@ -100,6 +100,7 @@ class Settings(BaseSettings):
     resumes_tailored_dir: Path = BASE_DIR / "data" / "resumes" / "tailored"
     papers_arxiv_dir: Path = BASE_DIR / "data" / "papers" / "arxiv"
     dossiers_dir: Path = BASE_DIR / "data" / "dossiers"
+    skill_backups_dir: Path = BASE_DIR / "data" / "skill_backups"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
     token_dir: Path = BASE_DIR / "secrets" / "tokens"
 

@@ -29,7 +29,7 @@ def _clean_db():
     yield
 
 
-def test_exposes_exactly_ten_stage_only_tools():
+def test_exposes_exactly_twelve_stage_only_tools():
     expected = {
         "jarvis_list_pending_approvals",
         "jarvis_stage_professor_outreach",
@@ -41,9 +41,11 @@ def test_exposes_exactly_ten_stage_only_tools():
         "jarvis_get_latest_briefing",
         "jarvis_list_prep_dossiers",
         "jarvis_generate_prep_dossier",
+        "jarvis_get_skill_evolution_metrics",
+        "jarvis_propose_skill_update",
     }
     assert set(mcp_server.EXPOSED_TOOL_NAMES) == expected
-    assert len(mcp_server.EXPOSED_TOOL_NAMES) == 10
+    assert len(mcp_server.EXPOSED_TOOL_NAMES) == 12
     # Zero approve/execute tools exposed
     for name in mcp_server.EXPOSED_TOOL_NAMES:
         assert "approve" not in name

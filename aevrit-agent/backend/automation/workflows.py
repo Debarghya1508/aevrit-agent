@@ -628,6 +628,27 @@ def run_daily_arxiv_preprint_radar() -> dict[str, Any]:
     return asyncio.run(run_daily_arxiv_preprint_radar_async(push_telegram=True))
 
 
+def weekly_skill_evolution_review() -> dict[str, Any]:
+    """Weekly SKILL.md self-evolution review (stage-only: never auto-applies).
+
+    Evaluates ONLY the 2 outcome-driven skills (`professor-outreach` and
+    `job-hunter-auto-apply`). `approval-center-ops` is manual-only.
+    """
+    import asyncio
+
+    from backend.hermes_core.skill_evolver import AUTO_EVOLVABLE_SKILLS, propose_skill_update
+
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for skill_name in AUTO_EVOLVABLE_SKILLS:
+        try:
+            res = asyncio.run(propose_skill_update(skill_name))
+            results.append({"skill_name": skill_name, "status": res.get("status"), "approval_id": res.get("approval_id")})
+        except Exception as exc:
+            errors.append({"skill_name": skill_name, "error": str(exc)})
+    return {"ok": True, "stage_only": True, "results": results, "errors": errors}
+
+
 def register_all() -> None:
     """Register all deterministic workflows with the Aevrit Flow scheduler."""
     from backend.automation.scheduler import register_workflow
@@ -647,6 +668,8 @@ def register_all() -> None:
     register_workflow("daily_professor_followup_sweep", run_professor_followup_sweep)
     # Phase 6B Daily arXiv Preprint Radar (stage-only / read-only briefing)
     register_workflow("daily_arxiv_preprint_radar", run_daily_arxiv_preprint_radar)
+    # Phase 6E Weekly SKILL.md evolution review (stage-only, outcome-driven skills only)
+    register_workflow("weekly_skill_evolution_review", weekly_skill_evolution_review)
 
 
 def _safe_inbox_summary() -> dict[str, Any]:

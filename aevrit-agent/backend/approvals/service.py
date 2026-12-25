@@ -309,10 +309,14 @@ def edit_approval_payload(
             approval.status = "expired"
             raise ApprovalConflictError("Approval has expired and cannot be edited.")
 
-        merged = dict(approval.payload or {})
+        prev_payload = dict(approval.payload or {})
+        merged = dict(prev_payload)
         merged.update(payload)
         new_hash = payload_hash(merged)
         old_hash = approval.payload_hash
+
+        before_excerpt = str(prev_payload.get("body") or prev_payload.get("cover_letter") or prev_payload.get("subject") or "")[:600]
+        after_excerpt = str(merged.get("body") or merged.get("cover_letter") or merged.get("subject") or "")[:600]
 
         approval.payload = merged
         approval.payload_hash = new_hash
@@ -328,8 +332,13 @@ def edit_approval_payload(
     append_approval_event(
         approval_id,
         "Draft payload edited inline; canonical hash recomputed and prior token invalidated.",
-        stage="edited",
-        meta={"old_hash": old_hash, "new_hash": out["payload_hash"]},
+        stage="edit",
+        meta={
+            "old_hash": old_hash,
+            "new_hash": out["payload_hash"],
+            "before_excerpt": before_excerpt,
+            "after_excerpt": after_excerpt,
+        },
     )
     return out
 
@@ -449,6 +458,14 @@ def decide(
             approval.approval_token = issued["token"]
         elif decision in {"reject", "cancel"}:
             approval.approval_token = None
+            if decision == "reject" and approval.action_type == "skill_update":
+                from backend.database.models import SkillEvolutionRun
+
+                run_rows = session.execute(
+                    select(SkillEvolutionRun).where(SkillEvolutionRun.approval_id == approval.id)
+                ).scalars().all()
+                for rr in run_rows:
+                    rr.status = "rejected"
 
         session.flush()
         out = _to_dict(approval)

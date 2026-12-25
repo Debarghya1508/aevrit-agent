@@ -878,4 +878,22 @@ class PrepDossier(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class SkillEvolutionRun(Base):
+    """Auditable SKILL.md self-evolution diff proposal & rollback record (Phase 6E)."""
+    __tablename__ = "skill_evolution_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    skill_name: Mapped[str] = mapped_column(String(128), index=True)
+    baseline_sha256: Mapped[str] = mapped_column(String(64))
+    proposed_sha256: Mapped[str] = mapped_column(String(64))
+    unified_diff: Mapped[str] = mapped_column(Text, default="")
+    metrics_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    approval_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    backup_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="proposed", index=True)  # proposed|applied|dry_run_applied|rejected|rolled_back
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

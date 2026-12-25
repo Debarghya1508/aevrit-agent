@@ -1,6 +1,17 @@
 /** Settings — user preferences, ranking weights, integrations & local data export. */
 import { useCallback, useEffect, useState } from 'react'
-import { api, type GmailStatus, type RuntimeConfigData, type UserProfileYamlData } from '../lib/api'
+import {
+  api,
+  getSandboxStatus,
+  getSkillEvolutionMetrics,
+  proposeSkillEvolution,
+  stageSkillEvolutionRollback,
+  type GmailStatus,
+  type RuntimeConfigData,
+  type SandboxStatusData,
+  type SkillEvolutionMetricsResponse,
+  type UserProfileYamlData,
+} from '../lib/api'
 import {
   Banner,
   Button,
@@ -179,6 +190,14 @@ export default function Settings() {
   const [diag, setDiag] = useState<Record<string, unknown> | null>(null)
   const [backingUp, setBackingUp] = useState(false)
   const [backupRes, setBackupRes] = useState<Record<string, unknown> | null>(null)
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatusData | null>(null)
+  const [skillMetrics, setSkillMetrics] = useState<SkillEvolutionMetricsResponse | null>(null)
+  const [evolvingSkill, setEvolvingSkill] = useState<string | null>(null)
+
+  useEffect(() => {
+    void getSandboxStatus().then(setSandboxStatus).catch(() => setSandboxStatus(null))
+    void getSkillEvolutionMetrics().then(setSkillMetrics).catch(() => setSkillMetrics(null))
+  }, [])
 
   const loadDiag = () => {
     fetch('/api/diagnostics/summary')
@@ -596,6 +615,155 @@ export default function Settings() {
                 <pre className="text-[11px] font-mono text-[var(--obs-ok)] bg-[var(--obs-canvas)] p-3 rounded border border-[var(--obs-line-subtle)] whitespace-pre-wrap break-all">
                   {JSON.stringify(backupRes, null, 2)}
                 </pre>
+              )}
+            </div>
+          </Panel>
+
+          {/* Phase 6E: Docker Playwright Sandbox Mode */}
+          <Panel className="lg:col-span-2">
+            <PanelHeader
+              title="Playwright Sandbox Isolation"
+              subtitle="Control whether Playwright runs inside the hardened read-only Docker container (zero secret/DB mounts)."
+              icon={<ShieldCheck size={15} className="text-[var(--obs-cyan)]" />}
+              actions={
+                sandboxStatus ? (
+                  <StatusBadge tone={sandboxStatus.available ? 'ok' : 'warn'}>
+                    {sandboxStatus.available ? 'Docker Sandbox Ready' : `Unavailable (${sandboxStatus.reason})`}
+                  </StatusBadge>
+                ) : null
+              }
+            />
+            <div className="flex flex-wrap items-center gap-2 p-5">
+              {(['auto', 'docker_required', 'local'] as const).map((mode) => {
+                const active = (runtimeCfg?.playwright_sandbox_mode || 'auto') === mode
+                return (
+                  <Button
+                    key={mode}
+                    size="sm"
+                    variant={active ? 'primary' : 'secondary'}
+                    loading={saving}
+                    onClick={async () => {
+                      await saveRuntimeConfig({ playwright_sandbox_mode: mode })
+                      const st = await getSandboxStatus().catch(() => null)
+                      if (st) setSandboxStatus(st)
+                    }}
+                  >
+                    {mode}
+                  </Button>
+                )
+              })}
+            </div>
+          </Panel>
+
+          {/* Phase 6E: Self-Evolving SKILL.md Telemetry & Proposals */}
+          <Panel className="lg:col-span-2">
+            <PanelHeader
+              title="Skill Evolution (Stage-Only)"
+              subtitle="Grounded SQLite outcome telemetry powering unified-diff SKILL.md proposals gated by the Approval Center."
+              icon={<SlidersHorizontal size={15} className="text-[var(--obs-cyan)]" />}
+              actions={
+                <div className="flex flex-wrap gap-2">
+                  {(['professor-outreach', 'job-hunter-auto-apply', 'approval-center-ops'] as const).map(
+                    (skill) => (
+                      <Button
+                        key={skill}
+                        size="sm"
+                        variant="secondary"
+                        loading={evolvingSkill === skill}
+                        onClick={async () => {
+                          setEvolvingSkill(skill)
+                          setErr(null)
+                          setSuccess(null)
+                          try {
+                            const res = await proposeSkillEvolution(skill)
+                            setSuccess(
+                              res.status === 'no_changes_needed'
+                                ? `No changes needed for ${skill}.`
+                                : `Staged pending skill_update approval for ${skill}. Review diff in Approvals.`
+                            )
+                            setSkillMetrics(await getSkillEvolutionMetrics())
+                          } catch (e) {
+                            setErr(e instanceof Error ? e.message : String(e))
+                          } finally {
+                            setEvolvingSkill(null)
+                          }
+                        }}
+                      >
+                        Propose {skill}
+                      </Button>
+                    )
+                  )}
+                </div>
+              }
+            />
+            <div className="space-y-4 p-5 text-xs">
+              {skillMetrics && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 space-y-1">
+                    <div className="font-semibold text-[var(--obs-cyan)]">Professor Outreach Telemetry</div>
+                    <div>
+                      Contacted: {skillMetrics.telemetry.professor_outreach.contacted_count} · Replied:{' '}
+                      {skillMetrics.telemetry.professor_outreach.replied_count} (
+                      {(skillMetrics.telemetry.professor_outreach.reply_rate * 100).toFixed(1)}%)
+                    </div>
+                    <div>
+                      Edit Rate: {(skillMetrics.telemetry.professor_outreach.edit_rate * 100).toFixed(1)}% · Avg
+                      Edit Distance: {skillMetrics.telemetry.professor_outreach.avg_edit_distance}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 space-y-1">
+                    <div className="font-semibold text-[var(--obs-cyan)]">Job Hunter Telemetry</div>
+                    <div>
+                      Staged: {skillMetrics.telemetry.job_hunter.staged_count} · Handoff:{' '}
+                      {(skillMetrics.telemetry.job_hunter.needs_human_handoff_rate * 100).toFixed(1)}% ·
+                      Interview Conv:{' '}
+                      {(skillMetrics.telemetry.job_hunter.interview_conversion_rate * 100).toFixed(1)}%
+                    </div>
+                    <div>
+                      Edit Rate: {(skillMetrics.telemetry.job_hunter.edit_rate * 100).toFixed(1)}% · Avg Edit
+                      Distance: {skillMetrics.telemetry.job_hunter.avg_edit_distance}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(skillMetrics?.runs || []).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[var(--obs-text-muted)] uppercase text-[10px] tracking-wider">
+                    Recent Evolution Runs
+                  </div>
+                  {skillMetrics!.runs.slice(0, 6).map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--obs-line-subtle)] px-3 py-2"
+                    >
+                      <span>
+                        #{r.id} <strong>{r.skill_name}</strong> — {r.rationale.slice(0, 80)}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone={r.status === 'applied' ? 'ok' : r.status === 'rejected' ? 'warn' : 'neutral'}>
+                          {r.status}
+                        </StatusBadge>
+                        {r.backup_path && r.status === 'applied' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              try {
+                                await stageSkillEvolutionRollback(r.id)
+                                setSuccess(`Staged rollback approval for evolution run #${r.id}.`)
+                                setSkillMetrics(await getSkillEvolutionMetrics())
+                              } catch (e) {
+                                setErr(e instanceof Error ? e.message : String(e))
+                              }
+                            }}
+                          >
+                            Stage Rollback
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </Panel>

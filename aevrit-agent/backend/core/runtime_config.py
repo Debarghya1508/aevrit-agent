@@ -27,6 +27,7 @@ EDITABLE_KEYS = (
     "voice_enabled",
     "voice_tts_enabled",
     "telegram_voice_reply",
+    "playwright_sandbox_mode",
 )
 
 
@@ -51,6 +52,7 @@ def _defaults() -> dict[str, Any]:
         "voice_enabled": True,
         "voice_tts_enabled": True,
         "telegram_voice_reply": False,
+        "playwright_sandbox_mode": "auto",
     }
 
 
@@ -65,6 +67,10 @@ def _coerce_value(key: str, raw: Any) -> Any:
         if raw < 1 or raw > 1000:
             raise ValueError(f"{key} must be between 1 and 1000")
         return raw
+    if key == "playwright_sandbox_mode":
+        if not isinstance(raw, str) or raw.strip().lower() not in {"auto", "docker_required", "local"}:
+            raise ValueError("playwright_sandbox_mode must be one of: auto, docker_required, local")
+        return raw.strip().lower()
     raise ValueError(f"Unsupported runtime config key: {key}")
 
 

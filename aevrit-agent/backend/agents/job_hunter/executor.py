@@ -69,11 +69,51 @@ async def _run_playwright_apply(
     dry_run: bool,
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
 ) -> dict[str, Any]:
-    """Isolated Playwright browser run with strict timeouts, wall detection, and DRY_RUN safety."""
-    from playwright.async_api import async_playwright
+    """Isolated Playwright browser run honoring `playwright_sandbox_mode` (`auto|docker_required|local`)."""
+    from backend.agents.job_hunter.sandbox_runner import (
+        SandboxUnavailableError,
+        detect_docker_sandbox_status,
+        run_playwright_in_sandbox,
+    )
 
+    sandbox_mode = str(get_runtime_config().get("playwright_sandbox_mode") or "auto")
     screenshots_dir = get_settings().screenshots_dir
     screenshots_dir.mkdir(parents=True, exist_ok=True)
+
+    if sandbox_mode in {"auto", "docker_required"}:
+        st = detect_docker_sandbox_status()
+        if st.get("available"):
+            fname = _screenshot_filename(approval_id, "sandbox_dry_run" if dry_run else "sandbox_apply")
+            sb_res = await run_playwright_in_sandbox(
+                {
+                    "action": "apply",
+                    "url": application_url,
+                    "form_fields": form_fields,
+                    "dry_run": dry_run,
+                    "timeout_ms": timeout_ms,
+                },
+                resume_pdf_path=resume_pdf_path,
+                screenshot_dest=screenshots_dir / fname,
+            )
+            shot_list = [fname] if sb_res.get("screenshot_written") else []
+            return {
+                "status": sb_res.get("status", "failed"),
+                "handoff_reason": sb_res.get("handoff_reason"),
+                "dry_run": dry_run,
+                "target_url": sb_res.get("target_url", application_url),
+                "screenshot_paths": shot_list,
+                "filled_fields": list(sb_res.get("filled_fields") or []),
+                "submit_clicked": bool(sb_res.get("submit_clicked", False)),
+                "sandbox_used": True,
+                "sandbox_mode": sandbox_mode,
+            }
+        if sandbox_mode == "docker_required":
+            raise SandboxUnavailableError(
+                f"playwright_sandbox_mode=docker_required but Docker sandbox unavailable ({st.get('reason')})."
+            )
+
+    from playwright.async_api import async_playwright
+
     screenshots: list[str] = []
     filled_fields: list[str] = []
     submit_clicked = False
@@ -371,6 +411,8 @@ def execute_job_apply_approval(
         "resume_warning": pdf_warning,
         "run_id": run_id,
         "payload_hash": payload_hash,
+        "sandbox_used": bool(pw_result.get("sandbox_used", False)),
+        "sandbox_mode": str(pw_result.get("sandbox_mode") or get_runtime_config().get("playwright_sandbox_mode") or "auto"),
     }
 
     if final_status == "needs_human_handoff":

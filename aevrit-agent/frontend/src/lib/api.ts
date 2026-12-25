@@ -246,6 +246,7 @@ export interface RuntimeConfigData {
   voice_enabled?: boolean
   voice_tts_enabled?: boolean
   telegram_voice_reply?: boolean
+  playwright_sandbox_mode?: 'auto' | 'docker_required' | 'local'
   allow_cloud_processing: boolean
   hmac_key_configured: boolean
   effective_calendar_writes_enabled: boolean
@@ -580,3 +581,78 @@ export const stagePrepDossierCalendar = (id: number) =>
 
 export const dossierDownloadUrl = (filename: string) =>
   `/api/artifacts/dossiers/${encodeURIComponent(filename)}`
+
+export interface SandboxStatusData {
+  ok: boolean
+  docker_cli: boolean
+  daemon_reachable: boolean
+  image_present: boolean
+  available: boolean
+  image: string
+  reason: string
+  sandbox_mode: 'auto' | 'docker_required' | 'local'
+}
+
+export interface SkillEvolutionRun {
+  id: number
+  skill_name: string
+  baseline_sha256: string
+  proposed_sha256: string
+  unified_diff: string
+  metrics_snapshot: Record<string, unknown>
+  rationale: string
+  approval_id: string | null
+  backup_path: string | null
+  status: 'proposed' | 'applied' | 'dry_run_applied' | 'rejected' | 'rolled_back'
+  created_at: string | null
+}
+
+export interface SkillEvolutionMetricsResponse {
+  ok: boolean
+  auto_evolvable_skills: string[]
+  telemetry: {
+    generated_at?: string
+    professor_outreach: {
+      contacted_count: number
+      replied_count: number
+      reply_rate: number
+      edit_count: number
+      edit_rate: number
+      avg_edit_distance: number
+      top_feedback_rules: string[]
+    }
+    job_hunter: {
+      staged_count: number
+      approved_count: number
+      rejected_count: number
+      approval_rate: number
+      rejection_rate: number
+      needs_human_handoff_count: number
+      needs_human_handoff_rate: number
+      applications_total: number
+      interview_or_assessment_count: number
+      interview_conversion_rate: number
+      edit_count: number
+      edit_rate: number
+      avg_edit_distance: number
+      top_feedback_rules: string[]
+    }
+  }
+  runs: SkillEvolutionRun[]
+}
+
+export const getSandboxStatus = () => api.get<SandboxStatusData>('/sandbox/status')
+
+export const getSkillEvolutionMetrics = () =>
+  api.get<SkillEvolutionMetricsResponse>('/skills/evolution/metrics')
+
+export const proposeSkillEvolution = (skill_name: string) =>
+  api.post<{ ok: boolean; status: string; approval_id?: string; run?: SkillEvolutionRun }>(
+    '/skills/evolution/propose',
+    { skill_name }
+  )
+
+export const stageSkillEvolutionRollback = (run_id: number) =>
+  api.post<{ ok: boolean; status: string; approval_id?: string; run?: SkillEvolutionRun }>(
+    `/skills/evolution/${run_id}/rollback`
+  )

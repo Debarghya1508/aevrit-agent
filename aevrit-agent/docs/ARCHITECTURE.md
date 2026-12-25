@@ -211,3 +211,13 @@ The shared shell exposes the current workspace as a presentation-only data attri
 LinkedIn post requests snapshot text, audience and member identity into a local approval record. Provider execution checks the executing approval and current member; local review sessions do not prove human identity against same-user processes.
 
 Agent missions filter explicitly demo-labelled opportunities, keep draft suggestions separate from created drafts, and report partial failures. When cloud processing is disabled, optional PRIME synthesis uses local Ollama or reports it unavailable.
+
+
+## Phase 6A–6E Extensions (`feat/jarvis-hermes`)
+
+- **Dynamic 1-Page LaTeX Resume Tailoring (`backend/documents/`):** Marker-based slot replacement with deterministic plain-text escaping, blocked primitive checks, `-no-shell-escape` temp-dir compilation, `pypdf` 1-page gate (1 condensation retry), and fallback to base PDF.
+- **Daily arXiv Preprint Radar & Local RAG (`backend/agents/arxiv_radar/`):** HTTPS Atom API ingestion with canonical `arxiv_id` dedup, atomic SQLite FTS5 indexing (`preprint_chunks_fts`), 5-bullet briefing, and pinned `focus_paper_ids` delegation into Professor Outreach.
+- **Hands-Free Voice & Telegram Voice Memos (`backend/voice/`, `backend/integrations/telegram/bot.py`):** Lazy `faster-whisper` (via `asyncio.to_thread`) + `edge-tts` MP3 synthesis with precision pre-LLM safety regex blocking imperative approval/send commands while allowing read-only queries.
+- **Reply-Triggered Prep Dossiers (`backend/agents/prep_dossier/`):** Automatic async triggers in `gmail_tracker.py` and `run_professor_followup_sweep_async`, Windows-safe `ZoneInfo` fallback, strict hallucination stripping, and stage-only `calendar_create` prep block approvals (respecting `DRY_RUN=true`).
+- **Self-Evolving `SKILL.md` Loop & Docker Playwright Sandbox (`backend/hermes_core/skill_evolver.py`, `backend/agents/job_hunter/sandbox_runner.py`, `docker/playwright-sandbox/`):** Telemetry-backed unified diff proposals gated by `action_type="skill_update"` + `assert_executable_approval(...)`, immutable safety-clause validator, atomic writes with confined backups/rollbacks, and hardened read-only Docker container execution with DOM prompt-injection sanitization.
+- **Stage-Only MCP Server (`mcp_servers/jarvis_tools/server.py`):** 12 read/stage-only tools total; zero approve/execute tools exposed.

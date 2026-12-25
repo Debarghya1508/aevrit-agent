@@ -49,6 +49,8 @@ DEFAULT_JOBS: list[dict[str, Any]] = [
     {"name": "daily_professor_followup_sweep", "type": "cron", "hour": 10, "minute": 30, "workflow": "daily_professor_followup_sweep", "missed_policy": "skip"},
     # Phase 6B Daily arXiv Preprint Radar (06:45, ahead of 07:30 job discovery & 08:00 briefing)
     {"name": "daily_arxiv_preprint_radar", "type": "cron", "hour": 6, "minute": 45, "workflow": "daily_arxiv_preprint_radar", "missed_policy": "skip"},
+    # Phase 6E Weekly Skill Evolution Review (Sundays 09:00, stage-only)
+    {"name": "weekly_skill_evolution_review", "type": "cron", "day_of_week": "sun", "hour": 9, "minute": 0, "workflow": "weekly_skill_evolution_review", "missed_policy": "skip"},
 ]
 
 
