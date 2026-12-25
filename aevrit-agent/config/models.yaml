@@ -77,6 +77,11 @@ agent_routes:
     fallbacks: [openai, hermes_ollama]
     purpose: "Daily arXiv preprint relevance scoring, 5-bullet briefing, and grounded RAG Q&A"
 
+  voice_command:
+    primary: hermes_ollama
+    fallbacks: [gemini, openai]
+    purpose: "Fast voice intent classification with strict hard approval gate refusal"
+
   default:
     primary: hermes_ollama
     fallbacks: [gemini, openai]

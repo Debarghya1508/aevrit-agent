@@ -308,6 +308,46 @@ export default function Settings() {
                   </Button>
                 )}
                 {runtimeCfg && (
+                  <>
+                    <Button
+                      variant={runtimeCfg.voice_enabled === false ? 'secondary' : 'primary'}
+                      size="sm"
+                      loading={saving}
+                      onClick={() =>
+                        void saveRuntimeConfig({
+                          voice_enabled: runtimeCfg.voice_enabled === false,
+                        })
+                      }
+                    >
+                      {runtimeCfg.voice_enabled === false ? 'Voice Commands: OFF' : 'Voice Commands: ON'}
+                    </Button>
+                    <Button
+                      variant={runtimeCfg.voice_tts_enabled === false ? 'secondary' : 'primary'}
+                      size="sm"
+                      loading={saving}
+                      onClick={() =>
+                        void saveRuntimeConfig({
+                          voice_tts_enabled: runtimeCfg.voice_tts_enabled === false,
+                        })
+                      }
+                    >
+                      {runtimeCfg.voice_tts_enabled === false ? 'Neural TTS: OFF' : 'Neural TTS: ON'}
+                    </Button>
+                    <Button
+                      variant={runtimeCfg.telegram_voice_reply ? 'primary' : 'secondary'}
+                      size="sm"
+                      loading={saving}
+                      onClick={() =>
+                        void saveRuntimeConfig({
+                          telegram_voice_reply: !runtimeCfg.telegram_voice_reply,
+                        })
+                      }
+                    >
+                      {runtimeCfg.telegram_voice_reply ? 'Telegram MP3 Reply: ON' : 'Telegram MP3 Reply: OFF'}
+                    </Button>
+                  </>
+                )}
+                {runtimeCfg && (
                   <Button
                     variant={runtimeCfg.dry_run ? 'danger' : 'success'}
                     size="sm"

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { IntelligenceCoreEmblem } from '../components/IntelligenceCore'
+import JarvisVoiceBar from '../components/JarvisVoiceBar'
 import VoiceControls from '../components/VoiceControls'
 import { Banner, Button, ConfirmDialog, StatusBadge, Panel, PanelHeader, inputClass } from '../components/ui'
 import {
@@ -867,6 +868,9 @@ export default function AgentChat({
           </span>
         )}
       </div>
+
+      {/* Phase 6C Hands-Free Voice HUD (separate from desktop VoiceControls below) */}
+      <JarvisVoiceBar onNavigate={onNavigate} />
 
       {/* 3-Region Workspace */}
       <div className="obs-chat-shell flex min-h-0 flex-1 overflow-hidden border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">

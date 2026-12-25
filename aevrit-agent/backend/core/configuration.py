@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     latex_compiler: str = ""  # "" = auto-detect (tectonic -> pdflatex -> xelatex)
     latex_compile_timeout_seconds: int = 30
 
+    # Hands-free Voice HUD (optional faster-whisper + edge-tts)
+    whisper_model: str = "base.en"
+    tts_voice: str = "en-GB-RyanNeural"
+
     # Legacy live-write flags (still gated by dry_run=False and Approval Centre)
     calendar_writes_enabled: bool = False
     linkedin_publishes_enabled: bool = False

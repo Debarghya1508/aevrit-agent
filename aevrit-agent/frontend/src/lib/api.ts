@@ -242,11 +242,47 @@ export interface RuntimeConfigData {
   professor_cooldown_days: number
   followup_delay_days: number
   auto_tailor_resume?: boolean
+  voice_enabled?: boolean
+  voice_tts_enabled?: boolean
+  telegram_voice_reply?: boolean
   allow_cloud_processing: boolean
   hmac_key_configured: boolean
   effective_calendar_writes_enabled: boolean
   effective_linkedin_publishes_enabled: boolean
   updated_at: string | null
+}
+
+export interface VoiceStatus {
+  stt_available: boolean
+  stt_engines: string[]
+  whisper_model?: string
+  tts_available: boolean
+  tts_engines: string[]
+  tts_voice?: string
+  voice_enabled: boolean
+  voice_tts_enabled: boolean
+  telegram_voice_reply: boolean
+  recognition_engine?: string | null
+  recognition_status?: string
+  synthesis_engine?: string | null
+}
+
+export interface VoiceCommandCitation {
+  arxiv_id: string
+  title?: string
+  page_number: number
+  chunk_index?: number
+  snippet?: string
+}
+
+export interface VoiceCommandResponse {
+  transcript: string
+  intent: string
+  reply_text: string
+  citations: VoiceCommandCitation[]
+  pending_approval_ids: string[]
+  safety_blocked: boolean
+  tts_available: boolean
 }
 
 export interface LLMUsageSummary {

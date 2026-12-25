@@ -368,3 +368,16 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
 - Verification:
   - Phase 6B + updated MCP unit tests: **all passed** (full regression suite ran 429 passed, 1 outdated 6-tool assertion in `test_mcp_jarvis_tools.py` fixed and re-verified).
   - Frontend production build (`npm run build`): **passed in 1.14s** (0 TypeScript/Vite errors).
+
+## JARVIS-Hermes Phase 6C — Hands-Free Voice HUD & Telegram Voice Memos (`feat/jarvis-hermes`)
+
+- Added STT engine (`backend/voice/stt.py`): lazy `faster-whisper` (PyAV, offloaded via `asyncio.to_thread`, guaranteed temp-file cleanup in `finally`) -> opt-in OpenAI Audio Transcriptions (`allow_cloud_processing=True`) -> `VoiceBackendUnavailableError` (HTTP `503`); 15 MB / 120s limits and MIME parameter stripping (`audio/webm;codecs=opus` -> `audio/webm`).
+- Added neural TTS engine (`backend/voice/tts.py`): lazy `edge-tts` (`en-GB-RyanNeural`, in-memory MP3) -> opt-in OpenAI TTS (`allow_cloud_processing=True`) -> clean `tts_available: false` signal; Markdown/URL stripping and 1,500-char cap; enforces `RuntimeConfig["voice_tts_enabled"]`.
+- Added structured voice intent router (`backend/voice/intent_router.py`): registered `voice_command` route in `config/models.yaml` (`hermes_ollama` -> `gemini` -> `openai`); strict Pydantic `VoiceIntentResult` covering 9 intents; precision pre-LLM safety regex blocks imperative execution commands (`blocked_execution_attempt`, zero DB mutations) without false-blocking read-only approval queries (`list_pending_approvals`).
+- Extended `TelegramApprovalBot` (`backend/integrations/telegram/bot.py`) with async `process_update(...)` for `message.voice`/`message.audio`: fail-closed allowlist, pre-`getFile` duration/size caps, `voice_enabled` check, MP3 replies via `sendAudio` (`jarvis_reply.mp3`, resilient on TTS errors), and up to 3 tappable approval cards (`ap:<id>` / `rj:<id>`) on `list_pending_approvals` and `blocked_execution_attempt`.
+- Updated `pyproject.toml` (optional `voice` extra; `python-multipart` already in core deps), `backend/core/configuration.py` (`whisper_model`, `tts_voice`), `.env.example`, `backend/core/runtime_config.py` (`voice_enabled`, `voice_tts_enabled`, `telegram_voice_reply`), and `backend/main.py` (dual-mode `POST /api/voice/transcribe` & `POST /api/voice/command`, `POST /api/voice/tts`, extended `GET /api/voice/status`; legacy `POST /api/voice/speak` preserved).
+- Added `frontend/src/components/JarvisVoiceBar.tsx` mounted alongside `VoiceControls.tsx` in `AgentChat.tsx`, typed interfaces in `frontend/src/lib/api.ts`, and voice runtime toggles in `frontend/src/pages/Settings.tsx`.
+- Added 16 mocked unit & FastAPI `TestClient` tests across `tests/unit/test_voice_stt_tts.py`, `tests/unit/test_voice_intent_router.py`, and `tests/unit/test_telegram_voice_memos.py`.
+- Verification:
+  - Full backend `pytest -q`: **446 passed, 2 skipped, 2 deselected, 29 warnings in 61.74s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 673ms** (0 TypeScript/Vite errors).

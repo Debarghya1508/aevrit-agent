@@ -897,6 +897,9 @@ class RuntimeConfigPatchIn(BaseModel):
     professor_cooldown_days: int | None = None
     followup_delay_days: int | None = None
     auto_tailor_resume: bool | None = None
+    voice_enabled: bool | None = None
+    voice_tts_enabled: bool | None = None
+    telegram_voice_reply: bool | None = None
 
 
 @app.get("/api/config/runtime")
@@ -3781,15 +3784,78 @@ class VoiceSpeechIn(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
 
 
+class VoiceTtsIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+    voice: str | None = None
+
+
+class VoiceCommandIn(BaseModel):
+    transcript: str = Field(min_length=1, max_length=2000)
+
+
 @app.get("/api/voice/status")
 def voice_status() -> dict[str, Any]:
+    from backend.voice.stt import get_stt_status
     from backend.voice.transcription import voice_status as get_voice_status
-    return get_voice_status()
+    from backend.voice.tts import get_tts_status
+
+    base = get_voice_status()
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    stt = get_stt_status()
+    tts = get_tts_status()
+    return {
+        **base,
+        **stt,
+        **tts,
+        "voice_enabled": bool(rt_cfg.get("voice_enabled", True)),
+        "voice_tts_enabled": bool(rt_cfg.get("voice_tts_enabled", True)),
+        "telegram_voice_reply": bool(rt_cfg.get("telegram_voice_reply", False)),
+    }
 
 
 @app.post("/api/voice/transcribe")
-def voice_transcribe(req: VoiceAudioIn) -> dict[str, Any]:
+async def voice_transcribe(request: Request) -> dict[str, Any]:
+    from pydantic import ValidationError as PydanticValidationError
+    from backend.voice.stt import VoiceBackendUnavailableError, transcribe_audio_bytes
     from backend.voice.transcription import transcribe_audio
+
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    if not bool(rt_cfg.get("voice_enabled", True)):
+        raise HTTPException(status_code=403, detail="Voice commands are disabled in Settings.")
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="Missing multipart audio file field ('file').")
+        raw_bytes = await upload.read()
+        raw_dur = form.get("duration_seconds")
+        dur_val: float | None = None
+        if raw_dur is not None and str(raw_dur).strip():
+            try:
+                dur_val = float(str(raw_dur))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid duration_seconds value.")
+        try:
+            res = await transcribe_audio_bytes(
+                raw_bytes,
+                content_type=getattr(upload, "content_type", None),
+                filename=getattr(upload, "filename", None),
+                duration_seconds=dur_val,
+            )
+            return {**res, "text": res["transcript"]}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except VoiceBackendUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+
+    # Legacy JSON payload: {"audio_base64": "..."}
+    try:
+        body = await request.json()
+        req = VoiceAudioIn.model_validate(body)
+    except (ValueError, PydanticValidationError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON voice payload: {exc}")
     try:
         return transcribe_audio(req.audio_base64)
     except ValueError as exc:
@@ -3807,6 +3873,74 @@ def voice_speak(req: VoiceSpeechIn) -> Response:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/tts")
+async def voice_tts(req: VoiceTtsIn) -> Response:
+    from backend.voice.tts import VoiceTTSUnavailableError, synthesize_neural_speech
+
+    try:
+        audio_bytes, backend_name = await synthesize_neural_speech(req.text, voice=req.voice)
+        return Response(
+            audio_bytes,
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "no-store",
+                "X-JARVIS-TTS-Backend": backend_name,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except VoiceTTSUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/command")
+async def voice_command(request: Request) -> dict[str, Any]:
+    from pydantic import ValidationError as PydanticValidationError
+    from backend.voice.intent_router import route_voice_command
+    from backend.voice.stt import VoiceBackendUnavailableError, transcribe_audio_bytes
+
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    if not bool(rt_cfg.get("voice_enabled", True)):
+        raise HTTPException(status_code=403, detail="Voice commands are disabled in Settings.")
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    transcript = ""
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="Missing multipart audio file field ('file').")
+        raw_bytes = await upload.read()
+        raw_dur = form.get("duration_seconds")
+        dur_val: float | None = None
+        if raw_dur is not None and str(raw_dur).strip():
+            try:
+                dur_val = float(str(raw_dur))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid duration_seconds value.")
+        try:
+            stt_res = await transcribe_audio_bytes(
+                raw_bytes,
+                content_type=getattr(upload, "content_type", None),
+                filename=getattr(upload, "filename", None),
+                duration_seconds=dur_val,
+            )
+            transcript = str(stt_res.get("transcript") or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except VoiceBackendUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+    else:
+        try:
+            body = await request.json()
+            req = VoiceCommandIn.model_validate(body)
+            transcript = req.transcript
+        except (ValueError, PydanticValidationError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON voice command payload: {exc}")
+
+    return await route_voice_command(transcript)
 
 
 class NexusToolTestIn(BaseModel):

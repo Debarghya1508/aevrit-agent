@@ -337,6 +337,223 @@ class TelegramApprovalBot:
             "errors": errors,
         }
 
+    async def send_text_message(
+        self,
+        chat_id: int | str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        if not self.is_chat_allowed(chat_id):
+            return
+        url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
+        payload: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "text": (text or "").strip()[:4000],
+            "disable_web_page_preview": True,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=15.0)
+        try:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def send_audio_reply(
+        self,
+        chat_id: int | str,
+        audio_bytes: bytes,
+        *,
+        filename: str = "jarvis_reply.mp3",
+        caption: str = "",
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        """Send MP3 neural TTS reply via Telegram `sendAudio` (no ffmpeg transcoding required)."""
+        if not self.is_chat_allowed(chat_id) or not audio_bytes:
+            return
+        url = f"https://api.telegram.org/bot{self.bot_token}/sendAudio"
+        files = {"audio": (filename, audio_bytes, "audio/mpeg")}
+        data: dict[str, Any] = {"chat_id": str(chat_id), "title": "JARVIS Reply"}
+        if caption:
+            data["caption"] = caption[:1000]
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=30.0)
+        try:
+            resp = await client.post(url, data=data, files=files)
+            resp.raise_for_status()
+        finally:
+            if owns_client:
+                await client.aclose()
+
+    async def _download_telegram_file(
+        self,
+        file_id: str,
+        *,
+        http_client: httpx.AsyncClient,
+    ) -> bytes:
+        meta_url = f"https://api.telegram.org/bot{self.bot_token}/getFile"
+        meta_resp = await http_client.get(meta_url, params={"file_id": file_id})
+        meta_resp.raise_for_status()
+        file_path = str((meta_resp.json().get("result") or {}).get("file_path") or "").strip()
+        if not file_path:
+            raise ValueError("Telegram getFile did not return a file_path.")
+        dl_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
+        dl_resp = await http_client.get(dl_url)
+        dl_resp.raise_for_status()
+        return dl_resp.content
+
+    async def process_update(
+        self,
+        update: dict[str, Any],
+        *,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        """Async update dispatcher handling callback queries AND fail-closed voice memos."""
+        if not self.enabled:
+            return {
+                "ok": False,
+                "handled": False,
+                "reason": "bot_disabled_fail_closed",
+                "message": "Telegram bridge disabled (empty token or allowed chat IDs).",
+            }
+
+        if isinstance(update.get("callback_query"), dict):
+            return self.handle_update(update)
+
+        msg = update.get("message")
+        if not isinstance(msg, dict):
+            return {"ok": True, "handled": False, "reason": "ignored_update"}
+
+        voice_obj = msg.get("voice") or msg.get("audio")
+        if not isinstance(voice_obj, dict):
+            return {"ok": True, "handled": False, "reason": "ignored_non_voice_message"}
+
+        chat = msg.get("chat") or {}
+        chat_id = chat.get("id")
+        if not self.is_chat_allowed(chat_id):
+            log.warning("Rejected unauthorized Telegram voice memo from chat_id=%s", chat_id)
+            return {
+                "ok": False,
+                "handled": False,
+                "reason": "unauthorized_chat_id",
+                "chat_id": str(chat_id),
+            }
+
+        rt_cfg = get_runtime_config()
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=30.0)
+        try:
+            if not bool(rt_cfg.get("voice_enabled", True)):
+                disabled_msg = "Voice commands are currently disabled in Settings."
+                await self.send_text_message(chat_id, disabled_msg, http_client=client)
+                return {
+                    "ok": False,
+                    "handled": True,
+                    "reason": "voice_disabled",
+                    "message": disabled_msg,
+                }
+
+            from backend.voice.intent_router import route_voice_command
+            from backend.voice.stt import (
+                MAX_AUDIO_BYTES,
+                MAX_AUDIO_DURATION_SECONDS,
+                VoiceBackendUnavailableError,
+                transcribe_audio_bytes,
+            )
+
+            duration = float(voice_obj.get("duration") or 0.0)
+            file_size = int(voice_obj.get("file_size") or 0)
+            if duration > MAX_AUDIO_DURATION_SECONDS:
+                err_msg = f"Voice memo rejected: duration {int(duration)}s exceeds {int(MAX_AUDIO_DURATION_SECONDS)}s limit."
+                await self.send_text_message(chat_id, err_msg, http_client=client)
+                return {"ok": False, "handled": True, "reason": "duration_limit_exceeded", "message": err_msg}
+            if file_size > MAX_AUDIO_BYTES:
+                err_msg = f"Voice memo rejected: file size exceeds {MAX_AUDIO_BYTES // (1024 * 1024)} MB limit."
+                await self.send_text_message(chat_id, err_msg, http_client=client)
+                return {"ok": False, "handled": True, "reason": "size_limit_exceeded", "message": err_msg}
+
+            file_id = str(voice_obj.get("file_id") or "").strip()
+            if not file_id:
+                return {"ok": False, "handled": True, "reason": "missing_file_id"}
+
+            audio_bytes = await self._download_telegram_file(file_id, http_client=client)
+            mime_type = str(voice_obj.get("mime_type") or "audio/ogg")
+            file_name = str(voice_obj.get("file_name") or ("voice.ogg" if "voice" in msg else "audio.mp3"))
+
+            try:
+                stt_res = await transcribe_audio_bytes(
+                    audio_bytes,
+                    content_type=mime_type,
+                    filename=file_name,
+                    duration_seconds=duration or None,
+                )
+            except VoiceBackendUnavailableError as exc:
+                err_msg = f"STT unavailable: {exc}"
+                await self.send_text_message(chat_id, err_msg, http_client=client)
+                return {"ok": False, "handled": True, "reason": "stt_unavailable", "error": str(exc)}
+
+            transcript = str(stt_res.get("transcript") or "").strip()
+            routed = await route_voice_command(transcript)
+            reply_text = str(routed.get("reply_text") or "")
+            intent = str(routed.get("intent") or "")
+            pending_ids = list(routed.get("pending_approval_ids") or [])
+
+            formatted_reply = f"Heard: \"{transcript}\"\n[{intent}]\n\n{reply_text}"
+            await self.send_text_message(chat_id, formatted_reply, http_client=client)
+
+            # Optional MP3 audio reply via sendAudio (resilient: never fails text reply)
+            audio_sent = False
+            if bool(rt_cfg.get("telegram_voice_reply", False)) and bool(rt_cfg.get("voice_tts_enabled", True)):
+                try:
+                    from backend.voice.tts import synthesize_neural_speech
+
+                    mp3_bytes, _backend = await synthesize_neural_speech(reply_text)
+                    await self.send_audio_reply(
+                        chat_id,
+                        mp3_bytes,
+                        filename="jarvis_reply.mp3",
+                        http_client=client,
+                    )
+                    audio_sent = True
+                except Exception as exc:
+                    log.warning("Telegram MP3 voice reply failed (text reply succeeded): %s", exc)
+
+            # Push up to 3 tappable approval cards when listing or blocking execution attempts
+            cards_sent = 0
+            if intent in {"list_pending_approvals", "blocked_execution_attempt"} and pending_ids:
+                dry_run = bool(rt_cfg.get("dry_run", True))
+                for aid in pending_ids[:3]:
+                    item = approval_service.get_approval(aid)
+                    if item is None:
+                        continue
+                    card = format_approval_card(item, dry_run=dry_run)
+                    await self.send_text_message(
+                        chat_id,
+                        card["text"],
+                        reply_markup=card["reply_markup"],
+                        http_client=client,
+                    )
+                    cards_sent += 1
+
+            return {
+                "ok": True,
+                "handled": True,
+                "transcript": transcript,
+                "intent": intent,
+                "safety_blocked": bool(routed.get("safety_blocked")),
+                "audio_sent": audio_sent,
+                "cards_sent": cards_sent,
+                "reply_text": reply_text,
+            }
+        finally:
+            if owns_client:
+                await client.aclose()
+
     async def poll_once(self, *, timeout: int = 20) -> list[dict[str, Any]]:
         """Run one long-polling cycle against Telegram Bot API (no public webhook required)."""
         if not self.enabled:
@@ -354,7 +571,7 @@ class TelegramApprovalBot:
                 uid = update.get("update_id")
                 if isinstance(uid, int):
                     self._offset = uid + 1
-                outcome = self.handle_update(update)
+                outcome = await self.process_update(update, http_client=client)
                 outcomes.append(outcome)
                 cb = update.get("callback_query")
                 if isinstance(cb, dict) and cb.get("id"):
