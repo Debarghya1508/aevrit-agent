@@ -32,18 +32,10 @@ from backend.memory import store as memory_store
 
 
 def load_job_apply_feedback_rules(limit: int = 8) -> list[str]:
-    """Load `job_apply`-tagged preference/feedback entries from persistent memory."""
-    entries = memory_store.list_memory(limit=50)
-    rules: list[str] = []
-    for entry in entries:
-        tags = entry.get("tags") or []
-        if "job_apply" in tags or "job_hunter" in tags:
-            val = str(entry.get("value") or "").strip()
-            if val:
-                rules.append(val)
-        if len(rules) >= limit:
-            break
-    return rules
+    """Load `job_apply`-tagged preference/feedback entries via the Hermes Core Bridge."""
+    from backend.hermes_core.bridge import get_agent_feedback_rules
+
+    return get_agent_feedback_rules("job_apply", limit=limit)
 
 
 def _parse_json_object(raw: str) -> dict[str, Any]:

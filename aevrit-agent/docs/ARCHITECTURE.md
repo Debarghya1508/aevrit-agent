@@ -118,6 +118,28 @@ The scheduler registers the restored local deadline-draft workflow. A persistent
 ### Calendar event approval
 Calendar creation requests snapshot the draft for Approval Centre review. Execution requires an approved, account-bound record, checks the unchanged draft and current Calendar account, and uses a stable event identifier. The local browser session is not independent human authentication against same-user code.
 
+## JARVIS-Hermes Multi-Agent Architecture (Phases 1–5)
+
+### Core Components Added on `feat/jarvis-hermes`
+- **Multi-Model LLM Router (`backend/llm_router/`):** Configured via `config/models.yaml`, connecting Hermes/Ollama (fast orchestration & classification), Google Gemini (`google-genai`, long-context scoring), and OpenAI (`openai`, precision writing) with automatic failover and SQLite `LLMUsageLog` tracking. Legacy `backend/routing/router.py` delegates to this single facade.
+- **Hard Approval Gate & Persisted `RuntimeConfig` (`backend/approvals/`, `backend/core/runtime_config.py`):**
+  - Every external side effect (`professor_email`, `followup_email`, `job_apply`, `gmail_send`, `calendar_create`, `linkedin_post`) requires `assert_executable_approval()` (`status == "approved"`, non-null `decided_at`, human actor, canonical `payload_hash` match, single-use HMAC token/nonce) or raises `PermissionError`.
+  - `AEVRIT_DRY_RUN=true` defaults in config and `.env.example`; toggling `dry_run=false` via `PATCH /api/config/runtime` fails closed (HTTP 400) if `AEVRIT_APPROVAL_HMAC_KEY` is unset.
+  - Guards enforce live daily caps (10 emails/day, 15 job apps/day), 30-day cold professor cooldown (max 1 `followup_email` >= `followup_delay_days`), duplicate job URL blocking, and strict `paper_sources` citation verification.
+- **Professor Outreach (`backend/agents/prof_outreach/`):** OpenAlex, Semantic Scholar (HTTP 429 fallback), and arXiv discovery; zero fabricated emails; anti-cliché `<180`-word grounded drafter; `.pdf`-only attachment guard; Gmail OAuth2 & `DRY_RUN` MIME executor (supports `thread_id` threading for follow-ups).
+- **Job Hunter & Auto-Apply (`backend/agents/job_hunter/`):** Public ATS discovery (Greenhouse, Lever, Ashby), RSS/Atom, and unauthenticated Playwright fallback; Gemini 0–100 scoring & tailoring; Playwright executor halting cleanly on CAPTCHA/OTP/login walls (`needs_human_handoff`); read-only idempotent Gmail tracker; path-traversal-guarded screenshot serving (`/api/artifacts/screenshots/{filename}`).
+- **Hermes Bridge & Stage-Only MCP (`backend/hermes_core/bridge.py`, `mcp_servers/jarvis_tools/server.py`, `.hermes/skills/`):**
+  - 3 new Hermes `SKILL.md` skills (`professor-outreach`, `job-hunter-auto-apply`, `approval-center-ops`) explicitly forbid self-approval or bypassing the Approval Center.
+  - 6-tool stage-only MCP server (`jarvis_list_pending_approvals`, `jarvis_stage_professor_outreach`, `jarvis_stage_job_discovery`, `jarvis_track_gmail_applications`, `jarvis_get_pipeline_summary`, `jarvis_get_llm_usage`); zero approve/execute tools exposed.
+  - Unified feedback-to-memory loop routes `Reject + Teach Agent` entries into both `prof_outreach/drafter.py` and `job_hunter/scorer.py`.
+- **APScheduler Cron & Reply-Checked Follow-Up Sweep (`backend/automation/workflows.py`, `scheduler.py`):**
+  - Registers 4 stage-only jobs: `daily_job_discovery_and_score`, `weekly_professor_discovery_and_draft`, `twice_daily_gmail_app_tracker`, and `daily_professor_followup_sweep`.
+  - Follow-up sweep checks Gmail (read-only) for replies on `last_thread_id` before staging a concise `<100`-word pending `followup_email` approval and clears `followup_due_at` to prevent duplicates.
+- **Fail-Closed Telegram Quick-Approve Bot (`backend/integrations/telegram/bot.py`):**
+  - Local long-polling mode (no public webhook/tunnel required).
+  - Disabled and rejects every update when `AEVRIT_TELEGRAM_BOT_TOKEN` or `AEVRIT_TELEGRAM_ALLOWED_CHAT_IDS` is empty; rejects unauthorized `chat_id`.
+  - Compact `callback_data` (`ap:<id>` / `rj:<id>`, strictly `< 64` bytes) routed through the exact same `approvals.decide()` + `assert_executable_approval()` execution path with actor `telegram:<chat_id>`.
+
 ### Nexus permitted Knowledge retrieval
 The Nexus Knowledge dispatcher requests only public and private documents in lexical retrieval. Sensitivity filtering occurs before the FTS candidate cap, and the dispatcher continues to filter its output and record metadata only. Other retrieval callers retain their existing defaults.
 # Sentinel and Nexus coordination follow-up

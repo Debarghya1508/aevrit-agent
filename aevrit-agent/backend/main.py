@@ -1023,6 +1023,14 @@ async def prof_outreach_draft(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/prof-outreach/followup-sweep")
+def api_prof_outreach_followup_sweep() -> dict[str, Any]:
+    """Run the reply-checked 10-day professor follow-up sweep (stage-only)."""
+    from backend.automation.workflows import run_professor_followup_sweep
+
+    return run_professor_followup_sweep()
+
+
 @app.get("/api/prof-outreach/crm")
 def prof_outreach_crm() -> dict[str, Any]:
     from backend.agents.prof_outreach import discovery as prof_discovery
@@ -1270,7 +1278,7 @@ def execute_approval(
     if approvals.has_executed(ph) or approvals.has_uncertain_outcome(ph):
         raise HTTPException(status_code=409, detail="This action already succeeded or has an uncertain outcome; review it before retrying")
 
-    if action_type == "professor_email":
+    if action_type in {"professor_email", "followup_email"}:
         from backend.agents.prof_outreach import executor as prof_executor
 
         try:

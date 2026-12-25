@@ -53,6 +53,18 @@
 
 ---
 
+## JARVIS-Hermes Extension (5-Phase Upgrade — Complete on `feat/jarvis-hermes`)
+
+| Phase | Name | Status | Highlights |
+|-------|------|--------|------------|
+| J1 | Foundations & Multi-Model LLM Router | ✅ Complete | `AGENTS.md` safety invariants, expanded `Approval` / `RuntimeConfig` / `LLMUsageLog` / `ProfessorContact` / `PaperSource` / `JobApplicationRun`, fail-closed HMAC key, `backend/llm_router/` + routing facade |
+| J2 | Approval Center Hard Gate & HUD | ✅ Complete | `assert_executable_approval()` (`PermissionError`), persisted `RuntimeConfig`, live guards (caps, cooldown, dedup, citations), atomic `Edit & Approve`, `Reject + Teach Agent`, SSE logs, split-pane `Approvals.tsx` |
+| J3 | Academic Professor Outreach Agent | ✅ Complete | OpenAlex / Semantic Scholar (429 fallback) / arXiv discovery, zero fabricated emails, < 180-word anti-cliché citation-grounded drafter, `.pdf`-only attachment guard, Gmail OAuth2 & `DRY_RUN` MIME executor, `ProfessorCRM.tsx` |
+| J4 | Job Hunter & Auto-Apply Agent | ✅ Complete | Greenhouse / Lever / Ashby / RSS + public Playwright discovery, Gemini fit scoring (`min_match_score=70`), Playwright executor with `DRY_RUN` screenshot preview & CAPTCHA `needs_human_handoff`, idempotent Gmail tracker, guarded screenshot endpoint |
+| J5 | Hermes Integration, Follow-Up Sweep & Telegram | ✅ Complete | 3 stage-only Hermes `SKILL.md` skills, 6-tool stage-only MCP server (`mcp_servers/jarvis_tools/server.py`), `backend/hermes_core/bridge.py` feedback loop, 4 APScheduler cron jobs + reply-checked 10-day follow-up sweep (max 1 follow-up), fail-closed local long-polling Telegram bot, `AgentChat.tsx` Command Console |
+
+---
+
 ## Phase 3 — Smart Mail (Complete)
 
 ### Scope

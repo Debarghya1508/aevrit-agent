@@ -336,6 +336,47 @@ export default function AgentChat({
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [chatMode, setChatMode] = useState<'auto' | 'local' | 'hermes'>('auto')
   const [localModel, setLocalModel] = useState<string | null>(null)
+  const [pendingCount, setPendingCount] = useState<number>(0)
+  const [routerStatus, setRouterStatus] = useState<{ dry_run?: boolean; allow_cloud?: boolean; primary?: string }>({})
+  const [quickBusy, setQuickBusy] = useState<string | null>(null)
+  const [quickNotice, setQuickNotice] = useState<{ tone: 'info' | 'success' | 'error'; text: string } | null>(null)
+
+  const refreshConsoleTelemetry = useCallback(async () => {
+    const [apRes, rtRes, cfgRes] = await Promise.allSettled([
+      api.get<{ approvals: unknown[] }>('/approvals?status=pending'),
+      api.get<{ providers?: Record<string, unknown>; default_model?: string; allow_cloud_processing?: boolean }>('/models/status'),
+      api.get<{ dry_run?: boolean; allow_cloud_processing?: boolean }>('/config/runtime'),
+    ])
+    if (apRes.status === 'fulfilled') {
+      setPendingCount(Array.isArray(apRes.value.approvals) ? apRes.value.approvals.length : 0)
+    }
+    const dryRun = cfgRes.status === 'fulfilled' ? cfgRes.value.dry_run : undefined
+    const allowCloud =
+      rtRes.status === 'fulfilled' && rtRes.value.allow_cloud_processing != null
+        ? rtRes.value.allow_cloud_processing
+        : cfgRes.status === 'fulfilled'
+          ? cfgRes.value.allow_cloud_processing
+          : undefined
+    const primary = rtRes.status === 'fulfilled' ? rtRes.value.default_model || 'multi-model' : undefined
+    setRouterStatus({ dry_run: dryRun, allow_cloud: allowCloud, primary })
+  }, [])
+
+  const runQuickAction = useCallback(
+    async (key: string, label: string, endpoint: string, body: Record<string, unknown> = {}) => {
+      setQuickBusy(key)
+      setQuickNotice({ tone: 'info', text: `Running ${label}…` })
+      try {
+        await api.post(endpoint, body)
+        setQuickNotice({ tone: 'success', text: `${label} completed (stage-only / read-only).` })
+        await refreshConsoleTelemetry()
+      } catch (e) {
+        setQuickNotice({ tone: 'error', text: `${label} failed: ${e instanceof Error ? e.message : String(e)}` })
+      } finally {
+        setQuickBusy(null)
+      }
+    },
+    [refreshConsoleTelemetry]
+  )
 
   useEffect(() => {
     if (initialDraft) {
@@ -350,7 +391,8 @@ export default function AgentChat({
       .get<{ ollama_available: boolean; default_local_model: string | null }>('/agent/engines')
       .then((res) => setLocalModel(res.ollama_available ? res.default_local_model : null))
       .catch(() => setLocalModel(null))
-  }, [])
+    void refreshConsoleTelemetry()
+  }, [refreshConsoleTelemetry])
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const consumedPromptRef = useRef<string | null>(null)
@@ -734,7 +776,23 @@ export default function AgentChat({
             <StatusBadge tone="neutral">Ready</StatusBadge>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate?.('approvals')}
+            className="cursor-pointer"
+            title="Open Approval Center"
+          >
+            <StatusBadge tone={pendingCount > 0 ? 'warn' : 'ok'} dot>
+              {pendingCount} pending approvals
+            </StatusBadge>
+          </button>
+          <StatusBadge tone={routerStatus.dry_run === false ? 'danger' : 'cool'}>
+            {routerStatus.dry_run === false ? 'LIVE MODE' : 'DRY_RUN'}
+          </StatusBadge>
+          <StatusBadge tone={routerStatus.allow_cloud === false ? 'warn' : 'neutral'}>
+            Router: {routerStatus.primary || 'active'}
+          </StatusBadge>
           <Button
             variant="secondary"
             size="sm"
@@ -754,6 +812,60 @@ export default function AgentChat({
             Inspector
           </Button>
         </div>
+      </div>
+
+      {/* Phase 5 Command Console Quick Triggers */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas-2)] px-3 py-2">
+        <span className="aevrit-label mr-1 text-[var(--obs-text-muted)]">Quick Actions</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={quickBusy === 'jobs'}
+          disabled={quickBusy !== null}
+          onClick={() => void runQuickAction('jobs', 'Discover Jobs', '/job-hunter/discover', {})}
+        >
+          Discover Jobs
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={quickBusy === 'profs'}
+          disabled={quickBusy !== null}
+          onClick={() => void runQuickAction('profs', 'Discover Professors', '/prof-outreach/discover', {})}
+        >
+          Discover Professors
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={quickBusy === 'sweep'}
+          disabled={quickBusy !== null}
+          onClick={() => void runQuickAction('sweep', 'Run Follow-Up Sweep', '/prof-outreach/followup-sweep', {})}
+        >
+          Run Follow-Up Sweep
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={quickBusy === 'gmail'}
+          disabled={quickBusy !== null}
+          onClick={() => void runQuickAction('gmail', 'Sync Gmail', '/job-hunter/track-gmail', {})}
+        >
+          Sync Gmail
+        </Button>
+        {quickNotice && (
+          <span
+            className={`ml-auto text-xs ${
+              quickNotice.tone === 'error'
+                ? 'text-[var(--obs-critical)]'
+                : quickNotice.tone === 'success'
+                  ? 'text-[var(--obs-ok)]'
+                  : 'text-[var(--obs-cyan)]'
+            }`}
+          >
+            {quickNotice.text}
+          </span>
+        )}
       </div>
 
       {/* 3-Region Workspace */}

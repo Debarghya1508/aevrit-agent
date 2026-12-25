@@ -42,6 +42,11 @@ DEFAULT_JOBS: list[dict[str, Any]] = [
     {"name": "prepare_follow_ups", "type": "cron", "hour": 18, "minute": 0, "workflow": "prepare_follow_up_drafts", "missed_policy": "run_once"},
     {"name": "daily_summary", "type": "cron", "hour": 21, "minute": 0, "workflow": "daily_productivity_summary", "missed_policy": "skip"},
     {"name": "weekly_career_report", "type": "cron", "day_of_week": "sun", "hour": 10, "minute": 0, "workflow": "weekly_career_report", "missed_policy": "run_once"},
+    # Phase 5 JARVIS-Hermes cron workflows (stage-only)
+    {"name": "daily_job_discovery_and_score", "type": "cron", "hour": 7, "minute": 30, "workflow": "daily_job_discovery_and_score", "missed_policy": "skip"},
+    {"name": "weekly_professor_discovery_and_draft", "type": "cron", "day_of_week": "mon", "hour": 9, "minute": 0, "workflow": "weekly_professor_discovery_and_draft", "missed_policy": "skip"},
+    {"name": "twice_daily_gmail_app_tracker", "type": "interval", "hours": 12, "workflow": "twice_daily_gmail_app_tracker", "missed_policy": "skip"},
+    {"name": "daily_professor_followup_sweep", "type": "cron", "hour": 10, "minute": 30, "workflow": "daily_professor_followup_sweep", "missed_policy": "skip"},
 ]
 
 

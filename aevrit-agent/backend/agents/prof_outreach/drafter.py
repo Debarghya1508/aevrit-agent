@@ -164,21 +164,10 @@ def validate_draft_content(
 
 
 def _load_professor_feedback_rules(limit: int = 8) -> list[str]:
-    """Retrieve matching `professor_email` teaching rules from persistent memory."""
-    try:
-        entries = memory_store.list_memory()
-    except Exception:
-        return []
-    rules: list[str] = []
-    for entry in entries:
-        tags = [str(t).lower() for t in (entry.get("tags") or [])]
-        if "professor_email" in tags:
-            val = str(entry.get("value") or "").strip()
-            if val:
-                rules.append(val)
-        if len(rules) >= limit:
-            break
-    return rules
+    """Retrieve matching `professor_email` teaching rules via the Hermes Core Bridge."""
+    from backend.hermes_core.bridge import get_agent_feedback_rules
+
+    return get_agent_feedback_rules("professor_email", limit=limit)
 
 
 def _parse_llm_email(text: str, fallback_subject: str) -> tuple[str, str]:

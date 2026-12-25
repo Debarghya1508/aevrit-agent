@@ -69,23 +69,77 @@ def normalize_url(raw_url: str) -> str:
 def check_email_cooldown(
     recipient_email: str,
     *,
+    agent_type: str = "professor_email",
     exclude_approval_id: str | None = None,
     now: datetime | None = None,
 ) -> None:
-    """Block queuing or sending an email to the same professor address within cooldown window."""
+    """Block queuing or sending an email to the same professor address within cooldown window.
+
+    Rules:
+    - Cold `professor_email` outreach is strictly blocked for `professor_cooldown_days` (default 30).
+    - `followup_email` on an existing contacted thread is allowed **max 1 time per contact**
+      once `followup_delay_days` (default 10) have elapsed since `last_contacted_at`.
+    """
     email = (recipient_email or "").strip().lower()
     if not email:
         return
 
     cfg = get_runtime_config()
     cooldown_days = int(cfg["professor_cooldown_days"])
+    followup_delay_days = int(cfg["followup_delay_days"])
     ts_now = _aware(now or datetime.now(timezone.utc))
     cutoff = ts_now - timedelta(days=cooldown_days)
+    is_followup = agent_type == "followup_email"
 
     with session_scope() as session:
         prof = session.execute(
             select(ProfessorContact).where(ProfessorContact.email == email)
         ).scalar_one_or_none()
+
+        # Check existing approval records targeting the same recipient.
+        rows = session.execute(
+            select(Approval).where(
+                Approval.status.in_(ACTIVE_DEDUP_STATUSES),
+            )
+        ).scalars().all()
+
+        existing_followups = 0
+        for row in rows:
+            if exclude_approval_id and row.id == exclude_approval_id:
+                continue
+            is_email = (row.agent_type in EMAIL_AGENT_TYPES) or (row.action_type in EMAIL_ACTION_TYPES)
+            if not is_email:
+                continue
+            row_recipient = (row.recipient or row.payload.get("to") or "").strip().lower()
+            if row_recipient != email:
+                continue
+            if row.agent_type == "followup_email" or row.action_type == "followup_email":
+                existing_followups += 1
+            if not is_followup:
+                row_time = row.executed_at or row.decided_at or row.created_at
+                if row_time and _aware(row_time) > cutoff:
+                    raise GuardViolationError(
+                        "professor_cooldown",
+                        f"Professor email to {email} is already queued/sent within the last "
+                        f"{cooldown_days} days (approval {row.id}).",
+                    )
+
+        if is_followup:
+            if existing_followups >= 1:
+                raise GuardViolationError(
+                    "followup_limit",
+                    f"Follow-up cap reached for {email}: maximum 1 follow-up allowed per contact.",
+                )
+            if prof is not None and prof.last_contacted_at is not None:
+                earliest = _aware(prof.last_contacted_at) + timedelta(days=followup_delay_days)
+                if ts_now < earliest:
+                    raise GuardViolationError(
+                        "followup_too_early",
+                        f"Follow-up for {email} is not due until {earliest.isoformat()} "
+                        f"({followup_delay_days}-day delay rule).",
+                    )
+            return
+
         if prof is not None:
             if prof.cooldown_until and _aware(prof.cooldown_until) > ts_now:
                 raise GuardViolationError(
@@ -97,29 +151,6 @@ def check_email_cooldown(
                 raise GuardViolationError(
                     "professor_cooldown",
                     f"Already contacted {email} within the last {cooldown_days} days.",
-                )
-
-        # Also check recent approval records targeting the same recipient.
-        rows = session.execute(
-            select(Approval).where(
-                Approval.status.in_(ACTIVE_DEDUP_STATUSES),
-            )
-        ).scalars().all()
-        for row in rows:
-            if exclude_approval_id and row.id == exclude_approval_id:
-                continue
-            is_email = (row.agent_type in EMAIL_AGENT_TYPES) or (row.action_type in EMAIL_ACTION_TYPES)
-            if not is_email:
-                continue
-            row_recipient = (row.recipient or row.payload.get("to") or "").strip().lower()
-            if row_recipient != email:
-                continue
-            row_time = row.executed_at or row.decided_at or row.created_at
-            if row_time and _aware(row_time) > cutoff:
-                raise GuardViolationError(
-                    "professor_cooldown",
-                    f"Professor email to {email} is already queued/sent within the last "
-                    f"{cooldown_days} days (approval {row.id}).",
                 )
 
 
@@ -289,6 +320,12 @@ def run_staging_guards(
         check_daily_cap(agent_type, action_type=action_type, exclude_approval_id=exclude_approval_id)
         verify_grounded_citations(payload, require_non_empty=True)
     elif agent_type == "followup_email":
+        target = recipient or str(payload.get("to") or "")
+        check_email_cooldown(
+            target,
+            agent_type="followup_email",
+            exclude_approval_id=exclude_approval_id,
+        )
         check_daily_cap(agent_type, action_type=action_type, exclude_approval_id=exclude_approval_id)
     elif action_type == "gmail_send":
         target = recipient or str(payload.get("to") or "")

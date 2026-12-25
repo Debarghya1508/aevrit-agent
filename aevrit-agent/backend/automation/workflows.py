@@ -6,7 +6,15 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from backend.database.models import ActivityLog, Application, EmailCache, LocalDraft, Opportunity
+from backend.database.models import (
+    ActivityLog,
+    Application,
+    EmailCache,
+    LocalDraft,
+    Opportunity,
+    PaperSource,
+    ProfessorContact,
+)
 from backend.database.session import session_scope
 
 
@@ -217,6 +225,220 @@ def weekly_career_report() -> dict[str, Any]:
     }
 
 
+def _thread_has_reply(thread_id: str, professor_email: str) -> bool:
+    """Check Gmail (read-only) for any reply from the professor or incoming message on `thread_id`."""
+    from backend.integrations.gmail import service as gmail
+
+    svc = gmail._service()
+    thread = svc.users().threads().get(
+        userId="me",
+        id=thread_id,
+        format="metadata",
+        metadataHeaders=["From", "Subject", "Date"],
+    ).execute()
+    messages = thread.get("messages") or []
+    if len(messages) <= 1:
+        return False
+    prof_email_low = (professor_email or "").strip().lower()
+    for msg in messages[1:]:
+        headers = {
+            str(h.get("name", "")).lower(): str(h.get("value", ""))
+            for h in (msg.get("payload", {}).get("headers") or [])
+        }
+        sender = headers.get("from", "").lower()
+        labels = [str(lb).upper() for lb in (msg.get("labelIds") or [])]
+        if prof_email_low and prof_email_low in sender:
+            return True
+        if "SENT" not in labels:
+            return True
+    return False
+
+
+def _build_followup_body(prof_name: str, paper_title: str | None = None) -> str:
+    """Compose a concise (< 100 words), polite follow-up referencing the original thread/paper."""
+    short_name = (prof_name or "Professor").strip()
+    if not short_name.lower().startswith(("prof", "dr")):
+        short_name = f"Professor {short_name.split()[-1]}"
+    paper_ref = f' regarding "{paper_title}"' if paper_title else ""
+    return (
+        f"Hi {short_name},\n\n"
+        f"I wanted to briefly follow up on my previous note{paper_ref}. "
+        "I remain very interested in learning whether your group might have space for a research intern.\n\n"
+        "If helpful, I am glad to share a short summary of my relevant projects. "
+        "Thank you for your time.\n\n"
+        "Best regards"
+    )
+
+
+def run_professor_followup_sweep(
+    *,
+    now: datetime | None = None,
+    reply_checker: Any | None = None,
+) -> dict[str, Any]:
+    """Daily 10-day professor follow-up sweep (reply-checked, stage-only).
+
+    1. Finds `ProfessorContact` rows where `status == "contacted"`, `followup_due_at <= now`,
+       and `last_thread_id` is non-empty.
+    2. Checks Gmail (read-only) for any reply on `last_thread_id` first.
+       - If replied: marks `status = "replied"`, clears `followup_due_at` (no follow-up staged).
+       - If no reply: drafts a concise (< 100 words) follow-up, stages a pending `Approval`
+         (`agent_type="followup_email"` with `thread_id` in payload), and clears `followup_due_at`
+         so it can never duplicate.
+    """
+    from backend.approvals import service as approval_service
+    from backend.approvals.guards import GuardViolationError, check_daily_cap, check_email_cooldown
+
+    ts_now = now or datetime.now(timezone.utc)
+    if ts_now.tzinfo is None:
+        ts_now = ts_now.replace(tzinfo=timezone.utc)
+    checker = reply_checker or _thread_has_reply
+
+    candidates: list[dict[str, Any]] = []
+    with session_scope() as session:
+        rows = session.execute(
+            select(ProfessorContact).where(
+                ProfessorContact.status == "contacted",
+                ProfessorContact.followup_due_at.is_not(None),
+                ProfessorContact.last_thread_id.is_not(None),
+            )
+        ).scalars().all()
+        for prof in rows:
+            due = prof.followup_due_at
+            if due is None:
+                continue
+            due_aware = due if due.tzinfo else due.replace(tzinfo=timezone.utc)
+            if due_aware <= ts_now:
+                paper = session.execute(
+                    select(PaperSource)
+                    .where(PaperSource.professor_id == prof.id)
+                    .order_by(PaperSource.year.desc().nullslast())
+                    .limit(1)
+                ).scalar_one_or_none()
+                candidates.append({
+                    "id": prof.id,
+                    "name": prof.name,
+                    "email": prof.email,
+                    "institution": prof.institution,
+                    "thread_id": prof.last_thread_id,
+                    "paper": {
+                        "source_api": paper.source_api,
+                        "external_id": paper.external_id,
+                        "title": paper.title,
+                        "year": paper.year,
+                        "url": paper.url,
+                    } if paper else None,
+                })
+
+    replied_ids: list[int] = []
+    staged: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+
+    for item in candidates:
+        pid = int(item["id"])
+        email = str(item.get("email") or "").strip().lower()
+        thread_id = str(item.get("thread_id") or "").strip()
+        if not email or not thread_id:
+            skipped.append({"professor_id": pid, "reason": "missing_email_or_thread"})
+            continue
+
+        try:
+            has_reply = bool(checker(thread_id, email))
+        except Exception as exc:
+            errors.append({"professor_id": pid, "error": f"reply_check_failed: {exc}"})
+            continue
+
+        if has_reply:
+            with session_scope() as session:
+                prof = session.get(ProfessorContact, pid)
+                if prof is not None:
+                    prof.status = "replied"
+                    prof.followup_due_at = None
+            replied_ids.append(pid)
+            continue
+
+        try:
+            check_email_cooldown(email, agent_type="followup_email", now=ts_now)
+            check_daily_cap("followup_email", action_type="followup_email", now=ts_now)
+        except GuardViolationError as exc:
+            skipped.append({"professor_id": pid, "reason": exc.code, "detail": exc.message})
+            continue
+
+        paper = item.get("paper")
+        subject = f"Following up: research internship ({item.get('institution') or 'your group'})"
+        body = _build_followup_body(item["name"], paper["title"] if paper else None)
+        payload: dict[str, Any] = {
+            "professor_id": pid,
+            "professor_name": item["name"],
+            "institution": item.get("institution"),
+            "to": email,
+            "subject": subject,
+            "body": body,
+            "thread_id": thread_id,
+            "grounded_sources": [paper] if paper else [],
+            "word_count": len(body.split()),
+        }
+        approval = approval_service.request_approval(
+            action_type="followup_email",
+            payload=payload,
+            summary=f"Follow-up email to {item['name']} ({email})",
+            recipient=email,
+            agent_type="followup_email",
+            priority="normal",
+            model_used="deterministic:followup_template",
+        )
+        with session_scope() as session:
+            prof = session.get(ProfessorContact, pid)
+            if prof is not None:
+                prof.followup_due_at = None
+        staged.append({
+            "professor_id": pid,
+            "approval_id": approval.get("id"),
+            "email": email,
+            "thread_id": thread_id,
+        })
+
+    return {
+        "ok": True,
+        "checked": len(candidates),
+        "replied_skipped": replied_ids,
+        "staged_followups": staged,
+        "skipped": skipped,
+        "errors": errors,
+    }
+
+
+def scheduled_job_discovery_and_score() -> dict[str, Any]:
+    """Daily Job Discovery & Score (stage-only: never submits applications)."""
+    import asyncio
+
+    from backend.agents.job_hunter.discovery import discover_jobs
+    from backend.agents.job_hunter.scorer import score_and_stage_opportunities
+
+    disc = asyncio.run(discover_jobs())
+    score = asyncio.run(score_and_stage_opportunities(limit=10))
+    return {"ok": True, "stage_only": True, "discovery": disc, "scoring": score}
+
+
+def scheduled_professor_discovery_and_draft() -> dict[str, Any]:
+    """Weekly Professor Discovery & Grounded Drafts (stage-only: never sends emails)."""
+    import asyncio
+
+    from backend.agents.prof_outreach.discovery import discover_professors
+
+    disc = asyncio.run(discover_professors(max_per_topic=10))
+    return {"ok": True, "stage_only": True, "discovery": disc}
+
+
+def scheduled_gmail_app_tracker() -> dict[str, Any]:
+    """Twice-daily read-only Gmail application status tracker."""
+    import asyncio
+
+    from backend.agents.job_hunter.gmail_tracker import track_gmail_applications
+
+    return asyncio.run(track_gmail_applications(max_results=25))
+
+
 def register_all() -> None:
     """Register all deterministic workflows with the Aevrit Flow scheduler."""
     from backend.automation.scheduler import register_workflow
@@ -229,6 +451,11 @@ def register_all() -> None:
     register_workflow("prepare_follow_up_drafts", prepare_follow_up_drafts)
     register_workflow("daily_productivity_summary", daily_productivity_summary)
     register_workflow("weekly_career_report", weekly_career_report)
+    # Phase 5 JARVIS-Hermes workflows (all write-capable workflows are stage-only)
+    register_workflow("daily_job_discovery_and_score", scheduled_job_discovery_and_score)
+    register_workflow("weekly_professor_discovery_and_draft", scheduled_professor_discovery_and_draft)
+    register_workflow("twice_daily_gmail_app_tracker", scheduled_gmail_app_tracker)
+    register_workflow("daily_professor_followup_sweep", run_professor_followup_sweep)
 
 
 def _safe_inbox_summary() -> dict[str, Any]:
