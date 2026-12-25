@@ -23,6 +23,7 @@ EDITABLE_KEYS = (
     "professor_cooldown_days",
     "followup_delay_days",
     "auto_tailor_resume",
+    "auto_prep_dossier",
     "voice_enabled",
     "voice_tts_enabled",
     "telegram_voice_reply",
@@ -46,6 +47,7 @@ def _defaults() -> dict[str, Any]:
         "professor_cooldown_days": int(s.professor_cooldown_days),
         "followup_delay_days": int(s.followup_delay_days),
         "auto_tailor_resume": True,
+        "auto_prep_dossier": True,
         "voice_enabled": True,
         "voice_tts_enabled": True,
         "telegram_voice_reply": False,
@@ -53,7 +55,7 @@ def _defaults() -> dict[str, Any]:
 
 
 def _coerce_value(key: str, raw: Any) -> Any:
-    if key in ("dry_run", "auto_tailor_resume", "voice_enabled", "voice_tts_enabled", "telegram_voice_reply"):
+    if key in ("dry_run", "auto_tailor_resume", "auto_prep_dossier", "voice_enabled", "voice_tts_enabled", "telegram_voice_reply"):
         if not isinstance(raw, bool):
             raise ValueError(f"{key} must be a boolean")
         return raw

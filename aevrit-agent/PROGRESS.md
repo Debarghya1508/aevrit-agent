@@ -381,3 +381,18 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
 - Verification:
   - Full backend `pytest -q`: **446 passed, 2 skipped, 2 deselected, 29 warnings in 61.74s** (0 failures, 0 errors).
   - Frontend production build (`npm run build`): **passed in 673ms** (0 TypeScript/Vite errors).
+
+
+## JARVIS-Hermes Phase 6D — Reply-Triggered Interview & Lab-Meeting Prep Dossiers + Calendar Prep Blocks (`feat/jarvis-hermes`)
+
+- Added `PrepDossier` SQLite model in `backend/database/models.py` (nullable FKs to `professor_contacts.id`, `applications.id`, `opportunities.id` with `ondelete="SET NULL"`), `dossiers_dir` (`data/dossiers`) in `backend/core/configuration.py`, `prep_dossier` route (`gemini` → `openai` → `hermes_ollama`) in `config/models.yaml`, and `auto_prep_dossier: bool = True` in `backend/core/runtime_config.py`.
+- Built grounded dossier generator (`backend/agents/prep_dossier/generator.py`): Windows-safe `safe_zoneinfo(...)` fallback (`Asia/Kolkata` → `UTC+05:30`, else `UTC`), `extract_event_datetime(...)`, OpenAlex/arXiv supplementation when `< 3` papers cached, strict hallucination stripping from BOTH `grounded_sources` AND `structured_content["key_papers_breakdown"]`, idempotency by `(dossier_type, target_id, trigger_message_id)`, and Windows-safe Markdown artifacts saved to `data/dossiers/`.
+- Built stage-only Calendar prep block stager (`backend/agents/prep_dossier/calendar_stager.py`): reuses `CalendarEventDraft` + `calendar_approval_payload(...)` + `approval_service.request_approval(action_type="calendar_create")` (binds connected `account_email` when present; never calls Google Calendar directly). Stages **1 focused 90-min block** (tomorrow `19:00–20:30` local time) by default, or **2 blocks** (`Deep Dive` + `Mock Q&A`) when a future `event_datetime` is `>= 36h` ahead, with active-approval deduplication.
+- Wired clean async reply triggers in `backend/agents/job_hunter/gmail_tracker.py` (`interview` / `assessment`) and `backend/automation/workflows.py` (`_inspect_thread_reply`, backwards-compatible `_thread_has_reply`, and `run_professor_followup_sweep_async`), resilient fail-closed Telegram alerts (`send_dossier_ready_alert` with tappable `< 64-byte` `callback_data` cards) in `backend/integrations/telegram/bot.py`, and `morning_briefing` reminders in `backend/voice/intent_router.py`.
+- Added FastAPI routes in `backend/main.py`: `GET /api/prep-dossiers` (`created_at DESC, id DESC`), `GET /api/prep-dossiers/{id}`, `PATCH /api/prep-dossiers/{id}` (`ready` | `archived`), `POST /api/prep-dossiers/generate`, `POST /api/prep-dossiers/{id}/stage-calendar`, and path-traversal-guarded `GET /api/artifacts/dossiers/{filename}` (`.md` only in `data/dossiers/`).
+- Expanded stage-only MCP server (`mcp_servers/jarvis_tools/server.py`) from 8 → 10 tools (`jarvis_list_prep_dossiers`, `jarvis_generate_prep_dossier`) and updated `tests/unit/test_mcp_jarvis_tools.py`.
+- Added `frontend/src/pages/PrepDossiers.tsx` (type filters, tabbed viewer, Download `.md`, Stage Calendar Prep, Archive/Restore), sidebar nav/route in `Layout.tsx`/`App.tsx`, typed helpers in `lib/api.ts`, quick buttons in `ProfessorCRM.tsx` & `Career.tsx`, and `auto_prep_dossier` toggle in `Settings.tsx`.
+- Added 15 mocked unit tests across `tests/unit/test_prep_dossier_generator.py`, `tests/unit/test_prep_dossier_triggers_and_calendar.py`, and `tests/unit/test_prep_dossier_api_and_mcp.py`.
+- Verification:
+  - Full backend `pytest -q`: **461 passed, 2 skipped, 2 deselected, 29 warnings in 65.00s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 556ms** (0 TypeScript/Vite errors).

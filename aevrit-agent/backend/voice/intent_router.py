@@ -20,7 +20,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 
 from backend.approvals import service as approval_service
-from backend.database.models import Application, Opportunity, ProfessorContact, ResearchBriefing
+from backend.database.models import (
+    Application,
+    Opportunity,
+    PrepDossier,
+    ProfessorContact,
+    ResearchBriefing,
+)
 from backend.database.session import session_scope
 from backend.llm_router import LLMRouter
 from backend.voice.tts import get_tts_status
@@ -216,12 +222,27 @@ def _build_morning_briefing_text() -> tuple[str, list[str]]:
             .all()
         )
         recent_apps = len(session.execute(select(Application.id)).scalars().all())
+        ready_dossiers = (
+            session.execute(
+                select(PrepDossier)
+                .where(PrepDossier.status == "ready")
+                .order_by(desc(PrepDossier.created_at), desc(PrepDossier.id))
+                .limit(2)
+            )
+            .scalars()
+            .all()
+        )
+        dossier_titles = [d.title for d in ready_dossiers]
 
     parts = [f"Good day. You have {len(pending)} pending approvals waiting for review."]
     if due_followups:
         parts.append(f"{due_followups} professor contacts have follow-ups scheduled.")
     if recent_apps:
         parts.append(f"Tracking {recent_apps} job applications in your pipeline.")
+    if dossier_titles:
+        parts.append(
+            f"You have {len(dossier_titles)} prep dossier(s) ready: " + "; ".join(dossier_titles) + "."
+        )
     if latest_brief is not None:
         parts.append(f"Latest research briefing ({latest_brief.briefing_date}): {latest_brief.headline}.")
         bullets = latest_brief.bullets if isinstance(latest_brief.bullets, list) else []

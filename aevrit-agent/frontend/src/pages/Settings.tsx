@@ -308,6 +308,22 @@ export default function Settings() {
                   </Button>
                 )}
                 {runtimeCfg && (
+                  <Button
+                    variant={runtimeCfg.auto_prep_dossier === false ? 'secondary' : 'primary'}
+                    size="sm"
+                    loading={saving}
+                    onClick={() =>
+                      void saveRuntimeConfig({
+                        auto_prep_dossier: runtimeCfg.auto_prep_dossier === false,
+                      })
+                    }
+                  >
+                    {runtimeCfg.auto_prep_dossier === false
+                      ? 'Auto Prep Dossiers: OFF'
+                      : 'Auto Prep Dossiers: ON'}
+                  </Button>
+                )}
+                {runtimeCfg && (
                   <>
                     <Button
                       variant={runtimeCfg.voice_enabled === false ? 'secondary' : 'primary'}

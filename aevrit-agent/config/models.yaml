@@ -82,6 +82,11 @@ agent_routes:
     fallbacks: [gemini, openai]
     purpose: "Fast voice intent classification with strict hard approval gate refusal"
 
+  prep_dossier:
+    primary: gemini
+    fallbacks: [openai, hermes_ollama]
+    purpose: "Long-context interview and lab-meeting prep dossier synthesis across papers, JD, and resume"
+
   default:
     primary: hermes_ollama
     fallbacks: [gemini, openai]

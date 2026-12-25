@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   api,
+  generatePrepDossier,
   type GeneratedDocument,
   type JobDiscoverResult,
   type JobScoreStageResult,
@@ -1233,7 +1234,46 @@ export default function Career() {
                   placeholder="Application notes…"
                   aria-label="Application notes"
                 />
-                <div className="flex justify-end">
+                <div className="flex flex-wrap justify-end gap-2">
+                  {selected && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy !== ''}
+                      loading={busy === 'prep_dossier'}
+                      onClick={async () => {
+                        setBusy('prep_dossier')
+                        setErr('')
+                        setNotice('')
+                        try {
+                          const appsRes = await api.get<{ applications?: Array<{ id: number; opportunity_id: number }> }>(
+                            '/career/applications'
+                          )
+                          const matchApp = (appsRes.applications || []).find(
+                            (a) => a.opportunity_id === selected.id
+                          )
+                          if (!matchApp) {
+                            setErr('Save the tracker status first to create an application record for interview prep.')
+                            return
+                          }
+                          const r = await generatePrepDossier({
+                            dossier_type: 'job_interview',
+                            application_id: matchApp.id,
+                            stage_calendar: true,
+                          })
+                          setNotice(
+                            `Interview Prep Dossier #${r.dossier.id} ready (${r.dossier.calendar_approval_ids.length} Calendar approval(s) staged). Open Prep Dossiers to review.`
+                          )
+                        } catch (e) {
+                          setErr(e instanceof Error ? e.message : String(e))
+                        } finally {
+                          setBusy('')
+                        }
+                      }}
+                    >
+                      Generate Interview Prep
+                    </Button>
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"

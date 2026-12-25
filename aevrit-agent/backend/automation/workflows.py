@@ -225,8 +225,12 @@ def weekly_career_report() -> dict[str, Any]:
     }
 
 
-def _thread_has_reply(thread_id: str, professor_email: str) -> bool:
-    """Check Gmail (read-only) for any reply from the professor or incoming message on `thread_id`."""
+def _inspect_thread_reply(thread_id: str, professor_email: str) -> dict[str, Any] | None:
+    """Check Gmail (read-only) for any reply on `thread_id`.
+
+    Returns `{"message_id": ..., "subject": ..., "snippet": ...}` if a reply is detected,
+    or None if no reply exists yet.
+    """
     from backend.integrations.gmail import service as gmail
 
     svc = gmail._service()
@@ -238,7 +242,7 @@ def _thread_has_reply(thread_id: str, professor_email: str) -> bool:
     ).execute()
     messages = thread.get("messages") or []
     if len(messages) <= 1:
-        return False
+        return None
     prof_email_low = (professor_email or "").strip().lower()
     for msg in messages[1:]:
         headers = {
@@ -247,11 +251,18 @@ def _thread_has_reply(thread_id: str, professor_email: str) -> bool:
         }
         sender = headers.get("from", "").lower()
         labels = [str(lb).upper() for lb in (msg.get("labelIds") or [])]
-        if prof_email_low and prof_email_low in sender:
-            return True
-        if "SENT" not in labels:
-            return True
-    return False
+        if (prof_email_low and prof_email_low in sender) or ("SENT" not in labels):
+            return {
+                "message_id": str(msg.get("id") or f"reply:{thread_id}"),
+                "subject": headers.get("subject", ""),
+                "snippet": str(msg.get("snippet") or ""),
+            }
+    return None
+
+
+def _thread_has_reply(thread_id: str, professor_email: str) -> bool:
+    """Backwards-compatible boolean wrapper over `_inspect_thread_reply`."""
+    return _inspect_thread_reply(thread_id, professor_email) is not None
 
 
 def _build_followup_body(prof_name: str, paper_title: str | None = None) -> str:
@@ -270,28 +281,66 @@ def _build_followup_body(prof_name: str, paper_title: str | None = None) -> str:
     )
 
 
+async def _trigger_lab_dossier_on_reply(
+    professor_id: int,
+    *,
+    reply_msg_id: str,
+    reply_text: str,
+) -> int | None:
+    """Auto-generate a lab-meeting prep dossier + stage Calendar prep block + Telegram alert."""
+    from backend.core.runtime_config import get_runtime_config
+
+    if not bool(get_runtime_config().get("auto_prep_dossier", True)):
+        return None
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+    from backend.agents.prep_dossier.generator import generate_lab_meeting_dossier
+    from backend.integrations.telegram.bot import TelegramApprovalBot
+
+    dossier = await generate_lab_meeting_dossier(
+        professor_id,
+        trigger_message_id=reply_msg_id,
+        reply_text=reply_text,
+    )
+    dossier_id = dossier.get("id")
+    if dossier_id is not None:
+        cal_res = stage_calendar_prep_blocks(int(dossier_id))
+        try:
+            bot = TelegramApprovalBot()
+            if bot.enabled:
+                await bot.send_dossier_ready_alert(dossier, cal_res.get("approval_ids"))
+        except Exception:
+            pass
+    return dossier_id
+
+
 def run_professor_followup_sweep(
     *,
     now: datetime | None = None,
     reply_checker: Any | None = None,
+    dossier_trigger: Any | None = None,
 ) -> dict[str, Any]:
     """Daily 10-day professor follow-up sweep (reply-checked, stage-only).
 
     1. Finds `ProfessorContact` rows where `status == "contacted"`, `followup_due_at <= now`,
        and `last_thread_id` is non-empty.
     2. Checks Gmail (read-only) for any reply on `last_thread_id` first.
-       - If replied: marks `status = "replied"`, clears `followup_due_at` (no follow-up staged).
+       - If replied: marks `status = "replied"`, clears `followup_due_at` (no follow-up staged),
+         and auto-triggers lab-meeting Prep Dossier + stage-only Calendar approval when enabled.
        - If no reply: drafts a concise (< 100 words) follow-up, stages a pending `Approval`
          (`agent_type="followup_email"` with `thread_id` in payload), and clears `followup_due_at`
          so it can never duplicate.
     """
+    import asyncio
+    import logging
+
     from backend.approvals import service as approval_service
     from backend.approvals.guards import GuardViolationError, check_daily_cap, check_email_cooldown
 
+    log = logging.getLogger("aevrit.workflows.followup_sweep")
     ts_now = now or datetime.now(timezone.utc)
     if ts_now.tzinfo is None:
         ts_now = ts_now.replace(tzinfo=timezone.utc)
-    checker = reply_checker or _thread_has_reply
+    checker = reply_checker or _inspect_thread_reply
 
     candidates: list[dict[str, Any]] = []
     with session_scope() as session:
@@ -330,6 +379,7 @@ def run_professor_followup_sweep(
                 })
 
     replied_ids: list[int] = []
+    dossiers_created: list[int] = []
     staged: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
@@ -343,7 +393,8 @@ def run_professor_followup_sweep(
             continue
 
         try:
-            has_reply = bool(checker(thread_id, email))
+            reply_info = checker(thread_id, email)
+            has_reply = bool(reply_info)
         except Exception as exc:
             errors.append({"professor_id": pid, "error": f"reply_check_failed: {exc}"})
             continue
@@ -355,6 +406,40 @@ def run_professor_followup_sweep(
                     prof.status = "replied"
                     prof.followup_due_at = None
             replied_ids.append(pid)
+
+            reply_msg_id = (
+                str(reply_info.get("message_id") or f"reply:{thread_id}")
+                if isinstance(reply_info, dict)
+                else f"reply:{thread_id}"
+            )
+            reply_text = (
+                f"{reply_info.get('subject', '')}\n{reply_info.get('snippet', '')}".strip()
+                if isinstance(reply_info, dict)
+                else ""
+            )
+            try:
+                if dossier_trigger is not None:
+                    did = dossier_trigger(pid, reply_msg_id=reply_msg_id, reply_text=reply_text)
+                    if did is not None:
+                        dossiers_created.append(int(did))
+                else:
+                    try:
+                        asyncio.get_running_loop()
+                        log.warning(
+                            "Skipping inline asyncio.run for lab dossier on active loop (prof %s); "
+                            "use run_professor_followup_sweep_async instead.",
+                            pid,
+                        )
+                    except RuntimeError:
+                        did = asyncio.run(
+                            _trigger_lab_dossier_on_reply(
+                                pid, reply_msg_id=reply_msg_id, reply_text=reply_text
+                            )
+                        )
+                        if did is not None:
+                            dossiers_created.append(int(did))
+            except Exception as exc:
+                log.warning("Auto lab dossier trigger failed for prof %s: %s", pid, exc)
             continue
 
         try:
@@ -402,10 +487,42 @@ def run_professor_followup_sweep(
         "ok": True,
         "checked": len(candidates),
         "replied_skipped": replied_ids,
+        "dossiers_created": dossiers_created,
         "staged_followups": staged,
         "skipped": skipped,
         "errors": errors,
     }
+
+
+async def run_professor_followup_sweep_async(
+    *,
+    now: datetime | None = None,
+    reply_checker: Any | None = None,
+) -> dict[str, Any]:
+    """Async-safe entry point for FastAPI/async callers that awaits lab-meeting dossier creation."""
+    pending_dossiers: list[tuple[int, str, str]] = []
+
+    def _capture_trigger(pid: int, *, reply_msg_id: str, reply_text: str) -> None:
+        pending_dossiers.append((pid, reply_msg_id, reply_text))
+        return None
+
+    res = run_professor_followup_sweep(
+        now=now,
+        reply_checker=reply_checker,
+        dossier_trigger=_capture_trigger,
+    )
+    created: list[int] = []
+    for pid, reply_msg_id, reply_text in pending_dossiers:
+        try:
+            did = await _trigger_lab_dossier_on_reply(
+                pid, reply_msg_id=reply_msg_id, reply_text=reply_text
+            )
+            if did is not None:
+                created.append(int(did))
+        except Exception:
+            pass
+    res["dossiers_created"] = created
+    return res
 
 
 def scheduled_job_discovery_and_score() -> dict[str, Any]:

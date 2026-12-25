@@ -35,6 +35,8 @@ EXPOSED_TOOL_NAMES: tuple[str, ...] = (
     "jarvis_get_llm_usage",
     "jarvis_run_arxiv_radar",
     "jarvis_get_latest_briefing",
+    "jarvis_list_prep_dossiers",
+    "jarvis_generate_prep_dossier",
 )
 
 
@@ -262,6 +264,67 @@ def jarvis_get_latest_briefing() -> dict[str, Any]:
     return {"ok": True, "briefing": get_latest_briefing()}
 
 
+def jarvis_list_prep_dossiers(
+    dossier_type: str | None = None,
+    status: str | None = None,
+    limit: int = 25,
+) -> dict[str, Any]:
+    """Read-only: list generated Prep Dossiers ordered by newest first."""
+    from sqlalchemy import desc
+
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    safe_limit = max(1, min(int(limit), 100))
+    with session_scope() as session:
+        stmt = select(PrepDossier)
+        if dossier_type:
+            stmt = stmt.where(PrepDossier.dossier_type == dossier_type.strip())
+        if status:
+            stmt = stmt.where(PrepDossier.status == status.strip())
+        stmt = stmt.order_by(desc(PrepDossier.created_at), desc(PrepDossier.id)).limit(safe_limit)
+        rows = session.execute(stmt).scalars().all()
+        items = [serialize_dossier(r) for r in rows]
+    return {"ok": True, "count": len(items), "dossiers": items}
+
+
+def jarvis_generate_prep_dossier(
+    *,
+    dossier_type: str,
+    professor_id: int | None = None,
+    application_id: int | None = None,
+    stage_calendar: bool = True,
+) -> dict[str, Any]:
+    """Stage-only: generate a grounded local Prep Dossier and optionally stage pending Calendar approvals.
+
+    Never approves or writes directly to Google Calendar.
+    """
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+    from backend.agents.prep_dossier.generator import (
+        generate_job_interview_dossier,
+        generate_lab_meeting_dossier,
+    )
+
+    dtype = (dossier_type or "").strip().lower()
+    if dtype == "lab_meeting":
+        if professor_id is None:
+            raise ValueError("professor_id is required for lab_meeting dossier")
+        dossier = asyncio.run(generate_lab_meeting_dossier(int(professor_id)))
+    elif dtype == "job_interview":
+        if application_id is None:
+            raise ValueError("application_id is required for job_interview dossier")
+        dossier = asyncio.run(generate_job_interview_dossier(int(application_id)))
+    else:
+        raise ValueError("dossier_type must be 'lab_meeting' or 'job_interview'")
+
+    cal_res = None
+    if stage_calendar and dossier.get("id") is not None:
+        cal_res = stage_calendar_prep_blocks(int(dossier["id"]))
+        dossier["calendar_approval_ids"] = cal_res.get("approval_ids", [])
+
+    return {"ok": True, "stage_only": True, "dossier": dossier, "calendar_staging": cal_res}
+
+
 _TOOL_DISPATCH = {
     "jarvis_list_pending_approvals": jarvis_list_pending_approvals,
     "jarvis_stage_professor_outreach": jarvis_stage_professor_outreach,
@@ -271,6 +334,8 @@ _TOOL_DISPATCH = {
     "jarvis_get_llm_usage": jarvis_get_llm_usage,
     "jarvis_run_arxiv_radar": jarvis_run_arxiv_radar,
     "jarvis_get_latest_briefing": jarvis_get_latest_briefing,
+    "jarvis_list_prep_dossiers": jarvis_list_prep_dossiers,
+    "jarvis_generate_prep_dossier": jarvis_generate_prep_dossier,
 }
 
 

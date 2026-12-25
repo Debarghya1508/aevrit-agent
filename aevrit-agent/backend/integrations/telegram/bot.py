@@ -554,6 +554,63 @@ class TelegramApprovalBot:
             if owns_client:
                 await client.aclose()
 
+    async def send_dossier_ready_alert(
+        self,
+        dossier: dict[str, Any],
+        approval_ids: list[str] | None = None,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        """Push a resilient, fail-closed alert when a reply-triggered Prep Dossier is ready.
+
+        Sends concise summary + tappable approval cards (`ap:<id>` / `rj:<id>`) for staged
+        Calendar prep blocks. Never raises out to break dossier creation.
+        """
+        if not self.enabled:
+            return {"ok": False, "sent": False, "reason": "bot_disabled_fail_closed"}
+        dtype = str(dossier.get("dossier_type") or "prep")
+        title = str(dossier.get("title") or "Prep Dossier")
+        summary = str(dossier.get("summary") or "")[:240]
+        text = f"Reply Detected — Prep Dossier Ready\n[{dtype}] {title}\n{summary}"
+        ids = list(approval_ids or dossier.get("calendar_approval_ids") or [])
+        dry_run = bool(get_runtime_config().get("dry_run", True))
+
+        sent_chats = 0
+        cards_sent = 0
+        errors: list[str] = []
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=15.0)
+        try:
+            for cid in sorted(self.allowed_chat_ids):
+                try:
+                    await self.send_text_message(cid, text, http_client=client)
+                    sent_chats += 1
+                    for aid in ids[:2]:
+                        item = approval_service.get_approval(aid)
+                        if item is None:
+                            continue
+                        card = format_approval_card(item, dry_run=dry_run)
+                        await self.send_text_message(
+                            cid,
+                            card["text"],
+                            reply_markup=card["reply_markup"],
+                            http_client=client,
+                        )
+                        cards_sent += 1
+                except Exception as exc:
+                    log.warning("Telegram dossier alert failed for chat_id=%s: %s", cid, exc)
+                    errors.append(str(exc))
+        finally:
+            if owns_client:
+                await client.aclose()
+        return {
+            "ok": sent_chats > 0 or not errors,
+            "sent": sent_chats > 0,
+            "sent_chats": sent_chats,
+            "cards_sent": cards_sent,
+            "errors": errors,
+        }
+
     async def poll_once(self, *, timeout: int = 20) -> list[dict[str, Any]]:
         """Run one long-polling cycle against Telegram Bot API (no public webhook required)."""
         if not self.enabled:

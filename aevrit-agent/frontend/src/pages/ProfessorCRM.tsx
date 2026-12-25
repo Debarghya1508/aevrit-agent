@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   api,
+  generatePrepDossier,
   type PaperSourceData,
   type ProfCrmSummary,
   type ProfDiscoverResult,
@@ -38,6 +39,7 @@ export default function ProfessorCRM() {
   const [loading, setLoading] = useState(false)
   const [discovering, setDiscovering] = useState(false)
   const [stagingId, setStagingId] = useState<number | null>(null)
+  const [preppingId, setPreppingId] = useState<number | null>(null)
   const [savingEmail, setSavingEmail] = useState(false)
   const [emailInput, setEmailInput] = useState('')
   const [notesInput, setNotesInput] = useState('')
@@ -309,15 +311,43 @@ export default function ProfessorCRM() {
             icon={<BookOpen size={15} className="text-[var(--obs-cyan)]" />}
             actions={
               selected ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={stagingId === selected.id}
-                  disabled={!selected.email || selected.cooldown_active || selected.paper_count === 0}
-                  onClick={() => void stageDraft(selected)}
-                >
-                  <Send size={13} /> Stage Draft
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={preppingId === selected.id}
+                    onClick={async () => {
+                      setPreppingId(selected.id)
+                      setErr(null)
+                      setSuccess(null)
+                      try {
+                        const r = await generatePrepDossier({
+                          dossier_type: 'lab_meeting',
+                          professor_id: selected.id,
+                          stage_calendar: true,
+                        })
+                        setSuccess(
+                          `Lab-meeting Prep Dossier #${r.dossier.id} ready (${r.dossier.calendar_approval_ids.length} Calendar approval(s) staged). Open Prep Dossiers to review.`
+                        )
+                      } catch (e) {
+                        setErr(e instanceof Error ? e.message : String(e))
+                      } finally {
+                        setPreppingId(null)
+                      }
+                    }}
+                  >
+                    <BookOpen size={13} /> Generate Lab Prep
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={stagingId === selected.id}
+                    disabled={!selected.email || selected.cooldown_active || selected.paper_count === 0}
+                    onClick={() => void stageDraft(selected)}
+                  >
+                    <Send size={13} /> Stage Draft
+                  </Button>
+                </div>
               ) : null
             }
           />

@@ -83,7 +83,10 @@ def test_reply_detected_marks_replied_and_skips_followup():
         email="replied@example.edu",
         thread_id="thread-replied",
     )
-    res = run_professor_followup_sweep(reply_checker=lambda tid, em: True)
+    res = run_professor_followup_sweep(
+        reply_checker=lambda tid, em: True,
+        dossier_trigger=lambda *a, **kw: None,
+    )
     assert res["ok"] is True
     assert res["replied_skipped"] == [pid]
     assert res["staged_followups"] == []

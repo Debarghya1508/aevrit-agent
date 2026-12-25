@@ -850,4 +850,32 @@ class ResearchBriefing(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PrepDossier(Base):
+    """Reply-triggered or manual Interview & Lab-Meeting Prep Dossier (Phase 6D)."""
+    __tablename__ = "prep_dossiers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dossier_type: Mapped[str] = mapped_column(String(32), index=True)  # job_interview | lab_meeting
+    professor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("professor_contacts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    application_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    opportunity_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("opportunities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    trigger_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    event_datetime: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    structured_content: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    grounded_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    markdown_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    calendar_approval_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="ready", index=True)  # ready | archived
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 Index("ix_opportunity_deadline", Opportunity.deadline)

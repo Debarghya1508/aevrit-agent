@@ -59,7 +59,12 @@ async def test_gmail_tracker_classifies_and_is_idempotent():
     ]
     router = _FakeClassifierRouter("interview")
 
-    first = await gmail_tracker.track_gmail_applications(router=router, messages_override=msgs)
+    from backend.core import runtime_config
+    runtime_config.update_runtime_config({"auto_prep_dossier": False})
+    try:
+        first = await gmail_tracker.track_gmail_applications(router=router, messages_override=msgs)
+    finally:
+        runtime_config.update_runtime_config({"auto_prep_dossier": True})
     assert first["checked"] == 1
     assert first["updated"] == 1
     assert first["skipped_duplicates"] == 0

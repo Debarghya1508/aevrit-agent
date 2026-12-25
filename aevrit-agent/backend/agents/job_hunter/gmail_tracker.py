@@ -9,15 +9,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 from sqlalchemy import select
 
+from backend.core.runtime_config import get_runtime_config
 from backend.database.models import Application, EmailCache, Opportunity
 from backend.database.session import session_scope
 from backend.integrations.gmail import service as gmail_service
 from backend.llm_router.router import LLMRouter
+
+log = logging.getLogger("aevrit.job_hunter.gmail_tracker")
 
 CLASSIFICATION_LABELS = {
     "confirmation",
@@ -111,7 +115,10 @@ async def classify_job_email(
         },
     ]
     resp = await llm.complete("orchestration", messages, temperature=0.0, max_tokens=16)
-    return _parse_classification(resp.content), f"{resp.provider}:{resp.model}"
+    raw_text = getattr(resp, "text", None)
+    if raw_text is None:
+        raw_text = getattr(resp, "content", "")
+    return _parse_classification(str(raw_text)), f"{resp.provider}:{resp.model}"
 
 
 async def track_gmail_applications(
@@ -213,6 +220,31 @@ async def track_gmail_applications(
                 matched_app["notes"] = app.notes
 
         seen_ids.add(msg_id)
+        dossier_id: int | None = None
+        if label in {"interview", "assessment"} and bool(get_runtime_config().get("auto_prep_dossier", True)):
+            try:
+                from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+                from backend.agents.prep_dossier.generator import generate_job_interview_dossier
+                from backend.integrations.telegram.bot import TelegramApprovalBot
+
+                dossier = await generate_job_interview_dossier(
+                    matched_app["app_id"],
+                    trigger_message_id=msg_id,
+                    reply_text=f"{subject}\n{snippet}",
+                    router=llm,
+                )
+                dossier_id = dossier.get("id")
+                if dossier_id is not None:
+                    cal_res = stage_calendar_prep_blocks(int(dossier_id))
+                    try:
+                        bot = TelegramApprovalBot()
+                        if bot.enabled:
+                            await bot.send_dossier_ready_alert(dossier, cal_res.get("approval_ids"))
+                    except Exception as tg_exc:
+                        log.warning("Telegram alert failed for job dossier %s: %s", dossier_id, tg_exc)
+            except Exception as exc:
+                log.warning("Auto prep dossier trigger failed for app %s: %s", matched_app["app_id"], exc)
+
         events.append(
             {
                 "message_id": msg_id,
@@ -221,6 +253,7 @@ async def track_gmail_applications(
                 "classification": label,
                 "new_status": new_status or matched_app["status"],
                 "model_used": model_used,
+                "dossier_id": dossier_id,
             }
         )
 

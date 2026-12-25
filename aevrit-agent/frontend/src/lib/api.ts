@@ -242,6 +242,7 @@ export interface RuntimeConfigData {
   professor_cooldown_days: number
   followup_delay_days: number
   auto_tailor_resume?: boolean
+  auto_prep_dossier?: boolean
   voice_enabled?: boolean
   voice_tts_enabled?: boolean
   telegram_voice_reply?: boolean
@@ -497,3 +498,85 @@ export interface JobTrackGmailResult {
     model_used: string
   }>
 }
+
+export interface PrepDossier {
+  id: number
+  dossier_type: 'lab_meeting' | 'job_interview'
+  professor_id: number | null
+  application_id: number | null
+  opportunity_id: number | null
+  trigger_message_id: string | null
+  title: string
+  event_datetime: string | null
+  summary: string
+  structured_content: {
+    executive_brief?: string
+    key_papers_breakdown?: Array<{
+      paper_source_id?: number
+      source_api?: string
+      external_id?: string
+      title?: string
+      year?: number
+      url?: string
+      core_method?: string
+      key_limitation?: string
+      talking_point?: string
+    }>
+    role_and_stack_breakdown?: string[]
+    project_overlap_map?: Array<{ project?: string; connection?: string } | string>
+    likely_technical_questions?: Array<{ question?: string; answer_framework?: string } | string>
+    smart_questions_to_ask?: string[]
+    prep_checklist_48h?: string[]
+  }
+  grounded_sources: Array<{
+    source_api?: string
+    source_type?: string
+    external_id?: string
+    title?: string
+    company?: string
+    url?: string
+  }>
+  markdown_filename: string | null
+  calendar_approval_ids: string[]
+  model_used: string | null
+  status: 'ready' | 'archived'
+  created_at: string | null
+  updated_at: string | null
+}
+
+export const listPrepDossiers = (params?: { dossier_type?: string; status?: string }) => {
+  const qs = new URLSearchParams()
+  if (params?.dossier_type) qs.set('dossier_type', params.dossier_type)
+  if (params?.status) qs.set('status', params.status)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return api.get<{ ok: boolean; count: number; dossiers: PrepDossier[] }>(`/prep-dossiers${suffix}`)
+}
+
+export const getPrepDossier = (id: number) =>
+  api.get<{ ok: boolean; dossier: PrepDossier }>(`/prep-dossiers/${id}`)
+
+export const updatePrepDossierStatus = (id: number, status: 'ready' | 'archived') =>
+  api.patch<{ ok: boolean; dossier: PrepDossier }>(`/prep-dossiers/${id}`, { status })
+
+export const generatePrepDossier = (body: {
+  dossier_type: 'lab_meeting' | 'job_interview'
+  professor_id?: number
+  application_id?: number
+  stage_calendar?: boolean
+  event_datetime?: string
+  reply_text?: string
+  force?: boolean
+}) =>
+  api.post<{
+    ok: boolean
+    dossier: PrepDossier
+    calendar_staging?: { approval_ids?: string[]; staged_count?: number; deduplicated?: boolean } | null
+  }>('/prep-dossiers/generate', body)
+
+export const stagePrepDossierCalendar = (id: number) =>
+  api.post<{ ok: boolean; dossier_id: number; staged_count: number; approval_ids: string[]; deduplicated: boolean }>(
+    `/prep-dossiers/${id}/stage-calendar`
+  )
+
+export const dossierDownloadUrl = (filename: string) =>
+  `/api/artifacts/dossiers/${encodeURIComponent(filename)}`

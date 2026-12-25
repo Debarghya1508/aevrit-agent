@@ -897,6 +897,7 @@ class RuntimeConfigPatchIn(BaseModel):
     professor_cooldown_days: int | None = None
     followup_delay_days: int | None = None
     auto_tailor_resume: bool | None = None
+    auto_prep_dossier: bool | None = None
     voice_enabled: bool | None = None
     voice_tts_enabled: bool | None = None
     telegram_voice_reply: bool | None = None
@@ -1249,6 +1250,172 @@ def get_artifact_resume_pdf(filename: str):
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{candidate.name}"'},
     )
+
+
+@app.get("/api/artifacts/dossiers/{filename}")
+def get_artifact_dossier_markdown(filename: str):
+    """Serve generated Prep Dossier Markdown files inside `data/dossiers/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid dossier filename.")
+
+    base_dir = SETTINGS.dossiers_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() != ".md":
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Prep dossier markdown not found.")
+
+    return FileResponse(
+        path=str(candidate),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{candidate.name}"'},
+    )
+
+
+# ── Phase 6D: Interview & Lab-Meeting Prep Dossiers ──────────────────────────
+
+class PrepDossierGenerateIn(BaseModel):
+    dossier_type: str  # lab_meeting | job_interview
+    professor_id: int | None = None
+    application_id: int | None = None
+    stage_calendar: bool = True
+    event_datetime: str | None = None
+    reply_text: str | None = None
+    force: bool = False
+
+
+class PrepDossierStatusIn(BaseModel):
+    status: str  # ready | archived
+
+
+@app.get("/api/prep-dossiers")
+def list_prep_dossiers_endpoint(
+    dossier_type: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """List Prep Dossiers ordered by `created_at DESC, id DESC`."""
+    from sqlalchemy import desc, select as sa_select
+
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    safe_limit = max(1, min(int(limit), 200))
+    with session_scope() as session:
+        stmt = sa_select(PrepDossier)
+        if dossier_type:
+            stmt = stmt.where(PrepDossier.dossier_type == dossier_type.strip())
+        if status:
+            stmt = stmt.where(PrepDossier.status == status.strip())
+        stmt = stmt.order_by(desc(PrepDossier.created_at), desc(PrepDossier.id)).limit(safe_limit)
+        rows = session.execute(stmt).scalars().all()
+        items = [serialize_dossier(r) for r in rows]
+    return {"ok": True, "count": len(items), "dossiers": items}
+
+
+@app.get("/api/prep-dossiers/{dossier_id}")
+def get_prep_dossier_endpoint(dossier_id: int) -> dict[str, Any]:
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    with session_scope() as session:
+        row = session.get(PrepDossier, dossier_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Prep dossier not found.")
+        return {"ok": True, "dossier": serialize_dossier(row)}
+
+
+@app.patch("/api/prep-dossiers/{dossier_id}")
+def update_prep_dossier_status_endpoint(dossier_id: int, req: PrepDossierStatusIn) -> dict[str, Any]:
+    """Toggle dossier status between `ready` and `archived`."""
+    from datetime import datetime, timezone
+
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    new_status = (req.status or "").strip().lower()
+    if new_status not in {"ready", "archived"}:
+        raise HTTPException(status_code=400, detail="status must be 'ready' or 'archived'.")
+    with session_scope() as session:
+        row = session.get(PrepDossier, dossier_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Prep dossier not found.")
+        row.status = new_status
+        row.updated_at = datetime.now(timezone.utc)
+        session.flush()
+        return {"ok": True, "dossier": serialize_dossier(row)}
+
+
+@app.post("/api/prep-dossiers/generate")
+async def generate_prep_dossier_endpoint(req: PrepDossierGenerateIn) -> dict[str, Any]:
+    """Generate a grounded Prep Dossier and optionally stage pending Calendar prep block(s)."""
+    from datetime import datetime, timezone
+
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+    from backend.agents.prep_dossier.generator import (
+        generate_job_interview_dossier,
+        generate_lab_meeting_dossier,
+    )
+
+    dtype = (req.dossier_type or "").strip().lower()
+    parsed_dt: datetime | None = None
+    if req.event_datetime:
+        try:
+            parsed_dt = datetime.fromisoformat(req.event_datetime.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid event_datetime ISO string: {exc}")
+
+    try:
+        if dtype == "lab_meeting":
+            if req.professor_id is None:
+                raise HTTPException(status_code=400, detail="professor_id is required for lab_meeting dossiers.")
+            dossier = await generate_lab_meeting_dossier(
+                int(req.professor_id),
+                reply_text=req.reply_text,
+                event_datetime=parsed_dt,
+                force=bool(req.force),
+            )
+        elif dtype == "job_interview":
+            if req.application_id is None:
+                raise HTTPException(status_code=400, detail="application_id is required for job_interview dossiers.")
+            dossier = await generate_job_interview_dossier(
+                int(req.application_id),
+                reply_text=req.reply_text,
+                event_datetime=parsed_dt,
+                force=bool(req.force),
+            )
+        else:
+            raise HTTPException(status_code=400, detail="dossier_type must be 'lab_meeting' or 'job_interview'.")
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    cal_result = None
+    if req.stage_calendar and dossier.get("id") is not None:
+        cal_result = stage_calendar_prep_blocks(int(dossier["id"]), event_datetime=parsed_dt)
+        dossier["calendar_approval_ids"] = cal_result.get("approval_ids", [])
+
+    return {"ok": True, "dossier": dossier, "calendar_staging": cal_result}
+
+
+@app.post("/api/prep-dossiers/{dossier_id}/stage-calendar")
+def stage_prep_dossier_calendar_endpoint(dossier_id: int) -> dict[str, Any]:
+    """Manually stage pending Calendar prep block approval(s) for an existing Prep Dossier."""
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+
+    try:
+        return stage_calendar_prep_blocks(int(dossier_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 class TailorPreviewIn(BaseModel):
