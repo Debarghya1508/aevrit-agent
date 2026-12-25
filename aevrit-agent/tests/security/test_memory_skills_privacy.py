@@ -75,6 +75,6 @@ async def test_memory_and_skill_mcp_paths_block_canaries_when_cloud_disabled():
     assert "CANARY-PREFERENCE-SECRET" not in str(mem_res)
 
     skill_res = await prod_mcp.call_tool("skills_execute", {"skill_id": 1})
-    assert skill_res["ok"] is True
-    assert skill_res["result"]["synthetic"] is True
+    assert skill_res["ok"] is False
+    assert skill_res["error"] == "privacy_blocked"
     assert "CANARY-MEMORY-USER" not in str(skill_res)

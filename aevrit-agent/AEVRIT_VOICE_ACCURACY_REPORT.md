@@ -1,0 +1,9 @@
+# Voice accuracy follow-up
+
+The installed Windows English-US recognizer produced an incorrect transcript for a real spoken request. A local Faster Whisper `small.en` model was evaluated, with an isolated runtime using `faster-whisper==1.2.1` and `av==15.1.0`; this pin avoids a decoder incompatibility observed with av 19. The model is installed in ignored `data/voice/small.en` and the isolated Python packages in `data/voice/runtime`. It uses CPU int8 and local files only; recording is passed in memory to a subprocess and is not deliberately retained or uploaded. If the model/runtime is absent, the existing Windows recognizer remains available. A broken installed engine returns an error rather than silently using a cloud provider.
+
+In a separate desktop window connected to isolated application data, the user spoke “What is two plus two?” and confirmed that the new transcript was correct. This is one real microphone example, not a broad accuracy benchmark. A synthetic recording of the same phrase also transcribed correctly; end-to-end local processing took 8.25 seconds in that run. Model and runtime files are local user data, not committed to Git.
+
+The isolated backend suite passed 282 tests, with 2 deselected and 25 warnings. The earlier frontend build and lint passed with warnings. The updated recognizer requires a backend restart before the normal desktop uses it. Normal backend startup can run migrations and recovery updates; do not restart against production data without permission that resolves the instruction not to modify the production database. Speaker playback and wider real-world accuracy remain to be qualified.
+
+For reproducibility, the model source is `Systran/faster-whisper-small.en` on Hugging Face; install the pinned packages into `data/voice/runtime` and place `model.bin`, `config.json`, `tokenizer.json`, and `vocabulary.txt` under `data/voice/small.en`. Model loading is local-only at runtime.

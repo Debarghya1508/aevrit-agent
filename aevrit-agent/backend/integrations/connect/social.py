@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import urllib.parse
@@ -39,6 +40,22 @@ LINKEDIN_API_VERSION = "202610"
 
 class SocialAuthError(Exception):
     pass
+
+
+# Matches credential material embedded in exception text / URLs (never render raw tokens).
+_SECRET_PATTERN = re.compile(
+    r"(?i)(access_token=|token=|Bearer\s+|client_secret=)[A-Za-z0-9._\-]+"
+)
+
+
+def _redact_secrets(text: Any) -> str:
+    """Strip credential values from exception/UI text (defense in depth).
+
+    httpx embeds the full request URL in connection errors; for Meta Graph
+    calls that URL carries ``access_token=...``. This scrubber guarantees no
+    token value ever reaches API responses, logs or the UI.
+    """
+    return _SECRET_PATTERN.sub(lambda m: f"{m.group(1)}***", str(text or ""))
 
 
 @dataclass
@@ -133,7 +150,10 @@ def whatsapp_connection_status() -> dict[str, Any]:
         return {
             "connected": False,
             "status": "authorization_required",
-            "blocker": f"WhatsApp credentials stored but verification failed: {exc}",
+            "blocker": (
+                "WhatsApp credentials stored but verification failed: "
+                f"{_redact_secrets(exc)}"
+            ),
         }
 
 
@@ -447,15 +467,32 @@ def linkedin_connection_status() -> dict[str, Any]:
         return {
             "connected": False,
             "status": "authorization_required",
-            "blocker": f"LinkedIn credentials stored but verification failed: {exc}",
+            "blocker": (
+                "LinkedIn credentials stored but verification failed: "
+                f"{_redact_secrets(exc)}"
+            ),
         }
 
 
-def linkedin_create_post(commentary: str, visibility: str = "CONNECTIONS") -> dict[str, Any]:
+def linkedin_create_post(commentary: str, visibility: str = "CONNECTIONS", *, expected_member_urn: str | None = None, approval_id: str | None = None) -> dict[str, Any]:
     """Create a LinkedIn member post via /rest/posts (behind explicit approval)."""
+    from backend.approvals.service import payload_hash
+    from backend.database.models import Approval
+    from backend.database.session import session_scope
+
+    with session_scope() as session:
+        approval = session.get(Approval, approval_id) if approval_id else None
+        if (approval is None or approval.status != "executing" or approval.action_type != "linkedin_post"
+                or approval.payload_hash != payload_hash(approval.payload)
+                or approval.payload.get("body") != commentary
+                or approval.payload.get("visibility") != visibility
+                or approval.payload.get("member_urn") != expected_member_urn):
+            return {"published": False, "blocked": True, "reason": "An executing approval for this exact post is required"}
     tok = _load("linkedin")
     if not tok or not tok.get("access_token") or not tok.get("member_urn"):
         return {"published": False, "blocked": True, "reason": "LinkedIn not authorized"}
+    if not expected_member_urn or tok.get("member_urn") != expected_member_urn:
+        return {"published": False, "blocked": True, "reason": "LinkedIn account does not match the approved post"}
     resp = httpx.post(
         "https://api.linkedin.com/rest/posts",
         headers={

@@ -1,5 +1,7 @@
 # AEVRIT 3.2.2 — Security & Social Qualification (`docs/SECURITY_QUALIFICATION.md`)
 
+> Historical qualification. WhatsApp and Instagram are retired from the active product; old rows below describe past behavior, not current availability. Refer to the latest integration report for current connection and write status.
+
 ## 1. External Action Authorization Boundary
 - **Default Gates**: `SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False` remain strictly enforced across all code paths.
 - **Same-Machine Threat Model**: As documented in `tests/security/test_human_approval.py`, `/api/human/session/init` uses an `HttpOnly` cookie which a same-machine script could obtain without an out-of-band human factor (WebAuthn/Windows Hello/TOTP). Therefore, real sends/publishes/calendar writes remain strictly disabled (`SENDS_ENABLED=False`, `PUBLISHES_ENABLED=False`, `CALENDAR_WRITES_ENABLED=False`).

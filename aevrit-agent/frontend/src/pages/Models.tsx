@@ -11,6 +11,7 @@ import {
   inputClass,
 } from '../components/ui'
 import { Cpu, GitCompare, Sliders } from 'lucide-react'
+import { type LLMUsageSummary } from '../lib/api'
 
 interface ProviderInfo {
   id: string
@@ -51,6 +52,7 @@ export default function Models() {
   const [lastDecision, setLastDecision] = useState<RouteLog | null>(null)
   const [evaluating, setEvaluating] = useState(false)
   const [capabilities, setCapabilities] = useState<Record<string, Record<string, unknown>>>({})
+  const [usage, setUsage] = useState<LLMUsageSummary | null>(null)
   const [benchTarget, setBenchTarget] = useState('qwen2.5:3b-instruct-q4_K_M')
   const [benchOutput, setBenchOutput] = useState<Record<string, unknown> | null>(null)
   const [benchmarking, setBenchmarking] = useState(false)
@@ -59,14 +61,16 @@ export default function Models() {
   const loadAll = useCallback(async () => {
     setErr(null)
     try {
-      const [pRes, lRes, cRes] = await Promise.all([
+      const [pRes, lRes, cRes, uRes] = await Promise.all([
         fetch('/api/routing/providers').then((r) => r.json()),
         fetch('/api/routing/logs').then((r) => r.json()),
         fetch('/api/routing/capabilities').then((r) => r.json()),
+        fetch('/api/models/usage').then((r) => r.json()).catch(() => null),
       ])
       setStatus(pRes)
       setLogs(lRes.logs || [])
       setCapabilities(cRes.capabilities || {})
+      if (uRes) setUsage(uRes)
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
@@ -108,7 +112,7 @@ export default function Models() {
         subtitle="Deterministic-first, privacy-guarded routing across local RTX 3050 6GB qualification and authorized cloud providers."
         actions={
           status ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone="accent">
                 {status.hardware.gpu} ({status.hardware.vram_gb}GB / {status.hardware.safe_budget_gb}GB safe)
               </StatusBadge>
@@ -121,6 +125,42 @@ export default function Models() {
       />
 
       {err && <Banner tone="error">{err}</Banner>}
+      {usage?.cloud_warning && (
+        <Banner tone="warn">
+          {usage.cloud_warning}
+        </Banner>
+      )}
+
+      {/* Multi-Model Router Telemetry */}
+      {usage && (
+        <Panel>
+          <PanelHeader
+            title="Multi-Model Router Usage & Cost Telemetry"
+            subtitle="Live aggregates from llm_usage_logs across Hermes, Gemini, and OpenAI"
+            icon={<Sliders className="w-4 h-4 text-[var(--accent-cyan)]" />}
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4">
+            <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)]">
+              <div className="text-[11px] text-[var(--text-muted)]">Total Requests</div>
+              <div className="text-lg font-mono font-semibold text-[var(--text-primary)]">{usage.total_requests}</div>
+            </div>
+            <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)]">
+              <div className="text-[11px] text-[var(--text-muted)]">Estimated Cost</div>
+              <div className="text-lg font-mono font-semibold text-[var(--obs-cyan)]">
+                ${Number(usage.total_cost_usd || 0).toFixed(4)}
+              </div>
+            </div>
+            <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)]">
+              <div className="text-[11px] text-[var(--text-muted)]">Prompt Tokens</div>
+              <div className="text-lg font-mono font-semibold text-[var(--text-primary)]">{usage.total_prompt_tokens}</div>
+            </div>
+            <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)]">
+              <div className="text-[11px] text-[var(--text-muted)]">Completion Tokens</div>
+              <div className="text-lg font-mono font-semibold text-[var(--text-primary)]">{usage.total_completion_tokens}</div>
+            </div>
+          </div>
+        </Panel>
+      )}
 
       {/* Configured Providers */}
       <Panel>
@@ -232,7 +272,7 @@ export default function Models() {
               {logs.map((l) => (
                 <div key={l.id} className="p-3 flex items-start justify-between gap-3 text-xs">
                   <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-[var(--text-primary)]">{l.task_label}</span>
                       <StatusBadge tone="neutral">{l.complexity}</StatusBadge>
                       <StatusBadge tone={l.sensitivity === 'public' ? 'neutral' : 'warn'}>{l.sensitivity}</StatusBadge>
@@ -260,7 +300,7 @@ export default function Models() {
           subtitle="Tool support, structured JSON, context limits, and live Ollama availability probe"
           icon={<Cpu className="w-4 h-4 text-[var(--accent-cyan)]" />}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Local benchmark model"
                 className={inputClass + ' text-xs'}

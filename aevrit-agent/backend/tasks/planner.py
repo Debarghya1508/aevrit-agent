@@ -55,6 +55,14 @@ def validate_dag(steps: list[dict[str, Any]]) -> list[str]:
 
 def decompose_goal(goal: str) -> list[dict[str, Any]]:
     """Decompose a user goal into a bounded, dependency-linked DAG."""
+    if goal.lower().startswith("nexus knowledge:"):
+        query = goal[len("nexus knowledge:"):].strip()
+        if not 2 <= len(query) <= 200:
+            raise ValueError("NEXUS Knowledge query must contain 2–200 characters")
+        return [
+            {"step_key": "nexus_knowledge", "title": "Search local Knowledge via NEXUS", "assigned_agent": "knowledge", "tool_name": "knowledge.search", "depends_on": [], "idempotent": True},
+            {"step_key": "compile_mission_report", "title": "Compile grounded final mission report", "assigned_agent": "prime", "tool_name": "mission_generate_report", "depends_on": ["nexus_knowledge"], "idempotent": True},
+        ]
     q = (goal or "").lower()
     is_career = any(k in q for k in ("career", "intern", "job", "application", "resume", "shortlist"))
 
@@ -160,6 +168,13 @@ def decompose_goal(goal: str) -> list[dict[str, Any]]:
 
 def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any]) -> dict[str, Any]:
     """Execute one DAG step using real backend modules, respecting agent tool permissions."""
+    if step.tool_name == "knowledge.search":
+        # The server selects the component; the supplied step agent is not authentication.
+        if step.assigned_agent != "knowledge" or not goal.lower().startswith("nexus knowledge:"):
+            raise PermissionError("NEXUS Knowledge mission scope denied")
+        from backend.nexus.catalog import mission_knowledge_search
+        query = goal[len("nexus knowledge:"):].strip()
+        return mission_knowledge_search({"query": query, "limit": 3})
     if not is_tool_permitted(step.assigned_agent, step.tool_name):
         raise PermissionError(
             f"Agent '{step.assigned_agent}' is not permitted to run tool '{step.tool_name}'"
@@ -335,7 +350,7 @@ def _execute_step_work(step: TaskStep, goal: str, prior_outputs: dict[str, Any])
 def build_goal_contract(goal: str) -> dict[str, Any]:
     """Explicit GoalContract defining mandatory deliverables, constraints, and completion rules."""
     q = (goal or "").lower()
-    is_career = any(k in q for k in ("career", "intern", "job", "application", "resume", "shortlist", "cover letter"))
+    is_career = not q.startswith("nexus knowledge:") and any(k in q for k in ("career", "intern", "job", "application", "resume", "shortlist", "cover letter"))
     if is_career:
         required = ["ranked_opportunities", "source_references", "local_follow_up_drafts", "final_mission_report"]
         if any(k in q for k in ("document", "resume", "cover", "tailored", "application")):
@@ -435,7 +450,7 @@ def verify_goal_completion(plan_id: str) -> dict[str, Any]:
             d = s.deliverable_json or {}
             if s.tool_name == "career_rank_opportunities":
                 present.add("ranked_opportunities")
-            if s.tool_name in ("knowledge_query", "memory_retrieve_relevant"):
+            if s.tool_name in ("knowledge_query", "memory_retrieve_relevant") or (s.tool_name == "knowledge.search" and d.get("results")):
                 present.add("source_references")
             if s.tool_name == "local_draft_create" and (d.get("draft_candidates") or d.get("artifact")):
                 present.add("local_follow_up_drafts")

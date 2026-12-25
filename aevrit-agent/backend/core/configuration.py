@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AEVRIT"
-    app_version: str = "0.1.0"
+    app_version: str = "3.5.1"
     debug: bool = True
 
     host: str = "127.0.0.1"  # loopback-only by default (privacy requirement)
@@ -52,11 +52,55 @@ class Settings(BaseSettings):
     hermes_home: Path = Path.home() / "AppData" / "Local" / "hermes"
     hermes_default_model: str = "gemini-3.5-flash-lite"
 
-    # Privacy controls
+    # Privacy & Safety Controls (DRY_RUN=true globally overrides legacy live-write flags)
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
+    dry_run: bool = True  # Hard default: simulate external actions unless explicitly toggled off
 
-    # Generated documents, tokens & Hermes project skills directories
+    # Rate limits & deduplication defaults (persisted overrides live in RuntimeConfig SQLite table)
+    daily_email_cap: int = 10
+    daily_job_app_cap: int = 15
+    professor_cooldown_days: int = 30
+    followup_delay_days: int = 10
+
+    # Cloud LLM provider API keys (optional; loaded strictly from env)
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+
+    # Academic discovery API settings (optional)
+    semantic_scholar_api_key: str = ""
+    openalex_mailto: str = ""
+
+    # Cryptographic approval HMAC key (never falls back to a hardcoded literal)
+    approval_hmac_key: str = ""
+
+    # Telegram quick-approve bridge (fail-closed if allowed chat IDs are empty)
+    telegram_bot_token: str = ""
+    telegram_allowed_chat_ids: str = ""
+
+    # Dynamic 1-page LaTeX resume tailoring (optional local compiler)
+    latex_compiler: str = ""  # "" = auto-detect (tectonic -> pdflatex -> xelatex)
+    latex_compile_timeout_seconds: int = 30
+
+    # Hands-free Voice HUD (optional faster-whisper + edge-tts)
+    whisper_model: str = "base.en"
+    tts_voice: str = "en-GB-RyanNeural"
+
+    # Legacy live-write flags (still gated by dry_run=False and Approval Centre)
+    calendar_writes_enabled: bool = False
+    linkedin_publishes_enabled: bool = False
+    calendar_write_policy_file: Path = BASE_DIR / "data" / "calendar_write_policy.json"
+
+    # Config, profile, generated documents, screenshots, tokens & Hermes skills directories
+    config_dir: Path = BASE_DIR / "config"
+    models_config_file: Path = BASE_DIR / "config" / "models.yaml"
+    user_profile_file: Path = BASE_DIR / "data" / "user_profile.yaml"
     documents_dir: Path = BASE_DIR / "data" / "documents"
+    screenshots_dir: Path = BASE_DIR / "data" / "screenshots"
+    master_resume_tex_file: Path = BASE_DIR / "data" / "master_resume.tex"
+    resumes_tailored_dir: Path = BASE_DIR / "data" / "resumes" / "tailored"
+    papers_arxiv_dir: Path = BASE_DIR / "data" / "papers" / "arxiv"
+    dossiers_dir: Path = BASE_DIR / "data" / "dossiers"
+    skill_backups_dir: Path = BASE_DIR / "data" / "skill_backups"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
     token_dir: Path = BASE_DIR / "secrets" / "tokens"
 
@@ -68,10 +112,22 @@ class Settings(BaseSettings):
     def calendar_scope_list(self) -> list[str]:
         return [s.strip() for s in self.calendar_scopes.split(",") if s.strip()]
 
+    @property
+    def telegram_allowed_chat_id_list(self) -> list[str]:
+        return [s.strip() for s in self.telegram_allowed_chat_ids.split(",") if s.strip()]
+
+    @property
+    def effective_calendar_writes_enabled(self) -> bool:
+        return (not self.dry_run) and bool(self.calendar_writes_enabled)
+
+    @property
+    def effective_linkedin_publishes_enabled(self) -> bool:
+        return (not self.dry_run) and bool(self.linkedin_publishes_enabled)
+
 
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    for sub in ("data", "logs", "secrets", "secrets/tokens", "data/documents"):
+    for sub in ("config", "data", "data/documents", "data/screenshots", "data/resumes/tailored", "data/papers/arxiv", "logs", "secrets", "secrets/tokens"):
         (BASE_DIR / sub).mkdir(parents=True, exist_ok=True)
     return settings

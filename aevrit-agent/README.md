@@ -1,5 +1,7 @@
 # AEVRIT — Autonomous Evolving Verifiable Reasoning and Intelligence Technology
 
+> NEXUS has an initial built-in catalog and an optional fixed one-shot MCP reference server; general orchestration is not yet qualified. See [NEXUS qualification](AEVRIT_NEXUS_FINAL_QUALIFICATION.md).
+
 **Intelligence That Evolves.** — *Remember. Reason. Act. Evolve.*
 
 AEVRIT is a local-first personal AI assistant prototype powered by the official [Nous Research Hermes Agent](https://github.com/NousResearch/hermes-agent) (`v1.0.5`), FastAPI, SQLite, and React (`AEVRIT Studio`).
@@ -57,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start_aevrit.ps1 -CheckOnly
 | Aevrit Mail | Gmail OAuth, categorization, deadline extraction, local SQLite drafts & explicit Gmail drafts |
 | Aevrit Flow | APScheduler single scheduling authority, 7 deterministic workflows, crash recovery, missed-job policies |
 | Aevrit Calendar | `calendar.readonly` events, Career+Calendar reminders, editable event drafts & `.ics` export |
-| Aevrit Connect | Live Gmail, Google Calendar, LinkedIn (`write_permission_available`), and WhatsApp Business Cloud API (sandbox) |
+| Aevrit Connect | Gmail and Google Calendar connections, plus LinkedIn profile and local draft workflows when authorized; external writes require qualified approval |
 
 ## Verification
 

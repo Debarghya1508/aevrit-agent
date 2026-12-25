@@ -2,11 +2,12 @@
 import base64
 import html
 from dataclasses import dataclass, field
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from googleapiclient.discovery import build
+from google_auth_httplib2 import AuthorizedHttp
+import httplib2
 
 from backend.integrations.gmail import auth
 
@@ -16,6 +17,16 @@ from backend.database.models import LocalDraft
 
 class GmailNotAuthorized(Exception):
     pass
+
+
+class GmailPartialFetchError(Exception):
+    """Some message metadata could not be retrieved; results are incomplete."""
+
+    def __init__(self, messages: list, next_page_token: str | None, failed_count: int):
+        super().__init__("Some Gmail message metadata could not be retrieved. Please retry.")
+        self.messages = messages
+        self.next_page_token = next_page_token
+        self.failed_count = failed_count
 
 
 @dataclass
@@ -35,7 +46,7 @@ def _service():
     creds = auth.get_credentials()
     if creds is None:
         raise GmailNotAuthorized("Gmail is not authorized. Complete the OAuth flow first.")
-    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+    return build("gmail", "v1", http=AuthorizedHttp(creds, http=httplib2.Http(timeout=10)), cache_discovery=False)
 
 
 def connection_status() -> dict[str, Any]:
@@ -111,10 +122,33 @@ def list_messages(query: str = "", max_results: int = 25, label: str | None = No
     if page_token:
         kwargs["pageToken"] = page_token
     resp = svc.users().messages().list(**kwargs).execute()
+
+    messages_items = resp.get("messages", [])
+    if not messages_items:
+        return [], resp.get("nextPageToken")
+
+    # Batch fetch all message metadata in one request
     out: list[GmailMessage] = []
-    for item in resp.get("messages", []):
-        full = svc.users().messages().get(userId="me", id=item["id"], format="metadata").execute()
-        out.append(_parse_message(full))
+    failed: list[str] = []
+    # The discovery document supplies Gmail's API-specific batch endpoint.
+    # The library's generic BatchHttpRequest default is no longer supported.
+    batch = svc.new_batch_http_request()
+
+    def callback(request_id, response, exception):
+        if exception is not None:
+            failed.append(str(request_id))
+            return
+        try:
+            out.append(_parse_message(response))
+        except (KeyError, TypeError, ValueError):
+            failed.append(str(request_id))
+
+    for item in messages_items:
+        batch.add(svc.users().messages().get(userId="me", id=item["id"], format="metadata"), callback=callback)
+    batch.execute(http=getattr(svc, "_http", None))
+    if failed:
+        raise GmailPartialFetchError(out, resp.get("nextPageToken"), len(failed))
+
     return out, resp.get("nextPageToken")
 
 
@@ -228,7 +262,12 @@ def summarize_inbox(max_results: int = 10) -> dict[str, Any]:
 
 def extract_deadlines(messages: list[GmailMessage] | None = None) -> list[dict[str, Any]]:
     if messages is None:
-        messages = list_messages(query='deadline OR "apply by" OR "last date"', max_results=25)[0]
+        try:
+            messages = list_messages(query='deadline OR "apply by" OR "last date"', max_results=25)[0]
+        except GmailPartialFetchError as e:
+            if not e.messages:
+                raise
+            messages = e.messages
     out: list[dict[str, Any]] = []
     for m in messages:
         text = f"{m.subject or ''} {m.snippet or ''}"

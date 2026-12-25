@@ -32,8 +32,9 @@ def _clear_test_data(_init_db):
     """Clear approval and action tables before each test (after DB init)."""
     from backend.database.session import session_scope
     from sqlalchemy import delete
-    from backend.database.models import Approval, ExternalAction
+    from backend.database.models import Approval, ApprovalEvent, ExternalAction
     with session_scope() as session:
+        session.execute(delete(ApprovalEvent))
         session.execute(delete(ExternalAction))
         session.execute(delete(Approval))
     yield

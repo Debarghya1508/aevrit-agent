@@ -42,11 +42,14 @@ def create_aevrit_icon_image(size: int = 256) -> Image.Image:
 
 
 def ensure_icon_files(assets_dir: Path) -> Path:
-    """Write `aevrit.ico` and `aevrit.png` into `assets_dir` and return the `.ico` path."""
+    """Create missing icon files without replacing existing desktop assets."""
     assets_dir.mkdir(parents=True, exist_ok=True)
     ico_path = assets_dir / "aevrit.ico"
     png_path = assets_dir / "aevrit.png"
-    img = create_aevrit_icon_image(256)
-    img.save(png_path, format="PNG")
-    img.save(ico_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    if not png_path.exists() or not ico_path.exists():
+        img = create_aevrit_icon_image(256)
+        if not png_path.exists():
+            img.save(png_path, format="PNG")
+        if not ico_path.exists():
+            img.save(ico_path, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     return ico_path

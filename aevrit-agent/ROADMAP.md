@@ -1,5 +1,37 @@
 # AEVRIT — Roadmap
 
+> Complete qualified Gmail, Calendar and LinkedIn workflows; WhatsApp is retired and existing records remain preserved.
+
+> Keep Calendar writes disabled and continue qualifying read-only events and local draft workflows.
+
+> Knowledge citation preview is available; complete remaining live source and accessibility checks.
+
+> Gmail batch and partial Inbox results have regression coverage; complete live provider and desktop qualification separately.
+
+> Verify the shortcut restores a tray-hidden desktop window during live desktop qualification.
+
+> Desktop icon preservation is covered by isolated tests; live desktop and connected-provider qualification remain open.
+
+> NEXUS: replace the single-worker state guard with cross-process coordination and establish stronger identity before extending private tool dispatch; retain existing Knowledge and external-action controls.
+
+> NEXUS remains incomplete: qualify authenticated central execution, reviewed MCP/plugin lifecycle, private-tool routing, Mission Board and Forge integration before release or VOICE work.
+
+> NEXUS remaining operational work includes reviewed MCP connection management, plugin lifecycle, authenticated agent permissions, private tool routing, Mission Board and Forge integration, and full live qualification.
+
+> NEXUS: complete authenticated execution boundaries, reviewed plugin isolation, MCP management, selection and agent integrations before claiming full qualification. VOICE remains deferred.
+
+> SENTINEL desktop: implement and qualify a trustworthy native interaction and capture exclusion model, bind agent identities to context grants, then implement restricted actions and shortcut. Current session registry is disconnected and is not human authentication.
+
+> Next SENTINEL work: integrate session-isolated expiring context and agent-scoped access; design native capture consent/exclusions and restricted actions; qualify the shortcut and remaining live workflow. Screenshot intelligence and approved Knowledge save have an isolated synthetic demonstration.
+
+> SENTINEL: screenshot import and local OCR are available; trusted capture authorization, screen capture, protected agent context, Knowledge save, restricted actions and live end-to-end qualification remain open.
+
+> SENTINEL is incomplete: establish trusted human consent and agent boundaries before implementing capture, local OCR, workspace and restricted actions. See [qualification report](AEVRIT_SENTINEL_QUALIFICATION_REPORT.md). The other requested modules remain deferred for this phase.
+
+> Stabilization precedes new modules. Complete the isolated browser interaction check and review remaining limitations in [the stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md), then assess SENTINEL, the existing NEXUS foundation and VOICE. VISION, DEVELOPER and the mobile companion remain deferred.
+
+> Current handover sequence: preserve existing changes and address the isolated audit findings first; then assess SENTINEL, extend the existing NEXUS implementation, and scope VOICE. VISION, DEVELOPER, the mobile companion and Instagram are outside this development scope. See [handover audit](AEVRIT_CODEX_HANDOVER_AUDIT.md).
+
 **Product:** AEVRIT — Intelligence That Evolves  
 **Repository:** https://github.com/Debarghya1508/aevrit-agent  
 **Last Updated:** 2026-12-18
@@ -18,6 +50,18 @@
 | 6 | Calendar & Social Integrations | ✅ Complete | Week 6 |
 | 7 | Background Automation & Recovery | ✅ Complete | Week 7 |
 | 8 | Product Qualification & Documentation | ✅ Complete | Week 8 |
+
+---
+
+## JARVIS-Hermes Extension (5-Phase Upgrade — Complete on `feat/jarvis-hermes`)
+
+| Phase | Name | Status | Highlights |
+|-------|------|--------|------------|
+| J1 | Foundations & Multi-Model LLM Router | ✅ Complete | `AGENTS.md` safety invariants, expanded `Approval` / `RuntimeConfig` / `LLMUsageLog` / `ProfessorContact` / `PaperSource` / `JobApplicationRun`, fail-closed HMAC key, `backend/llm_router/` + routing facade |
+| J2 | Approval Center Hard Gate & HUD | ✅ Complete | `assert_executable_approval()` (`PermissionError`), persisted `RuntimeConfig`, live guards (caps, cooldown, dedup, citations), atomic `Edit & Approve`, `Reject + Teach Agent`, SSE logs, split-pane `Approvals.tsx` |
+| J3 | Academic Professor Outreach Agent | ✅ Complete | OpenAlex / Semantic Scholar (429 fallback) / arXiv discovery, zero fabricated emails, < 180-word anti-cliché citation-grounded drafter, `.pdf`-only attachment guard, Gmail OAuth2 & `DRY_RUN` MIME executor, `ProfessorCRM.tsx` |
+| J4 | Job Hunter & Auto-Apply Agent | ✅ Complete | Greenhouse / Lever / Ashby / RSS + public Playwright discovery, Gemini fit scoring (`min_match_score=70`), Playwright executor with `DRY_RUN` screenshot preview & CAPTCHA `needs_human_handoff`, idempotent Gmail tracker, guarded screenshot endpoint |
+| J5 | Hermes Integration, Follow-Up Sweep & Telegram | ✅ Complete | 3 stage-only Hermes `SKILL.md` skills, 6-tool stage-only MCP server (`mcp_servers/jarvis_tools/server.py`), `backend/hermes_core/bridge.py` feedback loop, 4 APScheduler cron jobs + reply-checked 10-day follow-up sweep (max 1 follow-up), fail-closed local long-polling Telegram bot, `AgentChat.tsx` Command Console |
 
 ---
 
@@ -183,3 +227,83 @@
 - **OS:** Windows 11 (PowerShell 5.1)
 - **Local Models:** Use GGUF/llama.cpp if needed; cloud only with explicit consent
 - **Network:** Loopback-only (127.0.0.1); no inbound exposure
+
+- Continue full populated-data workflow, accessibility and live-provider qualification for OBSIDIAN. Investigate existing failed internship Calendar automation separately.
+
+- Verify the enabled internship Calendar-draft job in production when an authorized live run is available; investigate disabled external write controls against the user's stated preferences.
+
+- Qualify the complete Calendar approval workflow against a user-approved real event when one is explicitly requested; keep automatic event creation gated.
+
+- Sentinel still needs a trusted native capture and context-access boundary. Nexus still needs cross-process state coordination and stronger component identity before broader private-tool expansion.
+# Sentinel and Nexus follow-up
+
+- Qualify temporary-context expiration in a real isolated browser and deploy the verified desktop bundle with rollback.
+- Design a trusted native capture and exclusion boundary before offering screen capture; do not treat a browser control or in-process flag as proof of human presence.
+- Add authenticated agent context grants, reviewed MCP lifecycle, safe additional service adapters and actual Forge execution only when their trust and policy boundaries can be enforced and tested.
+- Expand the new single-step manual Forge Knowledge execution only after defining durable execution, per-step policy, cancellation and scheduling semantics; the current implementation is not a general workflow runner.
+- Implement and qualify an independently trusted user-approval boundary and complete Approval Centre execution for supported Gmail, Calendar and LinkedIn actions before enabling writes.
+
+
+## Core Voice follow-up
+
+Qualify a real Windows microphone-to-speaker interaction, exercise the desktop brief and source navigation, and resolve the approval overview status. Establish a trustworthy approval boundary before enabling Gmail send, Calendar writes or LinkedIn publishing.
+
+## Voice accuracy
+
+Verify the improved local recognizer with additional voices and phrases, then qualify speaker output. Activate the tested backend change only with a restart that respects the user's production data instructions.
+
+## Voice Studio follow-up
+
+Qualify the updated panel in the normal desktop after preserving any draft; assess further voice-first features only with explicit privacy controls and live evidence.
+
+## Voice assistant follow-up
+
+Qualify additional real voice commands and unavailable-provider behavior, longer/noisy audio, session changes, voice selection, and optional local wake-word support without weakening approval or privacy controls.
+
+## Voice automation follow-up
+
+Live-test pause detection before deployment, then separately qualify a local wake-word pipeline and bounded desktop actions if pursued. Preserve existing privacy and approval boundaries.
+
+## Voice automation
+
+Extend real-microphone tests to quiet speech, longer pauses and noisy environments; separately qualify local wake-word detection and narrow desktop actions before claiming OpenUltron parity.
+
+- Qualify conversation lifecycle failure and cancellation paths with automated tests; implement optional wake word and scoped desktop assistance before claiming assistant parity.
+- Implement and qualify a local wake-word detector and session-scoped desktop actions with cancellation and external-action review.
+
+- Extend desktop assistance only after qualifying broader file, app, browser and agent permissions; a local wake-word detector remains unimplemented.
+
+- Qualify a trained or otherwise reliable local wake-word detector before exposing wake listening.
+
+- Improve speech recognition for natural Knowledge searches and qualify voice-driven mail, Calendar, drafts, and broader scoped desktop actions.
+
+- Qualify live voice transcription accuracy and expand supported read-only requests and draft preparation while retaining external-action approval gates.
+
+- Desktop assistance now offers a user-selected Windows file or folder chooser, with cancellation, session expiry, restricted file types and metadata-only activity. Native picker and cancellation were checked with synthetic items in an isolated desktop; spoken selection has automated coverage but awaits a real microphone check. Wake phrase work is deferred.
+
+
+- Voice Studio now presents a larger live-state core with direct conversation controls. Microphone device disconnection stops capture and reports the problem. OpenUltron-style unrestricted Pilot and voice identity remain unimplemented; wake phrase remains deferred.
+
+
+- Desktop assistance can summarize a user-selected UTF-8 text or Markdown file (up to 20 KB) with loopback Ollama; summaries are temporary, and activity records contain no file text. This is a scoped action, not general desktop Pilot. The same-user desktop bridge is not an independent identity boundary. General observation, interaction and consequential-action review remain outstanding.
+
+
+- Scoped Browser Pilot searches Bing in a separate temporary Edge profile and summarizes results with local Ollama. Arbitrary navigation and consequential browser actions remain blocked; see docs/BROWSER_PILOT_SCOPED_REPORT.md for evidence and limits.
+
+
+- Improve Browser Pilot source verification and summary accuracy; current summaries use search snippets without visiting source pages.
+
+- Continue connected-data and accessibility qualification of polished workspaces, including screen-reader and reduced-motion checks.
+
+- Qualify independent human authentication and live provider interoperability before treating local review as a strong approval boundary.
+
+- Continue agent qualification with real user-directed objectives and confirm provenance before deleting historical mission records.
+
+
+## Phase 6 Advancement Series — Completed (`feat/jarvis-hermes`)
+
+- [x] **Phase 6A:** Dynamic 1-Page LaTeX Resume Tailor (`backend/documents/latex_tailor.py`, `latex_compiler.py`), strict escaping/command blocklist, Windows `file:///` normalization, `GET /api/artifacts/resumes/{filename}`, `POST /api/resumes/tailor-preview`, and Approvals PDF diff/toggle UI.
+- [x] **Phase 6B:** Daily arXiv Preprint Radar (`backend/agents/arxiv_radar/`), FTS5 local PDF RAG (`preprint_chunks_fts`), 5-bullet morning briefing, 48-hour grounded outreach bridge (`focus_paper_ids`), `daily_arxiv_preprint_radar` cron (`06:45`), and `ResearchRadar.tsx` HUD.
+- [x] **Phase 6C:** Hands-Free Voice HUD (`backend/voice/stt.py`, `tts.py`, `intent_router.py`), non-bypassable execution-blocking safety regex, Telegram voice memos (`sendAudio` MP3 replies + tappable cards), and `JarvisVoiceBar.tsx`.
+- [x] **Phase 6D:** Reply-Triggered Interview & Lab-Meeting Prep Dossiers (`backend/agents/prep_dossier/`), strict citation grounding on `key_papers_breakdown`, stage-only `calendar_create` prep blocks (1 block default, 2 blocks `>=36h`), fail-closed Telegram alerts, and `PrepDossiers.tsx` HUD.
+- [x] **Phase 6E:** Self-Evolving `SKILL.md` Diff Loop (`backend/hermes_core/skill_evolver.py`) with Immutable Safety-Clause Guardrail & backups/rollbacks, hardened Docker Playwright Sandbox (`docker/playwright-sandbox/`, `sandbox_runner.py`), DOM prompt-injection sanitizer, 12 stage-only MCP tools, and Approvals diff viewer + Settings panel.

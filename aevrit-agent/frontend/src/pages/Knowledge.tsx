@@ -1,5 +1,5 @@
 /** Personal Knowledge Base & Grounded RAG Workspace (Phase 11). */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Banner,
   Button,
@@ -120,6 +120,7 @@ export default function Knowledge() {
   // Preview inspector
   const [previewDoc, setPreviewDoc] = useState<KnowledgeDocument | null>(null)
   const [previewChunks, setPreviewChunks] = useState<KnowledgeChunkPreview[]>([])
+  const previewRef = useRef<HTMLDivElement>(null)
   const [vaultAudit, setVaultAudit] = useState<{ dpapi_available?: boolean; allow_cloud_processing?: boolean; pipelines_enforced?: string[] } | null>(null)
 
   const loadAll = useCallback(async () => {
@@ -211,7 +212,11 @@ export default function Knowledge() {
     }
   }
 
-  const handlePreview = async (doc: KnowledgeDocument) => {
+  useEffect(() => {
+    if (previewDoc) previewRef.current?.focus()
+  }, [previewDoc])
+
+  const handlePreview = async (doc: Pick<KnowledgeDocument, 'id'>) => {
     try {
       const res = await fetch(`/api/knowledge/documents/${doc.id}`)
       const data = await res.json()
@@ -276,13 +281,13 @@ export default function Knowledge() {
     <div className="space-y-6">
       <PageHeader
         title="Knowledge Base"
-        subtitle="Local-first incremental indexing (SQLite FTS5 + 128-dim hybrid vector retrieval) with verifiable citations."
+        subtitle="Local indexing with SQLite full-text search and hashed subword matching, with source citations."
         actions={
           stats ? (
             <div className="flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
               <StatusBadge tone="accent">{stats.documents} docs</StatusBadge>
               <StatusBadge tone="neutral">{stats.chunks} chunks</StatusBadge>
-              <StatusBadge tone="neutral">FTS5 + Vector</StatusBadge>
+              <StatusBadge tone="neutral">FTS5 + hashed matching</StatusBadge>
             </div>
           ) : null
         }
@@ -350,6 +355,7 @@ export default function Knowledge() {
                       </div>
                       <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">{c.file_path}</div>
                       <div className="text-[var(--text-secondary)] line-clamp-3">{c.snippet}</div>
+                      <button type="button" onClick={() => void handlePreview({ id: c.doc_id })} className="text-[var(--accent-cyan)] hover:underline">Inspect source</button>
                     </div>
                   ))}
                 </div>
@@ -520,7 +526,7 @@ export default function Knowledge() {
           )}
 
           {previewDoc && (
-            <div className="border-t border-[var(--border-subtle)] p-4 bg-[var(--surface-base)] space-y-2">
+            <div ref={previewRef} tabIndex={-1} aria-label="Knowledge document preview" className="border-t border-[var(--border-subtle)] p-4 bg-[var(--surface-base)] space-y-2">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-mono text-[var(--accent-cyan)]">
                   PREVIEW: {previewDoc.title} ({previewChunks.length} chunks)

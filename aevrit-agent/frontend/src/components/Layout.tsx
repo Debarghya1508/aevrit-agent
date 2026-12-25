@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { motion } from 'framer-motion'
 import { api, type FlowJob, type GmailStatus } from '../lib/api'
 import { useUI } from '../lib/uiStore'
-import { AevritMark } from './ui'
+import { AevritMark, Kbd, Tooltip } from './ui'
 import { IntelligenceCoreEmblem } from './IntelligenceCore'
+import { AmbientField } from './motion'
 import {
   Bell,
   BookOpen,
@@ -13,11 +15,14 @@ import {
   Clock,
   Cpu,
   Database,
+  FileText,
   Globe,
+  GraduationCap,
   Inbox,
   Kanban,
   LayoutDashboard,
   ListChecks,
+  Lock,
   Mail,
   Maximize2,
   Menu,
@@ -25,9 +30,11 @@ import {
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
+  Radar,
   Search,
   Settings as SettingsIcon,
   Shield,
+  ShieldCheck,
   Sliders,
   Users,
   Workflow,
@@ -47,6 +54,7 @@ export const NAV_GROUPS = [
     label: 'Intelligence',
     items: [
       { id: 'agents', label: 'Agents', icon: Cpu },
+      { id: 'sentinel', label: 'Sentinel', icon: Shield },
       { id: 'memory', label: 'Memory', icon: Brain },
       { id: 'knowledge', label: 'Knowledge', icon: Database },
       { id: 'skills', label: 'Skills', icon: BookOpen },
@@ -65,6 +73,9 @@ export const NAV_GROUPS = [
     items: [
       { id: 'career', label: 'Career Intelligence', icon: Briefcase },
       { id: 'kanban', label: 'Application Pipeline', icon: Kanban },
+      { id: 'professors', label: 'Professor CRM', icon: GraduationCap },
+      { id: 'radar', label: 'Research Radar', icon: Radar },
+      { id: 'dossiers', label: 'Prep Dossiers', icon: FileText },
       { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
     ],
   },
@@ -86,7 +97,7 @@ export const NAV_GROUPS = [
   },
 ] as const
 
-export type PageId = (typeof NAV_GROUPS)[number]['items'][number]['id']
+export type PageId = (typeof NAV_GROUPS)[number]['items'][number]['id'] | 'nexus'
 
 interface HealthStatus {
   ok: boolean
@@ -148,8 +159,13 @@ export default function Layout({
   useEffect(() => {
     void refreshNotifications()
   }, [])
+
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [jobsSummary, setJobsSummary] = useState<{ active: number; total: number } | null>(null)
+  const [dryRunMode, setDryRunMode] = useState<boolean | null>(null)
+  const [approvalStatus, setApprovalStatus] = useState<
+    { state: 'locked' } | { state: 'ok'; count: number } | { state: 'unknown' }
+  >({ state: 'unknown' })
   const [mobileOpen, setMobileOpen] = useState(false)
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -161,6 +177,43 @@ export default function Layout({
     }, 30000)
     return () => clearInterval(id)
   }, [])
+
+  // Lightweight Heartbeat Dock poll (25s) with graceful 401 handling
+  useEffect(() => {
+    let active = true
+    const pollHeartbeat = async () => {
+      try {
+        const cfgRes = await fetch('/api/config/runtime')
+        if (active && cfgRes.ok) {
+          const cfg = await cfgRes.json()
+          setDryRunMode(Boolean(cfg.dry_run))
+        }
+      } catch {
+        // ignore offline
+      }
+      try {
+        const appRes = await fetch('/api/approvals?status=pending')
+        if (!active) return
+        if (appRes.status === 401) {
+          setApprovalStatus({ state: 'locked' })
+        } else if (appRes.ok) {
+          const data = await appRes.json()
+          const list = Array.isArray(data?.approvals) ? data.approvals : []
+          setApprovalStatus({ state: 'ok', count: list.length })
+        }
+      } catch {
+        // ignore offline
+      }
+    }
+    void pollHeartbeat()
+    const id = window.setInterval(() => {
+      if (!document.hidden) void pollHeartbeat()
+    }, 25000)
+    return () => {
+      active = false
+      window.clearInterval(id)
+    }
+  }, [page])
 
   useEffect(() => {
     let active = true
@@ -208,7 +261,7 @@ export default function Layout({
   ).find((i) => i.id === page)
 
   const renderSidebar = (collapsed: boolean) => (
-    <div className="flex h-full flex-col bg-[#090D13] px-2.5 py-3.5">
+    <div className="flex h-full flex-col bg-[var(--obs-nav)] px-2.5 py-3.5">
       {/* Brand + Collapse Toggle */}
       <div className={`mb-5 flex items-center ${collapsed ? 'justify-center' : 'justify-between px-1.5'}`}>
         <button
@@ -220,10 +273,10 @@ export default function Layout({
           <AevritMark size={24} />
           {!collapsed && (
             <div>
-              <div className="font-display text-xs font-semibold tracking-[0.2em] text-[#F0F4F8]">
+              <div className="font-display text-xs font-semibold tracking-[0.2em] text-[var(--obs-text)]">
                 AEVRIT
               </div>
-              <div className="text-[10px] tracking-[0.06em] text-[#647182]">OBSIDIAN OS</div>
+              <div className="text-[10px] tracking-[0.06em] text-[var(--obs-text-muted)]">OBSIDIAN OS</div>
             </div>
           )}
         </button>
@@ -231,7 +284,7 @@ export default function Layout({
           <button
             type="button"
             onClick={toggleSidebar}
-            className="hidden rounded p-1 text-[#647182] hover:bg-[#151D27] hover:text-[#F0F4F8] lg:inline-flex cursor-pointer"
+            className="hidden rounded p-1 text-[var(--obs-text-muted)] hover:bg-[var(--obs-interactive)] hover:text-[var(--obs-text)] lg:inline-flex cursor-pointer"
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
           >
@@ -241,7 +294,7 @@ export default function Layout({
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="rounded p-1 text-[#A0AAB8] hover:bg-[#151D27] hover:text-[#F0F4F8] lg:hidden"
+          className={`rounded p-1 text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)] hover:text-[var(--obs-text)] ${focusMode ? '' : 'lg:hidden'}`}
           aria-label="Close navigation"
         >
           <X size={16} />
@@ -252,7 +305,7 @@ export default function Layout({
         <button
           type="button"
           onClick={toggleSidebar}
-          className="mb-3 hidden self-center rounded p-1.5 text-[#647182] hover:bg-[#151D27] hover:text-[#F0F4F8] lg:inline-flex cursor-pointer"
+          className="mb-3 hidden self-center rounded p-1.5 text-[var(--obs-text-muted)] hover:bg-[var(--obs-interactive)] hover:text-[var(--obs-text)] lg:inline-flex cursor-pointer"
           aria-label="Expand sidebar"
           title="Expand sidebar"
         >
@@ -261,11 +314,11 @@ export default function Layout({
       )}
 
       {/* Workspace Navigation */}
-      <nav aria-label="Primary navigation" className="flex-1 space-y-4 overflow-y-auto">
+      <nav aria-label="Primary navigation" className="obs-primary-nav flex-1 space-y-3 overflow-y-auto">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             {!collapsed && (
-              <div className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#647182]">
+              <div className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--obs-text-muted)]">
                 {group.label}
               </div>
             )}
@@ -278,26 +331,35 @@ export default function Layout({
                     type="button"
                     onClick={() => selectPage(id)}
                     aria-current={active ? 'page' : undefined}
+                    aria-label={label}
                     title={collapsed ? label : undefined}
                     className={`relative flex w-full items-center ${
                       collapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-1.5'
-                    } rounded text-xs transition-colors duration-150 cursor-pointer ${
+                    } rounded-lg text-xs transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-[#10151D] text-[#F0F4F8] font-medium'
-                        : 'text-[#A0AAB8] hover:bg-[#10151D]/60 hover:text-[#F0F4F8]'
+                        ? 'text-[var(--obs-text)] font-medium'
+                        : 'text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]/50 hover:text-[var(--obs-text)]'
                     }`}
                   >
                     {active && (
+                      <motion.span
+                        layoutId="sidebar-nav-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-lg border border-[var(--obs-cyan)]/22 bg-gradient-to-r from-[var(--obs-cyan-soft)] to-[var(--obs-cool-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {active && (
                       <span
-                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[#00BFFF]"
+                        className="absolute left-0 top-1.5 bottom-1.5 z-10 w-[2px] rounded-r bg-[var(--obs-cyan)] shadow-[0_0_8px_var(--obs-cyan)]"
                         aria-hidden="true"
                       />
                     )}
                     <Icon
                       size={15}
-                      className={active ? 'text-[#71DFFF] shrink-0' : 'text-[#647182] shrink-0'}
+                      className={`relative z-10 ${active ? 'text-[var(--obs-cyan)] shrink-0' : 'text-[var(--obs-text-muted)] shrink-0'}`}
                     />
-                    {!collapsed && <span className="truncate">{label}</span>}
+                    {!collapsed && <span className="relative z-10 truncate">{label}</span>}
                   </button>
                 )
               })}
@@ -305,21 +367,33 @@ export default function Layout({
           </div>
         ))}
       </nav>
+
+      {!collapsed && (
+        <div className="mt-auto pt-4 border-t border-[var(--obs-line-subtle)]">
+          <div className="flex items-center gap-2 text-[11px] text-[var(--obs-text-muted)]">
+            <Kbd>Ctrl+K</Kbd>
+            <span>Command Palette</span>
+          </div>
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--obs-text-muted)]">
+            <Kbd>Ctrl+/</Kbd>
+            <span>Shortcuts</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 
   return (
     <div
-      className={`flex h-full w-full overflow-hidden bg-[#050609] text-[#F0F4F8] ${
-        density === 'compact' ? 'density-compact' : ''
-      }`}
+      className={`flex h-full w-full overflow-hidden bg-transparent text-[var(--obs-text)] ${density === 'compact' ? 'density-compact' : ''}`}
     >
+      {/* Animated Background Canvas */}
+      <div className="bg-canvas fixed inset-0 -z-10" aria-hidden="true" />
+      <AmbientField disabled={lowPowerCore} />
       {/* Desktop collapsible rail */}
       {!focusMode && (
         <aside
-          className={`hidden shrink-0 border-r border-slate-200/8 transition-[width] duration-200 lg:block ${
-            sidebarCollapsed ? 'w-14' : 'w-54'
-          }`}
+          className={`hidden shrink-0 border-r border-[var(--obs-line-subtle)] transition-[width] duration-200 lg:block ${sidebarCollapsed ? 'w-16' : 'w-60'}`}
         >
           {renderSidebar(sidebarCollapsed)}
         </aside>
@@ -327,13 +401,13 @@ export default function Layout({
 
       {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className={`fixed inset-0 z-50 flex ${focusMode ? '' : 'lg:hidden'}`}>
           <div
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 h-full w-60 border-r border-slate-200/12 shadow-2xl">
+          <aside className="relative z-10 h-full w-60 border-r border-[var(--obs-line)] shadow-[var(--obs-shadow-xl)]">
             {renderSidebar(false)}
           </aside>
         </div>
@@ -342,72 +416,75 @@ export default function Layout({
       {/* Main Operating Environment */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Utility Bar */}
-        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-slate-200/8 bg-[#080B10]/90 px-4 sm:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--obs-line-subtle)] bg-[var(--obs-canvas-2)]/90 px-4 sm:px-6 backdrop-blur-sm glass">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded border border-slate-200/12 bg-[#10151D] px-2 py-1 text-xs text-[#F0F4F8] hover:bg-[#151D27] lg:hidden cursor-pointer"
+              className={`inline-flex items-center gap-1.5 rounded border border-[var(--obs-line)] bg-[var(--obs-interactive)] px-2 py-1 text-xs text-[var(--obs-text)] hover:bg-[var(--obs-hover)] cursor-pointer ${focusMode ? '' : 'lg:hidden'}`}
               aria-label="Open navigation"
+              aria-expanded={mobileOpen}
             >
               <Menu size={14} />
               <span>Menu</span>
             </button>
             <div className="flex items-center gap-2 text-xs min-w-0">
               <IntelligenceCoreEmblem size={16} state={coreState} />
-              <span className="font-mono-tech uppercase tracking-[0.12em] text-[#647182] hidden sm:inline">
+              <span className="font-mono-tech uppercase tracking-[0.12em] text-[var(--obs-text-muted)] hidden sm:inline">
                 AEVRIT
               </span>
-              <span className="text-[#647182] hidden sm:inline">/</span>
-              <span className="truncate font-medium text-[#F0F4F8]">
+              <span className="text-[var(--obs-text-muted)] hidden sm:inline">/</span>
+              <span className="truncate font-medium text-[var(--obs-text)]">
                 {currentItem?.label || 'Studio'}
               </span>
             </div>
           </div>
 
           {/* Center Global Command Search */}
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="hidden sm:flex w-full max-w-xs items-center justify-between gap-2 rounded border border-slate-200/12 bg-[#050609] px-3 py-1 text-xs text-[#647182] hover:border-[#71DFFF]/40 hover:text-[#A0AAB8] transition-colors cursor-pointer"
-            aria-label="Open command palette (Ctrl+K)"
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Search size={12} />
-              <span>Search or invoke command…</span>
-            </span>
-            <kbd className="rounded border border-slate-200/12 bg-[#090D13] px-1.5 py-0.5 font-mono-tech text-[10px] text-[#A0AAB8]">
-              Ctrl+K
-            </kbd>
-          </button>
+          <Tooltip content="Open Command Palette" position="bottom">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden sm:flex w-full max-w-xs items-center justify-between gap-2 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-3 py-1 text-xs text-[var(--obs-text-muted)] hover:border-[var(--obs-cyan)]/40 hover:text-[var(--obs-text-secondary)] transition-colors cursor-pointer glow-border"
+              aria-label="Open command palette (Ctrl+K)"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search size={12} />
+                <span>Search or invoke command…</span>
+              </span>
+              <Kbd>Ctrl+K</Kbd>
+            </button>
+          </Tooltip>
 
           {/* Right Utility Controls */}
           <div className="relative flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !notifOpen
-                setNotifOpen(next)
-                if (next) void refreshNotifications()
-              }}
-              title="Proactive Notifications"
-              aria-label="Open notifications"
-              className={`relative rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                notifOpen
-                  ? 'border-[#71DFFF]/40 bg-[#10151D] text-[#71DFFF]'
-                  : 'border-slate-200/10 bg-transparent text-[#A0AAB8] hover:text-[#F0F4F8]'
-              }`}
-            >
-              <Bell size={12} />
-              {unreadCount > 0 && (
-                <span className="ml-1 font-mono-tech text-[10px] text-[#71DFFF]">{unreadCount}</span>
-              )}
-            </button>
+            <Tooltip content={notifOpen ? 'Close notifications' : 'Open notifications'} position="bottom">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !notifOpen
+                  setNotifOpen(next)
+                  if (next) void refreshNotifications()
+                }}
+                title="Proactive Notifications"
+                aria-label="Open notifications"
+                className={`relative rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer glow-border ${
+                  notifOpen
+                    ? 'border-[var(--obs-cyan)]/40 bg-[var(--obs-interactive)] text-[var(--obs-cyan)]'
+                    : 'border-[var(--obs-line)] bg-transparent text-[var(--obs-text-secondary)] hover:text-[var(--obs-text)]'
+                }`}
+              >
+                <Bell size={12} />
+                {unreadCount > 0 && (
+                  <span className="ml-1 font-mono-tech text-[10px] text-[var(--obs-cyan)]">{unreadCount}</span>
+                )}
+              </button>
+            </Tooltip>
 
             {notifOpen && (
-              <div className="absolute right-0 top-9 z-50 w-80 sm:w-96 rounded border border-slate-200/15 bg-[#090D13] shadow-2xl">
-                <div className="flex items-center justify-between border-b border-slate-200/10 px-3 py-2">
-                  <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#F0F4F8]">
+              <div className="absolute right-0 top-9 z-50 w-80 sm:w-96 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-nav)] shadow-[var(--obs-shadow-xl)] animate-fade-in glass">
+                <div className="flex items-center justify-between border-b border-[var(--obs-line-subtle)] px-3 py-2">
+                  <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[var(--obs-text)]">
                     Notifications ({unreadCount} unread)
                   </span>
                   <div className="flex items-center gap-2">
@@ -417,33 +494,33 @@ export default function Layout({
                         await fetch('/api/notifications/scan', { method: 'POST' })
                         await refreshNotifications()
                       }}
-                      className="font-mono-tech text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                      className="font-mono-tech text-[10px] text-[var(--obs-cyan)] hover:underline cursor-pointer"
                     >
                       Scan
                     </button>
                     <button
                       type="button"
                       onClick={() => setNotifOpen(false)}
-                      className="text-[#647182] hover:text-[#F0F4F8] cursor-pointer"
+                      className="text-[var(--obs-text-muted)] hover:text-[var(--obs-text)] cursor-pointer"
                       aria-label="Close notifications"
                     >
                       <X size={13} />
                     </button>
                   </div>
                 </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/8">
+                <div className="max-h-80 overflow-y-auto divide-y divide-[var(--obs-line-subtle)]">
                   {notifications.length === 0 ? (
-                    <div className="p-4 text-xs text-[#647182]">No active notifications.</div>
+                    <div className="p-4 text-xs text-[var(--obs-text-muted)]">No active notifications.</div>
                   ) : (
                     notifications.map((n) => (
                       <div key={n.id} className={`p-3 space-y-1 ${n.is_read ? 'opacity-65' : ''}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#F0F4F8] truncate">{n.title}</span>
-                          <span className="font-mono-tech text-[10px] uppercase text-[#71DFFF] shrink-0">
+                          <span className="text-xs font-medium text-[var(--obs-text)] truncate">{n.title}</span>
+                          <span className="font-mono-tech text-[10px] uppercase text-[var(--obs-cyan)] shrink-0">
                             {n.priority}
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#A0AAB8] leading-snug">{n.body}</p>
+                        <p className="text-[11px] text-[var(--obs-text-secondary)] leading-snug">{n.body}</p>
                         <div className="flex items-center justify-between pt-1">
                           {n.deep_link ? (
                             <button
@@ -452,14 +529,14 @@ export default function Layout({
                                 setPage(n.deep_link as PageId)
                                 setNotifOpen(false)
                               }}
-                              className="font-mono-tech text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                              className="font-mono-tech text-[10px] text-[var(--obs-cyan)] hover:underline cursor-pointer"
                             >
                               Open {n.deep_link}
                             </button>
                           ) : (
                             <span />
                           )}
-                          <div className="flex items-center gap-2 text-[#647182]">
+                          <div className="flex items-center gap-2 text-[var(--obs-text-muted)]">
                             {!n.is_read && (
                               <button
                                 type="button"
@@ -468,7 +545,7 @@ export default function Layout({
                                   await fetch(`/api/notifications/${n.id}/read`, { method: 'POST' })
                                   await refreshNotifications()
                                 }}
-                                className="hover:text-[#71DFFF] cursor-pointer"
+                                className="hover:text-[var(--obs-cyan)] cursor-pointer"
                               >
                                 <Check size={12} />
                               </button>
@@ -484,7 +561,7 @@ export default function Layout({
                                 })
                                 await refreshNotifications()
                               }}
-                              className="hover:text-[#F2BC68] cursor-pointer"
+                              className="hover:text-[var(--obs-warn)] cursor-pointer"
                             >
                               <Clock size={12} />
                             </button>
@@ -495,7 +572,7 @@ export default function Layout({
                                 await fetch(`/api/notifications/${n.id}/dismiss`, { method: 'POST' })
                                 await refreshNotifications()
                               }}
-                              className="hover:text-[#FF646E] cursor-pointer"
+                              className="hover:text-[var(--obs-critical)] cursor-pointer"
                             >
                               <X size={12} />
                             </button>
@@ -507,83 +584,138 @@ export default function Layout({
                 </div>
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="rounded border border-slate-200/12 bg-[#10151D] p-1.5 text-[#A0AAB8] hover:text-[#F0F4F8] sm:hidden cursor-pointer"
-              aria-label="Open command palette"
-            >
-              <Search size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLowPowerCore(!lowPowerCore)}
-              title={lowPowerCore ? 'Low-power core: ON (static)' : 'Low-power core: OFF'}
-              aria-label="Toggle low-power core mode"
-              className={`rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                lowPowerCore
-                  ? 'border-[#71DFFF]/40 bg-[#10151D] text-[#71DFFF]'
-                  : 'border-slate-200/10 bg-transparent text-[#647182] hover:text-[#A0AAB8]'
-              }`}
-            >
-              <Zap size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDensity(density === 'comfortable' ? 'compact' : 'comfortable')}
-              title={`Density: ${density}`}
-              aria-label="Toggle UI density"
-              className="hidden sm:inline-flex rounded border border-slate-200/10 px-2 py-1 font-mono-tech text-[10px] uppercase text-[#A0AAB8] hover:border-slate-200/20 hover:text-[#F0F4F8] cursor-pointer"
-            >
-              {density === 'compact' ? 'CMP' : 'STD'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFocusMode(!focusMode)}
-              title={focusMode ? 'Exit Focus Mode' : 'Focus Mode'}
-              aria-label="Toggle focus mode"
-              className={`hidden lg:inline-flex rounded border p-1.5 transition-colors cursor-pointer ${
-                focusMode
-                  ? 'border-[#71DFFF]/40 bg-[#10151D] text-[#71DFFF]'
-                  : 'border-slate-200/10 text-[#647182] hover:text-[#A0AAB8]'
-              }`}
-            >
-              {focusMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-            </button>
+
+            <Tooltip content="Open Command Palette" position="bottom">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="rounded border border-[var(--obs-line)] bg-[var(--obs-interactive)] p-1.5 text-[var(--obs-text-secondary)] hover:text-[var(--obs-text)] sm:hidden cursor-pointer"
+                aria-label="Open command palette"
+              >
+                <Search size={13} />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={lowPowerCore ? 'Low-power core: ON (static)' : 'Low-power core: OFF'} position="bottom">
+              <button
+                type="button"
+                onClick={() => setLowPowerCore(!lowPowerCore)}
+                title={lowPowerCore ? 'Low-power core: ON (static)' : 'Low-power core: OFF'}
+                aria-label="Toggle low-power core mode"
+                className={`rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer glow-border ${
+                  lowPowerCore
+                    ? 'border-[var(--obs-cyan)]/40 bg-[var(--obs-interactive)] text-[var(--obs-cyan)]'
+                    : 'border-[var(--obs-line)] bg-transparent text-[var(--obs-text-muted)] hover:text-[var(--obs-text-secondary)]'
+                }`}
+              >
+                <Zap size={12} />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={`Density: ${density}`} position="bottom">
+              <button
+                type="button"
+                onClick={() => setDensity(density === 'comfortable' ? 'compact' : 'comfortable')}
+                title={`Density: ${density}`}
+                aria-label="Toggle UI density"
+                className="hidden sm:inline-flex rounded border border-[var(--obs-line)] px-2 py-1 font-mono-tech text-[10px] uppercase text-[var(--obs-text-secondary)] hover:border-[var(--obs-line-strong)] hover:text-[var(--obs-text)] cursor-pointer"
+              >
+                {density === 'compact' ? 'CMP' : 'STD'}
+              </button>
+            </Tooltip>
+
+            <Tooltip content={focusMode ? 'Exit Focus Mode' : 'Focus Mode'} position="bottom">
+              <button
+                type="button"
+                onClick={() => setFocusMode(!focusMode)}
+                title={focusMode ? 'Exit Focus Mode' : 'Focus Mode'}
+                aria-label="Toggle focus mode"
+                className={`hidden lg:inline-flex rounded border p-1.5 transition-colors cursor-pointer glow-border ${
+                  focusMode
+                    ? 'border-[var(--obs-cyan)]/40 bg-[var(--obs-interactive)] text-[var(--obs-cyan)]'
+                    : 'border-[var(--obs-line)] text-[var(--obs-text-muted)] hover:text-[var(--obs-text-secondary)]'
+                }`}
+              >
+                {focusMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              </button>
+            </Tooltip>
           </div>
         </header>
 
         {/* Scrollable Workspace Content */}
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-7 lg:px-9 lg:py-7">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main data-page={page} className="obs-main flex-1 overflow-y-auto px-4 py-6 sm:px-7 lg:px-9 lg:py-7">
+          <div className="obs-workspace">{children}</div>
         </main>
 
-        {/* Bottom System Strip */}
-        <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-slate-200/8 bg-[#050609] px-4 text-[11px] text-[#647182] sm:px-6">
-          <div className="flex items-center gap-4 min-w-0">
+        {/* Bottom System Heartbeat Dock */}
+        <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-[var(--obs-line)] glass px-4 text-[11px] text-[var(--obs-text-muted)] sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
             <span className="flex items-center gap-1.5 shrink-0">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  health?.ok ? 'bg-[#54D6A0]' : health ? 'bg-[#FF646E]' : 'bg-[#647182]'
+                className={`h-1.5 w-1.5 rounded-full animate-pulse-soft ${
+                  health?.ok ? 'bg-[var(--obs-ok)] shadow-[0_0_8px_var(--obs-ok)]' : health ? 'bg-[var(--obs-critical)]' : 'bg-[var(--obs-text-muted)]'
                 }`}
                 aria-hidden="true"
               />
-              <span className="font-mono-tech">
+              <span className="font-mono-tech text-[var(--obs-text-secondary)]">
                 {health?.ok ? `AEVRIT v${health.version}` : health ? 'OFFLINE' : 'CONNECTING'}
               </span>
             </span>
-            <span className="hidden truncate sm:inline">
-              Gmail: {gmail?.connected ? gmail.email || 'connected' : 'disconnected'}
+
+            {dryRunMode !== null && (
+              <button
+                type="button"
+                onClick={() => selectPage('settings')}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono-tech text-[10px] font-semibold tracking-wider cursor-pointer transition-opacity hover:opacity-90 ${
+                  dryRunMode
+                    ? 'border-[var(--obs-warn)]/40 bg-[var(--obs-warn-soft)] text-[var(--obs-warn)]'
+                    : 'border-[var(--obs-critical)]/45 bg-[var(--obs-critical-soft)] text-[var(--obs-critical)]'
+                }`}
+                title="Click to inspect safety settings"
+              >
+                <ShieldCheck size={10} />
+                {dryRunMode ? 'DRY_RUN' : 'LIVE'}
+              </button>
+            )}
+
+            {approvalStatus.state === 'locked' && (
+              <button
+                type="button"
+                onClick={() => selectPage('approvals')}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--obs-warn)]/40 bg-[var(--obs-warn-soft)] px-2 py-0.5 font-mono-tech text-[10px] font-medium text-[var(--obs-warn)] hover:bg-[var(--obs-warn)]/20 cursor-pointer"
+                title="Human review session is locked — click to unlock in Approval Centre"
+              >
+                <Lock size={10} />
+                Session Locked
+              </button>
+            )}
+
+            {approvalStatus.state === 'ok' && (
+              <button
+                type="button"
+                onClick={() => selectPage('approvals')}
+                className={`hidden sm:inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono-tech text-[10px] tabular-nums cursor-pointer ${
+                  approvalStatus.count > 0
+                    ? 'border-[var(--obs-cyan)]/35 bg-[var(--obs-cyan-soft)] text-[var(--obs-cyan)]'
+                    : 'border-[var(--obs-line)] text-[var(--obs-text-muted)]'
+                }`}
+              >
+                Approvals: {approvalStatus.count}
+              </button>
+            )}
+
+            <span className="hidden truncate md:inline">
+              Gmail: {gmail ? (gmail.connected ? gmail.email || 'connected' : 'disconnected') : 'unavailable'}
             </span>
             {jobsSummary && (
-              <span className="hidden font-mono-tech md:inline tabular-nums">
+              <span className="hidden font-mono-tech lg:inline tabular-nums">
                 Flow: {jobsSummary.active}/{jobsSummary.total}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-4 shrink-0 font-mono-tech">
-            <span className="hidden sm:inline text-[#54D6A0]/80">PRIVACY: LOCAL · SENDS GATED</span>
-            <span className="tabular-nums text-[#A0AAB8]">{clock}</span>
+          <div className="flex items-center gap-3 shrink-0 font-mono-tech">
+            <span className="hidden sm:inline text-[var(--obs-ok)]/85">REVIEW EXTERNAL ACTIONS</span>
+            <span className="tabular-nums text-[var(--obs-text-secondary)]">{clock}</span>
           </div>
         </footer>
       </div>

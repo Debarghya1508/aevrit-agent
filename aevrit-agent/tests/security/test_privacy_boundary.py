@@ -183,9 +183,9 @@ class TestPrivacyBoundaryAfterFix:
     """Tests that verify the privacy middleware fix works.
     
     These tests verify that when allow_cloud_processing=False:
-    - Private Gmail data is redacted/replaced with synthetic fixtures
+    - Private Gmail tools fail closed with an honest privacy_blocked error
     - Attachments are blocked entirely
-    - Synthetic fixtures are returned for development
+    - No fabricated fixtures are ever returned (removed under no-synthetic-data policy)
     """
     
     def test_gmail_get_message_body_redacted_when_cloud_disabled(self, mock_gmail_message):
@@ -205,12 +205,12 @@ class TestPrivacyBoundaryAfterFix:
             }
         }
         
-        # When cloud processing is disabled (default), filter should return synthetic
+        # When cloud processing is disabled (default), filter must fail closed honestly
         filtered = filter_tool_result("gmail_get_message", mock_result)
-        
-        assert filtered["ok"] is True
-        assert "SSN" not in filtered["result"]["body"]
-        assert "SYNTHETIC" in filtered["result"]["body"]
+
+        assert filtered["ok"] is False
+        assert filtered["error"] == "privacy_blocked"
+        assert "SSN" not in str(filtered)
 
     def test_gmail_get_thread_blocked_when_cloud_disabled(self):
         """PRIVATE tools return synthetic fixtures for threads."""
@@ -225,9 +225,10 @@ class TestPrivacyBoundaryAfterFix:
         }
         
         filtered = filter_tool_result("gmail_get_thread", mock_result)
-        
-        assert filtered["ok"] is True
-        assert all("SSN" not in str(msg.get("body", "")) for msg in filtered["result"])
+
+        assert filtered["ok"] is False
+        assert filtered["error"] == "privacy_blocked"
+        assert "SSN" not in str(filtered)
 
     def test_gmail_get_attachment_blocked_when_cloud_disabled(self, mock_attachment):
         """RESTRICTED tools (attachments) are blocked when cloud processing is disabled."""
@@ -252,25 +253,16 @@ class TestPrivacyBoundaryAfterFix:
         assert filtered["ok"] is False
         assert filtered.get("error") == "privacy_blocked"
 
-    def test_synthetic_fixture_returned_for_development(self):
-        """Verify synthetic fixtures are returned for PRIVATE tools when cloud is disabled."""
-        from backend.core.privacy import _get_synthetic_for_tool
-        
-        # Test various PRIVATE tools return synthetic data
-        message_fixture = _get_synthetic_for_tool("gmail_get_message")
-        assert "SYNTHETIC" in message_fixture.get("body", "")
-        
-        thread_fixture = _get_synthetic_for_tool("gmail_get_thread")
-        assert len(thread_fixture) > 0
-        
-        summary_fixture = _get_synthetic_for_tool("gmail_summarize_inbox")
-        assert "INBOX" in str(summary_fixture.get("categories", {}))
-        
-        classify_fixture = _get_synthetic_for_tool("gmail_classify_messages")
-        assert "classified" in classify_fixture
-        
-        deadlines_fixture = _get_synthetic_for_tool("gmail_extract_deadlines")
-        assert "SYNTHETIC" in deadlines_fixture.get("note", "")
+    def test_private_tools_fail_closed_with_honest_error(self):
+        """PRIVATE tools return honest privacy_blocked (never fabricated fixtures)."""
+        from backend.core.privacy import filter_tool_result
+
+        for tool in ("gmail_get_message", "gmail_get_thread", "gmail_summarize_inbox",
+                     "gmail_classify_messages", "gmail_extract_deadlines"):
+            filtered = filter_tool_result(tool, {"ok": True, "result": {"body": "SSN 123-45-6789"}})
+            assert filtered["ok"] is False, tool
+            assert filtered["error"] == "privacy_blocked", tool
+            assert "SSN" not in str(filtered), tool
 
     def test_failed_private_tool_error_detail_withheld(self):
         """FAIL-CLOSED on errors: a failing PRIVATE tool must not leak its error detail.

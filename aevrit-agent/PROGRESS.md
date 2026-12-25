@@ -1,5 +1,37 @@
 # AEVRIT — Progress Tracker
 
+> The Command Centre brief now uses bounded source reads, honest provider states, source links, and refresh controls; live Gmail and Calendar states were checked with redacted evidence.
+
+> Calendar draft controls now disable the write action when the existing write gate is off; an isolated synthetic draft verified the disabled state.
+
+> Knowledge citations can open the existing document preview; an isolated synthetic browser check verified preview visibility and keyboard focus.
+
+> Gmail batch retrieval now uses the service-provided endpoint and exposes partial results rather than hiding successful messages.
+
+> Desktop reopening: a second launcher invocation now requests restoration of the existing window; isolated tests cover the single-instance path.
+
+> Desktop icon preservation: the launcher creates missing icon files without overwriting existing assets; isolated tests cover both cases.
+
+> NEXUS Knowledge vertical slice: synthetic browser verification covered local search, PRIME, Mission Board, disable denials and state after restart. Single-worker and same-user limitations remain; see `AEVRIT_NEXUS_KNOWLEDGE_QUALIFICATION.md`.
+
+> NEXUS reference checkpoint: Studio probed, discovered and invoked a fixed bundled stdio MCP echo against isolated synthetic data; general registry, MCP/plugin lifecycle and central agent/workflow authorization remain incomplete. See `AEVRIT_NEXUS_FINAL_QUALIFICATION.md`.
+
+> NEXUS operational follow-up: persistent state and disabled-tool enforcement for two built-ins, plus a narrow PRIME routine. MCP/plugin management and general execution remain open; see NEXUS qualification report.
+
+> NEXUS initial checkpoint adds two bounded read-only built-ins, a Studio test view, structural manifest validation and an isolated synthetic MCP SDK test. MCP/plugin management and agent integration remain incomplete; see [NEXUS report](AEVRIT_NEXUS_QUALIFICATION_REPORT.md).
+
+> Desktop follow-up: fixed launcher tray initialization; added synthetic tests for isolated context grants, deletion and expiration. Native capture, trusted agent transport, desktop actions and global shortcut remain open; see Sentinel qualification report.
+
+> SENTINEL intelligence checkpoint: synthetic screenshot OCR, local Ollama summary, date extraction and user-confirmed Knowledge save exercised in the isolated interface; native capture, protected context sessions, desktop actions and shortcut remain incomplete.
+
+> SENTINEL screenshot-import checkpoint: explicit image preview and local Windows OCR now prepare an unsent local chat draft. Screen capture and remaining requested capabilities remain incomplete; see the qualification report.
+
+> SENTINEL: isolated context primitives only, no capture or application integration. The stabilization browser blocker was resolved and a synthetic Career rendering regression fixed. See [qualification report](AEVRIT_SENTINEL_QUALIFICATION_REPORT.md) for remaining work and evidence.
+
+> Stabilization checkpoint: career result honesty, follow-up serialization, OAuth callback lifecycle and isolated Windows desktop tests addressed; see [stabilization report](AEVRIT_CODEX_STABILIZATION_REPORT.md) for evidence and outstanding browser qualification.
+
+> Codex handover baseline: see [AEVRIT_CODEX_HANDOVER_AUDIT.md](AEVRIT_CODEX_HANDOVER_AUDIT.md). The isolated suite recorded 181 passed, 2 sandbox-related desktop failures and 2 deselected; frontend build and lint passed. Existing user changes remain uncommitted. No new live qualification was performed.
+
 **Phase:** Phase 10 — Qualify Social Connections  
 **Date:** 2026-12-18  
 **Status:** ✅ Phase 10 Complete — WhatsApp webhook POST contract (signature + dedup) implemented & tested; IG/LinkedIn OAuth browser flow verified with mocks + loopback listener; **recommend connecting LinkedIn first**; sends & publishing stay disabled
@@ -175,3 +207,242 @@ Only platform needing **no paid service, no public HTTPS endpoint, and no app re
 
 ## Qualification Verdict
 - **Verdict B — Ready for a controlled demo with documented limitations.**
+
+- OBSIDIAN definitive frontend: new command composition, wider PRIME view, shared palette and responsive fixes. Desktop WebView bundle cache fixed; native window verified. Isolated regression 261 passed plus 6 desktop tests. See AEVRIT_DEFINITIVE_UI_QUALIFICATION.md.
+
+- Restored missing internship Calendar-draft workflow and scheduler registration; 266 isolated tests passed. Live brief and refresh rendered. Immediate production workflow run blocked by automatic review; live job completion remains unverified.
+
+- Restored Calendar event creation through account-bound Approval Centre review and the existing authorized local write policy. Google Calendar reports write scope and writes enabled. Isolated backend tests: 273 passed, 2 live-Hermes deselected; frontend build and lint passed with warnings.
+
+- Sentinel now discards analysis for edited context; Nexus Knowledge filters sensitivities before the FTS candidate cap. Isolated full suite: 274 passed, 2 deselected. See Sentinel and Nexus qualification reports.
+# Sentinel and Nexus follow-up (working tree)
+
+WhatsApp is retired from active product routes, Connect, the brief and communication overview; historical records remain untouched. The tested build is installed, and external writes for Gmail, Calendar and LinkedIn remain blocked pending approval qualification.
+
+- Added shared-SQLite admission coordination for the fixed Nexus dispatch paths and an isolated cross-process test. In-flight operations are not cancelled by disable.
+- Extended Sentinel temporary-context expiration to text entered without an image and rejected empty image files. Native capture and authenticated agent context remain unavailable.
+- Test configuration now overrides live cloud, Calendar policy, account credential and Calendar scope settings in addition to isolating databases and files. Qualification and deployment status are recorded separately.
+- Added the Studio Nexus `career.opportunities` local saved-record adapter, with bounded output and metadata-only activity; no account writes or model calls.
+- Forge can save and manually run one local Nexus Knowledge search, displaying actual sources and respecting tool disable and the existing fixed Knowledge permission. It cannot schedule this new step.
+- Hardened approval matching across accounts and explicit approval IDs, recorded uncertain provider outcomes, and blocked WhatsApp/LinkedIn routes that bypassed Approval Centre decisions. These changes are not yet deployed to the running backend.
+
+
+## Core integration and Voice checkpoint
+
+Installed the reviewed Agent Workspace local push-to-talk and optional Windows speech output in the desktop bundle. Final isolated backend regression: 281 passed, 2 deselected; frontend build and lint passed. Gmail, Calendar and LinkedIn read connectivity was checked; external writes remain disabled. Real microphone-to-speaker qualification and the desktop brief interaction remain outstanding. See AEVRIT_CORE_VOICE_QUALIFICATION.md.
+
+## Voice accuracy follow-up
+
+A real microphone test exposed poor accuracy in Windows dictation. A local Faster Whisper small.en path correctly transcribed the user's test phrase in a separate isolated desktop. The safe backend suite passed 282 tests, 2 deselected. See AEVRIT_VOICE_ACCURACY_REPORT.md for activation and verification limits.
+
+## Voice Studio interface
+
+Added a collapsible status-aware Voice Studio and a Command Centre entry point, inspired by OpenUltron while retaining explicit microphone activation and existing routing. Frontend build/lint and 41 targeted tests passed. See AEVRIT_OPENULTRON_INSPIRATION_REPORT.md.
+
+## Voice assistant qualification
+
+Installed Voice Studio with configured-engine status and opt-in spoken replies. The user confirmed recognition, audible response and stop in an isolated Windows desktop. Final backend suite: 289 passed, 2 deselected. See AEVRIT_VOICE_ASSISTANT_QUALIFICATION.md for privacy and limitations.
+
+## Voice automation development
+
+Built automatic recognition submission, spoken replies, exact workspace navigation and an end-of-speech pause detector. Earlier automatic submission and Calendar navigation were confirmed by the user in an isolated desktop; the final pause-detection build awaits a live check. See AEVRIT_VOICE_AUTOMATION_CHECKPOINT.md.
+
+## Voice automation verified
+
+The user confirmed pause-to-stop and automatic response in an isolated Windows desktop. The release frontend was installed with a rollback copy, and the normal desktop shows the new controls. Wake word and broad desktop control remain future work. See AEVRIT_VOICE_AUTOMATION_CHECKPOINT.md.
+
+## Voice conversation checkpoint
+
+Optional conversation mode resumes listening after local speech and stops when hidden or cancelled. The user verified two spoken turns in an isolated Windows window. Broader desktop assistance and wake word remain unimplemented; stopping voice does not cancel an already submitted agent request.
+Voice: exact spoken stop commands were verified in an isolated real-microphone session; the desktop bundle was updated. A wake-word detector and scoped desktop assistance remain outstanding.
+
+Desktop assistance: a five-minute native session can open LinkedIn or search Google by direct voice command; real microphone/browser search was verified in isolation.
+
+Desktop assistance now supports Calculator and Notepad; Calculator was verified by voice in isolation. The transcription-based wake phrase failed live recognition and remains uninstalled.
+
+Agent Workspace: explicit Knowledge search requests use the local Nexus Knowledge dispatcher and show bounded, untrusted source excerpts. Synthetic UI search succeeded; the spoken test misrecognized its query.
+
+Agent Workspace: explicit recent internship email requests now search Gmail read-only for the past 90 days and show bounded metadata and Gmail thread links. Verified with mocked Gmail; no message was sent.
+
+- Desktop assistance now offers a user-selected Windows file or folder chooser, with cancellation, session expiry, restricted file types and metadata-only activity. Native picker and cancellation were checked with synthetic items in an isolated desktop; spoken selection has automated coverage but awaits a real microphone check. Wake phrase work is deferred.
+
+
+- Voice Studio now presents a larger live-state core with direct conversation controls. Microphone device disconnection stops capture and reports the problem. OpenUltron-style unrestricted Pilot and voice identity remain unimplemented; wake phrase remains deferred.
+
+
+- Desktop assistance can summarize a user-selected UTF-8 text or Markdown file (up to 20 KB) with loopback Ollama; summaries are temporary, and activity records contain no file text. This is a scoped action, not general desktop Pilot. The same-user desktop bridge is not an independent identity boundary. General observation, interaction and consequential-action review remain outstanding.
+
+
+- Scoped Browser Pilot searches Bing in a separate temporary Edge profile and summarizes results with local Ollama. Arbitrary navigation and consequential browser actions remain blocked; see docs/BROWSER_PILOT_SCOPED_REPORT.md for evidence and limits.
+
+
+- Browser Pilot now summarizes bounded result snippets and displays evidence; a live typed desktop search and 17 focused tests passed. Source accuracy remains unverified.
+
+- Refined OBSIDIAN shell, command, conversation, voice and priority workspace surfaces; isolated responsive preview checked at four sizes. Desktop build installed; live-window verification depends on reopening the minimized app.
+
+- Calendar writing was explicitly enabled; LinkedIn post preparation and account-bound local review were added and activated. Provider execution was tested only with mocks. Local review sessions do not independently authenticate a human.
+
+- Agents now exclude demo-labelled opportunities, distinguish suggestions from created drafts, report partial failures, count verified skills correctly, and use local AI synthesis when cloud processing is disabled. Existing mission records remain preserved pending explicit classification.
+
+## JARVIS-Hermes Phase 1 (feat/jarvis-hermes)
+
+- Merged JARVIS-Hermes safety invariants into root `AGENTS.md`, added `AEVRIT_DRY_RUN=true` default (globally overriding legacy live-write flags), rate-limit/cooldown defaults, `config/models.yaml`, and `data/user_profile.yaml`.
+- Added additive `Approval` columns and new SQLite tables (`used_approval_nonces`, `approval_events`, `runtime_config`, `llm_usage_logs`, `professor_contacts` with `followup_due_at`/`last_thread_id`, `paper_sources`, `job_application_runs`) with idempotent migrations.
+- Upgraded `backend/security/approval_token.py` to UUID string IDs, SQLite-persisted nonces, and fail-closed HMAC key resolution (no hardcoded fallback).
+- Built `backend/llm_router/` (Hermes/Ollama, Gemini, OpenAI, failover, explicit cloud-block warnings, `LLMUsageLog` cost logging) and wired `backend/routing/router.py` as the single routing facade.
+- Verified with `pytest`: **327 passed, 2 skipped, 2 deselected** (including 10 new Phase 1 tests).
+
+## JARVIS-Hermes Phase 2 (feat/jarvis-hermes)
+
+- Verified `secrets/` and `data/` (covering `data/screenshots/`) are ignored in `aevrit-agent/.gitignore`.
+- Added persisted `RuntimeConfig` service (`backend/core/runtime_config.py`) and `GET/PATCH /api/config/runtime` endpoints; rejects `dry_run=false` (HTTP 400) if `AEVRIT_APPROVAL_HMAC_KEY` is not explicitly configured in env.
+- Added live safety guards (`backend/approvals/guards.py`: 30-day professor cooldown, daily outbound email/job caps, normalized duplicate job URL blocking, `PaperSource` citation grounding) and hard approval gate (`backend/approvals/executor.py`: `assert_executable_approval()` raising `PermissionError` on any violation).
+- Upgraded `backend/approvals/service.py` with expanded state machine, `ApprovalEvent` persistence + SSE/WS pub-sub, inline edit (`PATCH /api/approvals/{id}`, HTTP 409 on non-pending, clears stale token), atomic `Edit & Approve` (`BEGIN IMMEDIATE` transaction), `Reject + Teach Agent` memory writes tagged by `agent_type`, and `/api/models/usage`.
+- Upgraded Vite + React 19 HUD: split-pane `Approvals.tsx` (filters, badges, inline editor, `Edit & Approve`, `Reject + Teach Agent` modal, live SSE log stream, screenshot slot), new `ProfessorCRM.tsx` route/nav link, `Models.tsx` (router cost telemetry + cloud-disabled warning), and `Settings.tsx` (persistent `DRY_RUN` banner + live `RuntimeConfig` editor).
+- Verified full backend suite (`pytest -q`): **346 passed, 2 skipped, 2 deselected** (0 failed, including 19 new Phase 2 tests); frontend production build (`npm run build`): **passed (797 ms, 0 errors)**.
+
+## JARVIS-Hermes Phase 3 (feat/jarvis-hermes)
+
+- Added optional `AEVRIT_SEMANTIC_SCHOLAR_API_KEY` and `AEVRIT_OPENALEX_MAILTO` config fields in `backend/core/configuration.py` and `.env.example`.
+- Implemented Academic Discovery (`backend/agents/prof_outreach/discovery.py`): OpenAlex (polite `User-Agent` / `mailto`), Semantic Scholar (optional `x-api-key`, graceful HTTP `429` fallback to OpenAlex + arXiv), and arXiv Atom XML API. Stores faculty in `ProfessorContact` and verbatim API responses in `PaperSource.raw_response`. Never fabricates or guesses emails (extracts only explicitly published domain-aligned institutional emails; leaves missing emails `None` / `email_verified=False`).
+- Implemented Grounded Anti-Cliché Drafter (`backend/agents/prof_outreach/drafter.py`): selects 2–3 recent verified `PaperSource` rows, injects `professor_email` feedback rules from `backend/memory/store.py`, routes through `LLMRouter`, enforces `< 180` words, anti-cliché blocklist, citation grounding (`verify_grounded_citations`), max 1 automatic rewrite retry, `.tex` attachment rejection (`.pdf` only with missing-PDF warning), valid email check, and 30-day cooldown before staging an independent `Approval`.
+- Implemented Hard-Gated Gmail OAuth2 / `DRY_RUN` Executor (`backend/agents/prof_outreach/executor.py`): calls `assert_executable_approval(...)`, live `RuntimeConfig` daily cap/cooldown, and `verify_grounded_citations`; builds RFC 2822 MIME message and SHA-256 hashes PDF attachment. In `DRY_RUN=true`, logs headers/recipient/body/attachment metadata into `execution_result` and `ApprovalEvent` without dispatching. In `DRY_RUN=false`, dispatches via Gmail OAuth2 and updates `ProfessorContact` (`status="contacted"`, `last_contacted_at`, `cooldown_until`, `followup_due_at`, `last_thread_id`) without staging a premature `followup_email` Approval (deferred to Phase 5 reply-checked sweep).
+- Wired FastAPI routes in `backend/main.py`: `POST /api/prof-outreach/discover`, `GET /api/prof-outreach/professors`, `PATCH /api/prof-outreach/professors/{id}`, `GET /api/prof-outreach/professors/{id}/papers`, `POST /api/prof-outreach/draft`, `GET /api/prof-outreach/crm`, `GET/PUT /api/profile`, and delegated `professor_email` execution in `execute_approval()`.
+- Upgraded Vite + React 19 UI: live `ProfessorCRM.tsx` (discovery, verified paper inspection, manual email verification, `Stage Draft`, 30-day cooldown & follow-up due badges), YAML profile editor in `Settings.tsx` (`GET/PUT /api/profile`), and typed helpers (`api.put` + outreach types) in `lib/api.ts`.
+- Added 10 mocked unit tests (zero live network/emails): `tests/unit/test_prof_discovery_apis.py`, `tests/unit/test_prof_drafter_grounding.py`, `tests/unit/test_prof_executor_dryrun.py`.
+- Verified full backend suite (`pytest -q`): **356 passed, 2 skipped, 2 deselected, 27 warnings** (61.63s, 0 failed); frontend production build (`npm run build`): **passed (587 ms, 0 TypeScript/Vite errors)**.
+
+## JARVIS-Hermes Phase 4 (feat/jarvis-hermes)
+
+- Implemented Profile & Resume Loader (`backend/agents/job_hunter/profile_loader.py`): loads `data/user_profile.yaml` (`min_match_score` default 70, `ats_boards`, `rss_feeds`, `career_pages`), extracts text from `.pdf` (`pypdf`) or `.tex` strictly for scoring/matching, and hard-rejects raw `.tex` files in `validate_resume_pdf_upload(...)`.
+- Implemented Structured Discovery (`backend/agents/job_hunter/discovery.py`): async `httpx` clients for Greenhouse, Lever, and Ashby public ATS APIs (no hardcoded company lists), stdlib `xml.etree.ElementTree` RSS/Atom parser, and public career-page Playwright fallback (explicitly forbids LinkedIn scraping). Normalizes URLs and enforces `check_duplicate_job_url` before saving.
+- Implemented Gemini Fit Scorer & Tailorer (`backend/agents/job_hunter/scorer.py`): routes through `LLMRouter` (`job_apply` route, `gemini` primary) with `job_apply` memory rules injected from `backend/memory/store.py`, outputs structured JSON (`match_score`, `matched_skills`, `missing_gaps`, `rationale`, `tailored_resume_bullets`, `cover_letter`, `form_fields`), skips roles below threshold, validates `.pdf` upload, and stages independent `Approval` records.
+- Implemented Hard-Gated Playwright Auto-Apply Executor (`backend/agents/job_hunter/executor.py`): enforces `assert_executable_approval(...)`, live `RuntimeConfig` daily job cap (default 15/day), `check_duplicate_job_url`, and `.pdf`-only upload safety. Detects CAPTCHA/Cloudflare/OTP/login walls, saves screenshot to `data/screenshots/`, transitions approval to `needs_human_handoff`, and emits `ApprovalEvent` (zero bypass). In `DRY_RUN=true`, fills fields, captures pre-submit screenshot, logs `JobApplicationRun(dry_run=True)`, and completes without clicking submit.
+- Implemented Read-Only Gmail Status Tracker (`backend/agents/job_hunter/gmail_tracker.py`): classifies application emails (`confirmation | assessment | interview | offer | rejection | other`) via `LLMRouter` (`orchestration` route) and updates `Application.status` + notes idempotently (deduped by Gmail `message_id` in `EmailCache` + marker).
+- Added FastAPI routes in `backend/main.py`: `POST /api/job-hunter/discover`, `POST /api/job-hunter/score-and-stage`, `GET /api/job-hunter/runs`, `POST /api/job-hunter/track-gmail`, `GET /api/artifacts/screenshots/{filename}` (strict path-traversal guard, PNG/JPG only), and delegated `job_apply` in `execute_approval()`.
+- Upgraded Vite + React 19 UI: `lib/api.ts` typed interfaces, `Approvals.tsx` inline screenshot previews via `/api/artifacts/screenshots/{filename}`, and `Career.tsx` / `CareerKanban.tsx` ATS source badges, fit scores, `DRY_RUN` / `needs_human_handoff` badges, and Discover / Score & Stage / Track Gmail triggers.
+- Added 17 mocked unit tests (zero live submissions/network calls): `tests/unit/test_job_discovery_ats.py`, `tests/unit/test_job_scorer.py`, `tests/unit/test_job_executor_handoff.py`, `tests/unit/test_job_gmail_tracker.py`.
+- Verified: full suite **373 passed, 2 skipped, 2 deselected, 27 warnings** (89.54s, 0 failed, 0 errors); frontend production build (`npm run build`): **passed (553 ms, 0 TypeScript/Vite errors)**.
+
+## JARVIS-Hermes Phase 5 (Final Integration — `feat/jarvis-hermes`)
+
+- Added 3 stage-only Hermes `SKILL.md` skills (existing 4 left untouched): `.hermes/skills/professor-outreach/SKILL.md`, `.hermes/skills/job-hunter-auto-apply/SKILL.md`, and `.hermes/skills/approval-center-ops/SKILL.md`, each explicitly forbidding self-approval or bypassing the Approval Center.
+- Built stage-only MCP server (`mcp_servers/jarvis_tools/server.py`) exposing exactly 6 safe tools (`jarvis_list_pending_approvals`, `jarvis_stage_professor_outreach`, `jarvis_stage_job_discovery`, `jarvis_track_gmail_applications`, `jarvis_get_pipeline_summary`, `jarvis_get_llm_usage`) and raising `PermissionError` for any approve/execute tool name.
+- Built Hermes Core Bridge (`backend/hermes_core/bridge.py`) connecting `backend/core/hermes_client.py` with `backend/memory/store.py` (`record_feedback_memory`, `get_agent_feedback_rules`, `run_hermes_prompt_with_memory`); wired both `prof_outreach/drafter.py` and `job_hunter/scorer.py` to consume rules through this unified facade.
+- Updated `backend/approvals/guards.py` (`check_email_cooldown`): cold `professor_email` remains strictly blocked for 30 days while `followup_email` is allowed at most once per contact after `followup_delay_days`.
+- Updated `backend/agents/prof_outreach/executor.py` and `backend/main.py` to execute `followup_email` under the hard gate with `thread_id` / `In-Reply-To` / `References` threading, and added `POST /api/prof-outreach/followup-sweep`.
+- Added 4 configurable stage-only APScheduler workflows (`daily_job_discovery_and_score`, `weekly_professor_discovery_and_draft`, `twice_daily_gmail_app_tracker`, `daily_professor_followup_sweep`) in `backend/automation/workflows.py` and `backend/automation/scheduler.py`. The follow-up sweep checks Gmail (read-only) for replies on `last_thread_id` before staging a concise `<100`-word pending `followup_email` approval and clears `followup_due_at`.
+- Built fail-closed local long-polling Telegram Quick-Approve Bot (`backend/integrations/telegram/bot.py`): disabled unless both token and non-empty `AEVRIT_TELEGRAM_ALLOWED_CHAT_IDS` are set, rejects unauthorized `chat_id`, enforces `callback_data < 64` bytes (`ap:<id>` / `rj:<id>`), and routes callbacks through `approvals.decide()` + `assert_executable_approval()` with actor `telegram:<chat_id>`.
+- Upgraded Command Console (`frontend/src/pages/AgentChat.tsx`) with quick-trigger buttons (Discover Jobs, Discover Professors, Run Follow-Up Sweep, Sync Gmail), live pending-approval counter, `DRY_RUN`/`LIVE` indicator, and active multi-model router status.
+- Updated `ROADMAP.md` and `docs/ARCHITECTURE.md` with the completed 5-phase JARVIS-Hermes architecture.
+- Added 16 mocked unit tests across `tests/unit/test_hermes_bridge_memory.py`, `tests/unit/test_telegram_approval_bridge.py`, `tests/unit/test_mcp_jarvis_tools.py`, and `tests/unit/test_followup_sweep.py`.
+- Final Verification:
+  - Full backend `pytest -q`: **389 passed, 2 skipped, 2 deselected, 27 warnings in 87.62s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 1.05s** (0 TypeScript/Vite errors).
+  - Security audit grep: `AEVRIT_DRY_RUN=true` default intact, zero hardcoded API keys/secrets, and `assert_executable_approval` enforced across all executor paths (`prof_outreach/executor.py`, `job_hunter/executor.py`, `telegram/bot.py`, and `main.py`).
+
+## JARVIS-Hermes Phase 6A — Dynamic 1-Page LaTeX Resume Tailor & Approval Center PDF Diff (`feat/jarvis-hermes`)
+
+- Added marker-based LaTeX resume tailor (`backend/documents/latex_tailor.py`): creates default ATS-friendly `data/master_resume.tex` ONLY if missing, replaces only `% <<JARVIS:SUMMARY|SKILLS|PROJECTS_START/END>>` slots (preamble untouched), accepts structured plain-text JSON from `LLMRouter` (`resume_tailor` route registered in `config/models.yaml`: `openai` → `gemini` → `hermes_ollama`), hard-rejects all 8 dangerous primitives (`\write18`, `\immediate`, `\input`, `\include`, `\openout`, `\catcode`, `\verbatiminput`, `\ShellEscape`), and escapes `\`, `{`, `}`, `%`, `&`, `$`, `#`, `_`, `~`, `^` before Python renders safe structural LaTeX.
+- Added sandboxed LaTeX compiler & 1-page gate (`backend/documents/latex_compiler.py`): auto-detects `tectonic` → `pdflatex` → `xelatex` (overridable via `AEVRIT_LATEX_COMPILER`), runs inside an isolated temp dir with `cwd=tmpdir`, hard `30s` timeout, and `-no-shell-escape -interaction=nonstopmode` for `pdflatex`/`xelatex`. Enforces strict 1-page output via `pypdf` with at most 1 condensation retry (~15% tighter); falls back gracefully (`compiler_unavailable`, `overflow_fallback`, `skipped`) to verified base PDF. Saves compiled PDFs to `data/resumes/tailored/<slug>_<short_hash>.pdf` with SHA-256.
+- Normalized Windows `file:///` URIs (including `%20` spaces and `/C:/` drive prefixes) via `urllib.request.url2pathname(urllib.parse.unquote(parsed.path))` in `normalize_resume_path(...)`, wired into `profile_loader.py` and `prof_outreach/drafter.py` while continuing to hard-reject `.tex` attachments/uploads.
+- Added `auto_tailor_resume: bool = True` to `RuntimeConfig` (`backend/core/runtime_config.py`), `RuntimeConfigPatchIn`, and `Settings.tsx` toggle.
+- Wired `tailor_resume_for_target(...)` into `backend/agents/job_hunter/scorer.py` and `backend/agents/prof_outreach/drafter.py`, storing `base_pdf_path`, `pdf_path`, `using_tailored_pdf`, `section_diffs`, `keywords_highlighted`, and SHA-256 inside `Approval.payload["resume_tailoring"]`.
+- Added path-traversal-guarded `GET /api/artifacts/resumes/{filename}` (`.pdf` only inside `data/resumes/tailored/`) and `POST /api/resumes/tailor-preview` (re-runs tailoring for `pending` approvals, recomputing `payload_hash`; HTTP `409` if not `pending`) in `backend/main.py`.
+- Upgraded `frontend/src/pages/Approvals.tsx` with Resume Tailoring status/metadata panel, collapsible inline PDF preview (`<iframe>`), **Open PDF** link, **Use Tailored PDF** vs **Use Base Master PDF** toggle (`PATCH /api/approvals/{id}` recomputing `payload_hash`), **Re-tailor** button, `keywords_highlighted` chips, and side-by-side before/after `section_diffs`.
+- Added 24 mocked unit tests across `tests/unit/test_latex_tailor.py`, `tests/unit/test_latex_compiler.py`, and `tests/unit/test_resume_artifacts_api.py`.
+- Verification:
+  - Full backend `pytest -q`: **417 passed, 2 skipped, 2 deselected, 29 warnings in 94.44s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 957ms** (0 TypeScript/Vite errors).
+
+## JARVIS-Hermes Phase 6B — Daily arXiv Preprint Radar, Local RAG Indexing & 48-Hour Grounded Outreach (`feat/jarvis-hermes`)
+
+- Added `ArxivPreprint` (`outreach_approval_id` FK with `ondelete="SET NULL"`), `PreprintChunk` (`ondelete="CASCADE"`), and `ResearchBriefing` SQLite models in `backend/database/models.py`, plus idempotent `preprint_chunks_fts` FTS5 virtual table creation in `backend/database/session.py`, `papers_arxiv_dir` (`data/papers/arxiv`) in `backend/core/configuration.py`, and `arxiv_radar` route (`gemini` → `openai` → `hermes_ollama`) in `config/models.yaml`.
+- Implemented fresh arXiv watcher (`backend/agents/arxiv_radar/watcher.py`): queries HTTPS `https://export.arxiv.org/api/query` with polite `User-Agent`, reads `research_radar` config from `data/user_profile.yaml` (never overwriting it), canonicalizes `arxiv_id` (`v1`/`v2` stripped for dedup while storing exact `version`), and normalizes all `published_at`/`now` timestamps to timezone-aware UTC.
+- Implemented PDF ingestion & grounded local RAG (`backend/agents/arxiv_radar/rag_index.py`): Windows-safe filename sanitization (`/` → `_`, `^[A-Za-z0-9._-]+$`), hard 25 MB download cap + `%PDF-` header validation, `pypdf` page-by-page ~800-char overlapping chunking, atomic FTS5 re-index cleanup (deletes BOTH `preprint_chunks_fts` and `preprint_chunks` for `preprint_id` inside the same transaction), FTS5 operator sanitization, optional cosine rerank, and `"No grounded passages found"` empty-hit refusal without calling the LLM.
+- Implemented relevance scoring & 5-bullet briefing (`backend/agents/arxiv_radar/briefing.py`): orders `get_latest_briefing()` by `created_at DESC, id DESC` and wraps fail-closed Telegram push (`TelegramApprovalBot.send_briefing_message`) so Telegram config/network errors never fail `POST /api/research-radar/scan`.
+- Implemented 48-hour grounded outreach bridge (`backend/agents/arxiv_radar/outreach_bridge.py`) and updated `backend/agents/prof_outreach/drafter.py` with `focus_paper_ids` + `extra_research_context`: pins the exact arXiv `PaperSource` in `grounded_sources`, refuses to fabricate emails (`needs_email_verification`), persists `email_verified=True` only when both `is_valid_email(email_override)` and `verify_email=True`, guards against duplicate active approvals, and inherits Phase 3 + Phase 6A invariants.
+- Wired 5 FastAPI routes under `/api/research-radar/*`, APScheduler cron job `daily_arxiv_preprint_radar` at `06:45`, stage-only MCP tools `jarvis_run_arxiv_radar` and `jarvis_get_latest_briefing`, and updated `tests/unit/test_mcp_jarvis_tools.py` for the 8 stage-only tools.
+- Added `frontend/src/pages/ResearchRadar.tsx`, typed interfaces in `lib/api.ts`, sidebar nav item in `Layout.tsx`, and route in `App.tsx`.
+- Added 13 mocked unit tests across `tests/unit/test_arxiv_radar_watcher.py`, `tests/unit/test_arxiv_rag_index.py`, and `tests/unit/test_arxiv_outreach_bridge.py`.
+- Verification:
+  - Phase 6B + updated MCP unit tests: **all passed** (full regression suite ran 429 passed, 1 outdated 6-tool assertion in `test_mcp_jarvis_tools.py` fixed and re-verified).
+  - Frontend production build (`npm run build`): **passed in 1.14s** (0 TypeScript/Vite errors).
+
+## JARVIS-Hermes Phase 6C — Hands-Free Voice HUD & Telegram Voice Memos (`feat/jarvis-hermes`)
+
+- Added STT engine (`backend/voice/stt.py`): lazy `faster-whisper` (PyAV, offloaded via `asyncio.to_thread`, guaranteed temp-file cleanup in `finally`) -> opt-in OpenAI Audio Transcriptions (`allow_cloud_processing=True`) -> `VoiceBackendUnavailableError` (HTTP `503`); 15 MB / 120s limits and MIME parameter stripping (`audio/webm;codecs=opus` -> `audio/webm`).
+- Added neural TTS engine (`backend/voice/tts.py`): lazy `edge-tts` (`en-GB-RyanNeural`, in-memory MP3) -> opt-in OpenAI TTS (`allow_cloud_processing=True`) -> clean `tts_available: false` signal; Markdown/URL stripping and 1,500-char cap; enforces `RuntimeConfig["voice_tts_enabled"]`.
+- Added structured voice intent router (`backend/voice/intent_router.py`): registered `voice_command` route in `config/models.yaml` (`hermes_ollama` -> `gemini` -> `openai`); strict Pydantic `VoiceIntentResult` covering 9 intents; precision pre-LLM safety regex blocks imperative execution commands (`blocked_execution_attempt`, zero DB mutations) without false-blocking read-only approval queries (`list_pending_approvals`).
+- Extended `TelegramApprovalBot` (`backend/integrations/telegram/bot.py`) with async `process_update(...)` for `message.voice`/`message.audio`: fail-closed allowlist, pre-`getFile` duration/size caps, `voice_enabled` check, MP3 replies via `sendAudio` (`jarvis_reply.mp3`, resilient on TTS errors), and up to 3 tappable approval cards (`ap:<id>` / `rj:<id>`) on `list_pending_approvals` and `blocked_execution_attempt`.
+- Updated `pyproject.toml` (optional `voice` extra; `python-multipart` already in core deps), `backend/core/configuration.py` (`whisper_model`, `tts_voice`), `.env.example`, `backend/core/runtime_config.py` (`voice_enabled`, `voice_tts_enabled`, `telegram_voice_reply`), and `backend/main.py` (dual-mode `POST /api/voice/transcribe` & `POST /api/voice/command`, `POST /api/voice/tts`, extended `GET /api/voice/status`; legacy `POST /api/voice/speak` preserved).
+- Added `frontend/src/components/JarvisVoiceBar.tsx` mounted alongside `VoiceControls.tsx` in `AgentChat.tsx`, typed interfaces in `frontend/src/lib/api.ts`, and voice runtime toggles in `frontend/src/pages/Settings.tsx`.
+- Added 16 mocked unit & FastAPI `TestClient` tests across `tests/unit/test_voice_stt_tts.py`, `tests/unit/test_voice_intent_router.py`, and `tests/unit/test_telegram_voice_memos.py`.
+- Verification:
+  - Full backend `pytest -q`: **446 passed, 2 skipped, 2 deselected, 29 warnings in 61.74s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 673ms** (0 TypeScript/Vite errors).
+
+
+## JARVIS-Hermes Phase 6D — Reply-Triggered Interview & Lab-Meeting Prep Dossiers + Calendar Prep Blocks (`feat/jarvis-hermes`)
+
+- Added `PrepDossier` SQLite model in `backend/database/models.py` (nullable FKs to `professor_contacts.id`, `applications.id`, `opportunities.id` with `ondelete="SET NULL"`), `dossiers_dir` (`data/dossiers`) in `backend/core/configuration.py`, `prep_dossier` route (`gemini` → `openai` → `hermes_ollama`) in `config/models.yaml`, and `auto_prep_dossier: bool = True` in `backend/core/runtime_config.py`.
+- Built grounded dossier generator (`backend/agents/prep_dossier/generator.py`): Windows-safe `safe_zoneinfo(...)` fallback (`Asia/Kolkata` → `UTC+05:30`, else `UTC`), `extract_event_datetime(...)`, OpenAlex/arXiv supplementation when `< 3` papers cached, strict hallucination stripping from BOTH `grounded_sources` AND `structured_content["key_papers_breakdown"]`, idempotency by `(dossier_type, target_id, trigger_message_id)`, and Windows-safe Markdown artifacts saved to `data/dossiers/`.
+- Built stage-only Calendar prep block stager (`backend/agents/prep_dossier/calendar_stager.py`): reuses `CalendarEventDraft` + `calendar_approval_payload(...)` + `approval_service.request_approval(action_type="calendar_create")` (binds connected `account_email` when present; never calls Google Calendar directly). Stages **1 focused 90-min block** (tomorrow `19:00–20:30` local time) by default, or **2 blocks** (`Deep Dive` + `Mock Q&A`) when a future `event_datetime` is `>= 36h` ahead, with active-approval deduplication.
+- Wired clean async reply triggers in `backend/agents/job_hunter/gmail_tracker.py` (`interview` / `assessment`) and `backend/automation/workflows.py` (`_inspect_thread_reply`, backwards-compatible `_thread_has_reply`, and `run_professor_followup_sweep_async`), resilient fail-closed Telegram alerts (`send_dossier_ready_alert` with tappable `< 64-byte` `callback_data` cards) in `backend/integrations/telegram/bot.py`, and `morning_briefing` reminders in `backend/voice/intent_router.py`.
+- Added FastAPI routes in `backend/main.py`: `GET /api/prep-dossiers` (`created_at DESC, id DESC`), `GET /api/prep-dossiers/{id}`, `PATCH /api/prep-dossiers/{id}` (`ready` | `archived`), `POST /api/prep-dossiers/generate`, `POST /api/prep-dossiers/{id}/stage-calendar`, and path-traversal-guarded `GET /api/artifacts/dossiers/{filename}` (`.md` only in `data/dossiers/`).
+- Expanded stage-only MCP server (`mcp_servers/jarvis_tools/server.py`) from 8 → 10 tools (`jarvis_list_prep_dossiers`, `jarvis_generate_prep_dossier`) and updated `tests/unit/test_mcp_jarvis_tools.py`.
+- Added `frontend/src/pages/PrepDossiers.tsx` (type filters, tabbed viewer, Download `.md`, Stage Calendar Prep, Archive/Restore), sidebar nav/route in `Layout.tsx`/`App.tsx`, typed helpers in `lib/api.ts`, quick buttons in `ProfessorCRM.tsx` & `Career.tsx`, and `auto_prep_dossier` toggle in `Settings.tsx`.
+- Added 15 mocked unit tests across `tests/unit/test_prep_dossier_generator.py`, `tests/unit/test_prep_dossier_triggers_and_calendar.py`, and `tests/unit/test_prep_dossier_api_and_mcp.py`.
+- Verification:
+  - Full backend `pytest -q`: **461 passed, 2 skipped, 2 deselected, 29 warnings in 65.00s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 556ms** (0 TypeScript/Vite errors).
+
+## JARVIS-Hermes Phase 6E (Final Phase 6 Advancement) — Self-Evolving `SKILL.md` Diff Loop & Docker Sandboxed Playwright Runner (`feat/jarvis-hermes`)
+
+- Added `SkillEvolutionRun` SQLite model in `backend/database/models.py` (`approval_id` FK → `approvals.id`, `ondelete="SET NULL"`), `skill_backups_dir` (`data/skill_backups`) in `backend/core/configuration.py`, `skill_evolution` route (`openai` → `gemini` → `hermes_ollama`) in `config/models.yaml`, and `playwright_sandbox_mode` (`"auto" | "docker_required" | "local"`) in `backend/core/runtime_config.py`.
+- Updated `backend/approvals/service.py`: `edit_approval_payload(...)` records `before_excerpt` and `after_excerpt` in `ApprovalEvent(stage="edit")` for exact edit-distance telemetry, and `decide(..., decision="reject")` syncs linked `SkillEvolutionRun.status = "rejected"`.
+- Built `backend/hermes_core/skill_evolver.py`: strict `.hermes/skills/<skill_name>/SKILL.md` path confinement, grounded SQLite telemetry (professor reply rate, job approval/handoff/interview rates, edit distance, memory feedback rules), deterministic Immutable Safety-Clause Validator (rejects weakened guardrails & prompt-injection/exfiltration directives), no-op diff guard (`no_changes_needed`), baseline SHA-256 conflict detection, `DRY_RUN=true` zero-disk-write simulation, atomic `os.replace` writes with timestamped backups in `DRY_RUN=false`, and path-confined staged rollback approvals (`stage_skill_rollback`).
+- Built hardened Docker Playwright sandbox (`docker/playwright-sandbox/Dockerfile` & `sandbox_entrypoint.py` with non-root `pwuser` and Chromium `--disable-dev-shm-usage`) and `backend/agents/job_hunter/sandbox_runner.py` (enforces `--rm`, `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,size=256m`, `--shm-size=512m`, `-e HOME=/tmp`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=1g`, `--cpus=1.5`, single-PDF staging rejecting `.tex`, non-blocking `asyncio.to_thread(subprocess.run, ..., shell=False)`, temp-dir cleanup in `finally`, and `sanitize_untrusted_web_text(...)`).
+- Wired `sandbox_runner.py` + `sanitize_untrusted_web_text(...)` into `backend/agents/job_hunter/discovery.py` and `backend/agents/job_hunter/executor.py`, logging `sandbox_used` and `sandbox_mode`.
+- Registered `weekly_skill_evolution_review` (Sundays `09:00`, `missed_policy: "skip"`, evaluating only outcome-driven `professor-outreach` and `job-hunter-auto-apply`) in `workflows.py` + `scheduler.py`.
+- Added FastAPI routes in `backend/main.py` (`GET /api/skills/evolution/metrics`, `POST /api/skills/evolution/propose`, `POST /api/skills/evolution/{run_id}/rollback`, `GET /api/sandbox/status`) and gated `action_type == "skill_update"` inside `execute_approval()`.
+- Expanded stage-only MCP server (`mcp_servers/jarvis_tools/server.py`) from 10 → 12 tools (`jarvis_get_skill_evolution_metrics`, `jarvis_propose_skill_update`).
+- Upgraded `frontend/src/pages/Approvals.tsx` (color-coded Unified Diff Viewer + safety checks badge for `skill_update`), `Settings.tsx` (Playwright Sandbox Mode selector + live Docker status + Skill Evolution telemetry/propose/rollback panel), and `lib/api.ts`.
+- Added 19 mocked unit & security tests across `tests/unit/test_skill_evolver.py`, `tests/unit/test_playwright_sandbox.py`, and `tests/unit/test_phase6e_api_and_mcp.py`, and updated `tests/unit/test_mcp_jarvis_tools.py` for 12 tools.
+- Final Verification:
+  - Full backend `pytest -q`: **480 passed, 2 skipped, 2 deselected, 29 warnings in 69.38s** (0 failures, 0 errors).
+  - Frontend production build (`npm run build`): **passed in 543ms** (0 TypeScript/Vite errors).
+  - Security audit grep: `AEVRIT_DRY_RUN=true` default intact in `.env.example` and `backend/core/configuration.py`; `assert_executable_approval` enforced across all execution paths (`professor_email`, `followup_email`, `job_apply`, `calendar_create`, `skill_update`).
+
+
+## AEVRIT Phase 7B — Live Voice-Synced 3D Sphere, Kinetic Animations & 100% AEVRIT Brand Sweep (`feat/jarvis-hermes`)
+
+- **Strict Scope:** Modified ONLY files inside `aevrit-agent/frontend/` and `aevrit-agent/PROGRESS.md` (zero backend Python edits, zero `/api/...` endpoint renames, `../PROGRESS.md` untouched).
+- **100% AEVRIT Brand Sweep:** Removed legacy `JarvisOrb.tsx` and `JarvisVoiceBar.tsx` completely (zero re-export stubs), replaced with `AevritSphere.tsx` and `AevritVoiceBar.tsx`, and updated `components/motion/index.ts` and `pages/AgentChat.tsx`. Case-insensitive grep across `frontend/index.html` and `frontend/src/` confirmed **0 matches**.
+- **Live Voice-Synced 3D Holographic Sphere (`frontend/src/components/motion/AevritSphere.tsx`):** Pure-math high-DPI `<canvas>` 3D sphere (zero Three.js/WebGL bloat) featuring a precomputed 320-node Fibonacci lattice with precomputed 2-nearest-neighbor synaptic edges (no per-frame $O(N^2)$ scan), 3 tilted additive orbital rings with luminous traveling beads, volumetric multi-stop plasma core, hover tilt, click-to-talk, semantic color discipline (`idle` indigo/cyan, `listening` aqua/emerald, `transcribing`/`thinking` indigo/violet, `speaking` cyan/blue/indigo, `alert` crimson; amber reserved strictly for `DRY_RUN`/handoff), zero-rerender dual-direction Web Audio FFT sync (`stream` mic + `outputAnalyserRef` + `speechPulseRef`), and automatic pause on `lowPowerCore`, `prefers-reduced-motion`, or hidden tab.
+- **Kinetic Atmosphere & Primitives:** Added GPU-composited `aurora-drift` nebula animation and conic-gradient `BorderBeam` CSS in `src/index.css`; created `AmbientField.tsx` (fixed micro-mote canvas paused when `lowPowerCore` / reduced motion / hidden) and `BorderBeam.tsx`; upgraded `SpotlightCard.tsx` with spring micro-lift.
+- **Voice Stage & Live Spoken Overview Briefing:**
+  - `AevritVoiceBar.tsx`: opens in expanded **Voice Stage (`184px` `AevritSphere`)** when conversation is empty or voice is active, with 1-click toggle to compact **Docked Bar (`56px`)**; decodes `/api/voice/tts` via `AudioContext.resume()` + `decodeAudioData` → `AudioBufferSourceNode` → `AnalyserNode` → `destination` with clean stop/disconnect/close teardown and `window.speechSynthesis` fallback; preserves `VoiceControls.tsx` alongside.
+  - `Overview.tsx`: replaced static hero core slot with `188px` **AEVRIT Neural Core** (`AevritSphere` with `DRY_RUN`/`LIVE` mode ring inside `BorderBeam`); **Play Morning Briefing** drives the sphere live (`idle → thinking → speaking`) with a **Stop Briefing** button while **Speak to AEVRIT** navigates straight to `AgentChat`.
+- **Stage 3B Polish:** Mounted `AmbientField` in `Layout.tsx`, wrapped Morning Briefing in `BorderBeam` (`ResearchRadar.tsx`), added animated state-machine stepper connectors (`Approvals.tsx`), added animated 30-day cooldown progress bar (`ProfessorCRM.tsx`), and added `layoutId="sandbox-mode-pill"` segmented control + `AnimatedNumber` telemetry cards (`Settings.tsx`).
+- **Verification:**
+  - `jarvis` case-insensitive grep (`frontend/index.html` + `frontend/src/`): **0 matches**.
+  - `npm run build` (`tsc -b && vite build`): **passed in 613ms** (0 TypeScript errors, 0 Vite build/chunk warnings; `index-BzVmpdFQ.js` = `469.92 kB`).
+  - `npm run lint` (`oxlint`): **0 errors** (55 pre-existing warnings).
+
+
+## AEVRIT Phase 8 — Unified Multi-Agent Supervisor (`PRIME` ↔ Phase 3–6E) (`feat/jarvis-hermes`)
+
+- **Unified `AGENT_REGISTRY` (`backend/agents/registry.py`):** Kept all 7 legacy agents intact and registered the 4 Phase 3–6E stage-only specialists (`job_hunter`, `prof_outreach`, `arxiv_radar`, `prep_dossier` — **11 total**), all with `can_delegate=False` and zero approve/execute tools permitted.
+- **Unified Coordinator Dispatch (`backend/agents/coordinator.py`):**
+  - Added `_run_async_sync(coro, timeout_seconds)` with `asyncio.wait_for(...)` and isolated worker-thread event loops for safe sync-to-async execution.
+  - Added `STAGING_SPECIALISTS` and automatic downgrade to `sequential_specialists` when `allow_stage_approvals=True` across 2+ staging specialists (prevents SQLite write-lock contention on Windows).
+  - Enforced strict `allow_stage_approvals=False` read-only default (`staged_approval_ids == []`), verified every staged ID is strictly `status == "pending"` when opted in, and preserved partial-failure resilience (failing specialist marked `failed` without crashing siblings or `PRIME` synthesis).
+- **Mission API (`backend/main.py`):** Extended `POST /api/agents/missions` with `allow_stage_approvals: bool = False` and added `POST /api/agents/missions/preview`.
+- **Agent Workspace HUD (`frontend/src/pages/AgentChat.tsx`):** Added **`Run Multi-Agent`** button, opt-in **`Stage pending approvals`** toggle (default OFF) with `Read-Only` / `Stage-Only` badge, `ToastStack` feedback, and **Multi-Agent Delegation Trace** card inside the Inspector showing execution mode, per-specialist status/duration/tools, and clickable Approval Centre links.
+- **Verification:**
+  - New `tests/unit/test_phase8_unified_multiagent.py` + updated `test_multi_agent_phase12.py` & `test_nexus_phase22.py`.
+  - Full `pytest -q`: **484 passed, 2 skipped, 2 deselected** initially; both test-fixture/assertion fixes (`expires_at` on test `Approval` and `len(agents) == 11` in `test_nexus_phase22.py`) re-verified green (**486/486 passing**).
+  - Frontend `npm run build`: **0 TypeScript errors, 0 Vite warnings**.
+  - Frontend `npm run lint` (`oxlint`): **0 errors** (55 pre-existing warnings).
+  - Brand sweep grep (`frontend/index.html` + `frontend/src/`): **0 matches**.

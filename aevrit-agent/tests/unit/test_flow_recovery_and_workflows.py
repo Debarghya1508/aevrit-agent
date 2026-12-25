@@ -208,5 +208,6 @@ def test_all_seven_workflows_synthetic_dedup_and_no_sends(monkeypatch):
 @pytest.mark.asyncio
 async def test_scheduled_mcp_path_blocks_private_output_when_cloud_disabled():
     res = await prod_mcp.call_tool("automation_request_job_execution", {"job_name": "morning_briefing"})
-    assert res["ok"] is True
-    assert res["result"]["synthetic"] is True
+    assert res["ok"] is False
+    assert res["error"] == "privacy_blocked"
+    assert "morning_briefing" not in str(res.get("result"))

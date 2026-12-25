@@ -8,7 +8,8 @@ import {
   Panel,
   PanelHeader,
   StatusBadge,
-  inputClass,
+  Input,
+  Select,
 } from '../components/ui'
 import { Ban, Play, Plus, Power, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
 
@@ -47,6 +48,7 @@ export default function Flow() {
 
   // Phase 27: AEVRIT FORGE NL Workflow Builder
   const [forgePrompt, setForgePrompt] = useState('')
+  const [forgeResult, setForgeResult] = useState('')
   const [forgePreview, setForgePreview] = useState<{
     spec: {
       name: string
@@ -57,7 +59,7 @@ export default function Flow() {
     dry_run: { dry_run: boolean; external_writes: boolean; step_count: number; trace: { step_key: string; simulated_status: string }[] }
   } | null>(null)
   const [forgeList, setForgeList] = useState<
-    { id: string; name: string; natural_language_prompt: string; version: number; status: string; scheduled_job_id: number | null }[]
+    { id: string; name: string; natural_language_prompt: string; version: number; status: string; scheduled_job_id: number | null; spec: { steps: { tool_name: string }[] } }[]
   >([])
   const [forgeLoading, setForgeLoading] = useState(false)
 
@@ -174,7 +176,7 @@ export default function Flow() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Aevrit Flow"
         subtitle="Durable APScheduler workflows with restart recovery, overlap prevention, bounded retries, and missed-job policies."
@@ -226,19 +228,17 @@ export default function Flow() {
           />
           <form onSubmit={createJob} className="space-y-3 p-4">
             <div className="grid gap-2.5 sm:grid-cols-3">
-              <input
+              <Input
                 required
                 value={jobName}
                 onChange={(e) => setJobName(e.target.value)}
                 placeholder="Job name (e.g. evening_check)"
                 aria-label="Job name"
-                className={inputClass}
               />
-              <select
+              <Select
                 value={workflow}
                 onChange={(e) => setWorkflow(e.target.value)}
                 aria-label="Workflow"
-                className={inputClass}
               >
                 {(workflows.length
                   ? workflows
@@ -256,76 +256,69 @@ export default function Flow() {
                     {w}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 value={schedType}
                 onChange={(e) => setSchedType(e.target.value as typeof schedType)}
                 aria-label="Schedule type"
-                className={inputClass}
               >
                 <option value="interval">Recurring Interval</option>
                 <option value="cron">Daily Cron Time</option>
                 <option value="once">One-Time Run</option>
-              </select>
+              </Select>
             </div>
             <div className="grid gap-2.5 sm:grid-cols-4">
               {schedType === 'interval' && (
-                <input
+                <Input
                   value={minutes}
                   onChange={(e) => setMinutes(e.target.value)}
                   placeholder="Every N minutes"
                   aria-label="Interval minutes"
-                  className={inputClass}
                 />
               )}
               {schedType === 'cron' && (
                 <>
-                  <input
+                  <Input
                     value={hour}
                     onChange={(e) => setHour(e.target.value)}
                     placeholder="Hour (0-23)"
                     aria-label="Cron hour"
-                    className={inputClass}
                   />
-                  <input
+                  <Input
                     value={minute}
                     onChange={(e) => setMinute(e.target.value)}
                     placeholder="Minute (0-59)"
                     aria-label="Cron minute"
-                    className={inputClass}
                   />
                 </>
               )}
               {schedType === 'once' && (
-                <input
+                <Input
                   required
                   type="datetime-local"
                   value={runAt}
                   onChange={(e) => setRunAt(e.target.value)}
                   aria-label="One-time run timestamp"
-                  className={inputClass}
                 />
               )}
-              <select
+              <Select
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
                 aria-label="Job timezone"
-                className={inputClass}
               >
                 <option value="Asia/Kolkata">Asia/Kolkata</option>
                 <option value="UTC">UTC</option>
                 <option value="America/New_York">America/New_York</option>
-              </select>
-              <select
+              </Select>
+              <Select
                 value={missedPolicy}
                 onChange={(e) => setMissedPolicy(e.target.value)}
                 aria-label="Missed job policy"
-                className={inputClass}
               >
                 <option value="run_once">Missed: run_once</option>
                 <option value="skip">Missed: skip</option>
                 <option value="catch_up">Missed: catch_up</option>
-              </select>
+              </Select>
             </div>
             <div className="flex justify-end">
               <Button type="submit" variant="primary" size="sm">
@@ -342,7 +335,7 @@ export default function Flow() {
         <div className="overflow-x-auto p-4">
           <table className="w-full min-w-[740px] text-sm">
             <thead>
-              <tr className="border-b border-slate-400/10 text-left text-xs text-slate-400">
+              <tr className="border-b border-[var(--obs-line-subtle)] text-left text-xs text-[var(--obs-text-muted)]">
                 <th className="pb-2.5 font-medium">Job</th>
                 <th className="pb-2.5 font-medium">Schedule & TZ</th>
                 <th className="pb-2.5 font-medium">Missed Policy</th>
@@ -352,31 +345,31 @@ export default function Flow() {
                 <th className="pb-2.5 text-right font-medium">Controls</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-400/10">
+            <tbody className="divide-y divide-[var(--obs-line-subtle)]">
               {jobs.map((j) => (
                 <tr key={j.id} className="align-top">
                   <td className="py-3 pr-3">
-                    <div className="font-medium text-slate-100">{j.name}</div>
+                    <div className="font-medium text-[var(--obs-text)]">{j.name}</div>
                     {j.last_error && (
                       <div
-                        className="mt-0.5 max-w-xs truncate text-xs text-rose-300"
+                        className="mt-0.5 max-w-xs truncate text-xs text-[var(--obs-critical)]"
                         title={j.last_error}
                       >
                         {j.last_error}
                       </div>
                     )}
                   </td>
-                  <td className="py-3 pr-3 text-xs text-slate-300">
+                  <td className="py-3 pr-3 text-xs text-[var(--obs-text-secondary)]">
                     <div className="font-mono-tech">{j.schedule}</div>
-                    <div className="text-slate-500">{j.timezone || 'Asia/Kolkata'}</div>
+                    <div className="text-[var(--obs-text-muted)]">{j.timezone || 'Asia/Kolkata'}</div>
                   </td>
-                  <td className="py-3 pr-3 font-mono-tech text-xs text-slate-400">
+                  <td className="py-3 pr-3 font-mono-tech text-xs text-[var(--obs-text-muted)]">
                     {j.missed_policy || 'run_once'}
                   </td>
-                  <td className="py-3 pr-3 text-xs text-slate-400 tabular-nums">
+                  <td className="py-3 pr-3 text-xs text-[var(--obs-text-muted)] tabular-nums">
                     {j.next_run_at ? new Date(j.next_run_at).toLocaleString() : '—'}
                   </td>
-                  <td className="py-3 pr-3 text-xs text-slate-400 tabular-nums">
+                  <td className="py-3 pr-3 text-xs text-[var(--obs-text-muted)] tabular-nums">
                     {j.last_run_at ? new Date(j.last_run_at).toLocaleString() : 'never'}
                   </td>
                   <td className="py-3 pr-3">
@@ -428,16 +421,16 @@ export default function Flow() {
         <PanelHeader title={`Chronological Execution Timeline (${runs.length})`} />
         <div className="p-5">
           {runs.length === 0 ? (
-            <p className="text-sm text-[#A0AAB8]">No runs recorded yet.</p>
+            <p className="text-sm text-[var(--obs-text-muted)]">No runs recorded yet.</p>
           ) : (
-            <ol className="relative ml-2 space-y-4 border-l border-slate-200/12 pl-5">
+            <ol className="relative ml-2 space-y-4 border-l border-[var(--obs-line-subtle)] pl-5">
               {runs.map((r) => {
                 const dotColor =
                   r.status === 'success'
-                    ? 'bg-[#54D6A0]'
+                    ? 'bg-[var(--obs-ok)]'
                     : r.status === 'failed' || r.status === 'interrupted'
-                      ? 'bg-[#FF646E]'
-                      : 'bg-[#71DFFF]'
+                      ? 'bg-[var(--obs-critical)]'
+                      : 'bg-[var(--obs-cyan)]'
                 return (
                   <li key={r.id} className="relative space-y-1 text-xs">
                     <span
@@ -446,23 +439,23 @@ export default function Flow() {
                     />
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge tone={statusTone(r.status, true)}>{r.status}</StatusBadge>
-                      <span className="font-medium text-[#F0F4F8]">
+                      <span className="font-medium text-[var(--obs-text)]">
                         {r.job_name || `job#${r.job_id}`}
                       </span>
-                      <span className="text-[#647182]">
+                      <span className="text-[var(--obs-text-muted)]">
                         {r.trigger_type || 'manual'} · attempt {r.attempt ?? 1}
                       </span>
-                      <span className="font-mono-tech text-[#647182] tabular-nums ml-auto">
+                      <span className="font-mono-tech text-[var(--obs-text-muted)] tabular-nums ml-auto">
                         {r.started_at ? new Date(r.started_at).toLocaleString() : ''}
                       </span>
                     </div>
-                    {r.error && <div className="text-[#FF646E]">{r.error}</div>}
+                    {r.error && <div className="text-[var(--obs-critical)]">{r.error}</div>}
                     {r.output && (
                       <details>
-                        <summary className="cursor-pointer text-[11px] text-[#A0AAB8] hover:text-[#F0F4F8]">
+                        <summary className="cursor-pointer text-[11px] text-[var(--obs-text-muted)] hover:text-[var(--obs-text)]">
                           Execution output
                         </summary>
-                        <pre className="mt-1 overflow-x-auto rounded bg-[#050609] border border-slate-200/10 p-2.5 font-mono-tech text-[11px] text-[#A0AAB8]">
+                        <pre className="mt-1 overflow-x-auto rounded bg-[var(--obs-canvas)] border border-[var(--obs-line-subtle)] p-2.5 font-mono-tech text-[11px] text-[var(--obs-text-secondary)]">
                           {JSON.stringify(r.output, null, 2)}
                         </pre>
                       </details>
@@ -488,7 +481,7 @@ export default function Flow() {
                   'Every weekday morning, check recruiter emails, find relevant internships, update my shortlist, and prepare a summary.'
                 )
               }
-              className="text-xs font-mono-tech text-[#71DFFF] hover:underline cursor-pointer"
+              className="text-xs font-mono text-[var(--obs-cyan)] hover:underline cursor-pointer"
             >
               Load weekday sample
             </button>
@@ -496,8 +489,8 @@ export default function Flow() {
         />
         <div className="p-5 space-y-4">
           <div className="flex flex-wrap gap-2">
-            <input
-              className={inputClass + ' flex-1 min-w-[260px]'}
+            <Input
+              className="flex-1 min-w-[260px]"
               value={forgePrompt}
               onChange={(e) => setForgePrompt(e.target.value)}
               placeholder="Describe a recurring workflow (e.g., Every weekday morning, check recruiter emails and prepare a summary)..."
@@ -556,26 +549,26 @@ export default function Flow() {
           </div>
 
           {forgePreview && (
-            <div className="p-3.5 rounded border border-slate-200/12 bg-[#050609] space-y-2 text-xs">
-              <div className="flex items-center justify-between font-mono-tech text-[#71DFFF]">
+            <div className="p-3.5 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] space-y-2 text-xs">
+              <div className="flex items-center justify-between font-mono text-[var(--obs-cyan)]">
                 <span>
                   PREVIEW: {forgePreview.spec.name} ({forgePreview.spec.trigger_type})
                 </span>
                 <span>
-                  Dry-Run: {forgePreview.dry_run.step_count} steps • external_writes=false
+                  Dry-Run: {forgePreview.dry_run.step_count} steps · external_writes=false
                 </span>
               </div>
               <div className="space-y-1.5">
                 {forgePreview.spec.steps.map((s) => (
                   <div
                     key={s.step_key}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#090D13] border border-slate-200/8"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[var(--obs-nav)] border border-[var(--obs-line-subtle)]"
                   >
-                    <span className="text-[#F0F4F8]">
-                      <span className="font-mono-tech text-[#71DFFF] mr-2">{s.step_key}</span>
+                    <span className="text-[var(--obs-text)]">
+                      <span className="font-mono text-[var(--obs-cyan)] mr-2">{s.step_key}</span>
                       {s.title}
                     </span>
-                    <span className="font-mono-tech text-[11px] text-[#A0AAB8]">
+                    <span className="font-mono text-[11px] text-[var(--obs-text-muted)]">
                       {s.tool_name} {s.depends_on.length > 0 ? `← ${s.depends_on.join(', ')}` : ''}
                     </span>
                   </div>
@@ -585,17 +578,17 @@ export default function Flow() {
           )}
 
           {forgeList.length > 0 && (
-            <div className="divide-y divide-slate-200/8 border border-slate-200/10 rounded">
+            <div className="divide-y divide-[var(--obs-line-subtle)] border border-[var(--obs-line)] rounded">
               {forgeList.map((wf) => (
                 <div key={wf.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-medium text-[#F0F4F8]">{wf.name}</span>
+                      <span className="font-medium text-[var(--obs-text)]">{wf.name}</span>
                       <StatusBadge tone={wf.status === 'scheduled' ? 'ok' : 'neutral'}>
                         v{wf.version} · {wf.status}
                       </StatusBadge>
                     </div>
-                    <div className="text-[11px] text-[#647182] truncate">{wf.natural_language_prompt}</div>
+                    <div className="text-[11px] text-[var(--obs-text-muted)] truncate">{wf.natural_language_prompt}</div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {wf.version > 1 && (
@@ -614,7 +607,22 @@ export default function Flow() {
                         <RotateCcw size={11} /> Rollback
                       </Button>
                     )}
-                    <Button
+                    {wf.spec.steps.length === 1 && wf.spec.steps[0].tool_name === 'nexus_knowledge_search' ? <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={forgeLoading}
+                      onClick={async () => {
+                        setForgeLoading(true)
+                        setErr('')
+                        setForgeResult('')
+                        try {
+                          const response = await api.post(`/forge/workflows/${wf.id}/run-nexus`)
+                          setForgeResult(JSON.stringify(response, null, 2))
+                        } catch (error) {
+                          setErr(error instanceof Error ? error.message : 'Knowledge workflow failed')
+                        } finally { setForgeLoading(false) }
+                      }}
+                    >Run Knowledge Search</Button> : <Button
                       variant="secondary"
                       size="sm"
                       onClick={async () => {
@@ -624,12 +632,13 @@ export default function Flow() {
                       }}
                     >
                       Schedule in Flow
-                    </Button>
+                    </Button>}
                   </div>
                 </div>
               ))}
             </div>
           )}
+          {forgeResult && <pre aria-label="Knowledge workflow result" className="mt-4 overflow-auto whitespace-pre-wrap text-xs text-[var(--obs-text)]">{forgeResult}</pre>}
         </div>
       </Panel>
     </div>

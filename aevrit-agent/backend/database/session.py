@@ -61,6 +61,9 @@ def init_db() -> None:
                 ("attempt", "INTEGER DEFAULT 1"),
                 ("trigger_type", "VARCHAR(24) DEFAULT 'scheduled'"),
             ],
+            "chat_messages": [
+                ("meta", "JSON NULL"),
+            ],
             "memory_entries": [
                 ("confidence", "FLOAT DEFAULT 1.0"),
                 ("sensitivity", "VARCHAR(24) DEFAULT 'private'"),
@@ -71,6 +74,16 @@ def init_db() -> None:
             ],
             "knowledge_chunks": [
                 ("embedding_model", "VARCHAR(96) DEFAULT 'hashed-subword-128d'"),
+            ],
+            "approvals": [
+                ("agent_type", "VARCHAR(32) DEFAULT 'system_action'"),
+                ("priority", "VARCHAR(16) DEFAULT 'normal'"),
+                ("match_score", "FLOAT NULL"),
+                ("model_used", "VARCHAR(96) NULL"),
+                ("summary", "TEXT NULL"),
+                ("approval_token", "VARCHAR(256) NULL"),
+                ("execution_result", "JSON NULL"),
+                ("user_feedback", "TEXT NULL"),
             ],
             "task_plans": [
                 ("replan_count", "INTEGER DEFAULT 0"),
@@ -91,6 +104,12 @@ def init_db() -> None:
         conn.execute(text(
             "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5("
             "chunk_id UNINDEXED, doc_id UNINDEXED, title, content, tokenize='porter unicode61'"
+            ")"
+        ))
+        # FTS5 virtual table for grounded local RAG over indexed arXiv preprint chunks
+        conn.execute(text(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS preprint_chunks_fts USING fts5("
+            "chunk_id UNINDEXED, preprint_id UNINDEXED, arxiv_id UNINDEXED, title, content, tokenize='porter unicode61'"
             ")"
         ))
 

@@ -1,6 +1,6 @@
 """AEVRIT COMM — Unified Communication Intelligence (AEVRIT 3.5).
 
-Merges real authorized Gmail cache and WhatsApp inbound messages into a
+Uses real authorized Gmail cache in a
 prioritized communication overview with 8-category classification and
 privacy-first local smart replies (never fabricates messages or counts).
 """
@@ -15,7 +15,6 @@ from sqlalchemy import select
 from backend.core import ollama_client
 from backend.database.models import EmailCache, Opportunity
 from backend.database.session import session_scope
-from backend.integrations.connect import social as social_connect
 
 CATEGORIES = (
     "urgent",
@@ -94,7 +93,7 @@ def classify_message(
 
 
 def unified_comm_overview(limit: int = 30) -> dict[str, Any]:
-    """Merge real Gmail cached metadata and real WhatsApp inbound messages into a prioritized list."""
+    """Return a prioritized list of cached Gmail metadata."""
     items: list[dict[str, Any]] = []
     counts: dict[str, int] = {c: 0 for c in CATEGORIES}
 
@@ -116,21 +115,6 @@ def unified_comm_overview(limit: int = 30) -> dict[str, Any]:
                 "timestamp": e.received_at.isoformat() if e.received_at else None,
             })
 
-    wa_msgs = social_connect.inbound_store.recent(limit=limit)
-    for w in wa_msgs:
-        cls = classify_message(body=str(w.get("body") or ""), sender=str(w.get("profile_name") or w.get("wa_from") or ""))
-        counts[cls["category"]] = counts.get(cls["category"], 0) + 1
-        items.append({
-            "id": f"whatsapp:{w.get('message_id')}",
-            "platform": "whatsapp",
-            "sender": w.get("profile_name") or w.get("wa_from") or "WhatsApp contact",
-            "title": f"WhatsApp ({w.get('msg_type') or 'text'})",
-            "preview": str(w.get("body") or "")[:180],
-            "category": cls["category"],
-            "priority": cls["priority"],
-            "timestamp": str(w.get("received_at") or ""),
-        })
-
     items.sort(key=lambda x: (-x["priority"], x.get("timestamp") or ""), reverse=False)
     items.sort(key=lambda x: x["priority"], reverse=True)
 
@@ -139,7 +123,6 @@ def unified_comm_overview(limit: int = 30) -> dict[str, Any]:
         "total_items": len(items),
         "platforms": {
             "gmail_count": sum(1 for i in items if i["platform"] == "gmail"),
-            "whatsapp_count": sum(1 for i in items if i["platform"] == "whatsapp"),
         },
         "category_counts": {k: v for k, v in counts.items() if v > 0},
         "important_items": [i for i in items if i["priority"] >= 70][:10],

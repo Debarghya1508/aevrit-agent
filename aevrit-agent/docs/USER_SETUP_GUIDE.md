@@ -12,19 +12,7 @@ Because a same-machine script can access localhost cookies, AEVRIT requires an o
 
 ---
 
-## 2. WhatsApp Business Cloud API (Optional — Currently Companion-Only)
-1. Create a **Meta Developer App** and add the **WhatsApp** product (requires a Meta Business Portfolio account).
-2. Copy the **Phone Number ID**, **Permanent System User Access Token**, and **Webhook Verify Token** into your gitignored `aevrit-agent/.env` (`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`).
-3. Expose `/api/connect/whatsapp/webhook` via an approved HTTPS tunnel (e.g. Cloudflare Tunnel) **only when you explicitly want live inbound webhooks**.
-4. Verify signature check (`X-Hub-Signature-256`) with a sandbox test number before disabling companion-only mode.
-
----
-
-## 3. Instagram Graph API (Optional — Currently Companion-Only)
-1. Convert your Instagram account to a **Business or Creator** account and link it to a Facebook Page.
-2. Add **Instagram Graph API** in the Meta Developer Console and configure the OAuth redirect URI to your loopback callback listener.
-3. Add `AEVRIT_INSTAGRAM_CLIENT_ID` and `AEVRIT_INSTAGRAM_CLIENT_SECRET` to gitignored `aevrit-agent/.env`.
-4. Complete Meta **App Review** for publishing scopes (`instagram_content_publish`) before enabling live publishing.
+WhatsApp and Instagram are retired from active AEVRIT integrations. Existing user data is preserved.
 
 ---
 

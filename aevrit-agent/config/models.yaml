@@ -1,0 +1,98 @@
+# Multi-Model LLM Router Configuration
+# Used by backend/llm_router/ and delegated from backend/routing/router.py
+
+version: 1
+default_provider: hermes_ollama
+
+providers:
+  hermes_ollama:
+    kind: local_ollama
+    base_url: http://127.0.0.1:11434
+    model: hermes-3-llama-3.1-8b
+    timeout_seconds: 45
+    max_retries: 1
+    cost_per_1k_prompt_usd: 0.0
+    cost_per_1k_completion_usd: 0.0
+    cloud: false
+
+  gemini:
+    kind: google_genai
+    api_key_env: AEVRIT_GEMINI_API_KEY
+    model: gemini-2.5-flash
+    timeout_seconds: 60
+    max_retries: 2
+    cost_per_1k_prompt_usd: 0.00015
+    cost_per_1k_completion_usd: 0.00060
+    cloud: true
+
+  openai:
+    kind: openai
+    api_key_env: AEVRIT_OPENAI_API_KEY
+    model: gpt-4o-mini
+    timeout_seconds: 60
+    max_retries: 2
+    cost_per_1k_prompt_usd: 0.00015
+    cost_per_1k_completion_usd: 0.00060
+    cloud: true
+
+# Per-agent routing chains: first available/compliant provider wins; HTTP 429/5xx triggers failover.
+agent_routes:
+  orchestrator:
+    primary: hermes_ollama
+    fallbacks: [gemini, openai]
+    purpose: "Fast orchestration, scheduling, classification, extraction"
+
+  job_hunter_scorer:
+    primary: gemini
+    fallbacks: [openai, hermes_ollama]
+    purpose: "Long-context JD/repo/resume analysis and 0-100 fit scoring"
+
+  job_hunter_writer:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Tailored resume bullets and cover letter drafts"
+
+  resume_tailor:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Truthfulness-guarded 1-page LaTeX resume slot tailoring"
+
+  prof_outreach:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Citation-grounded academic outreach emails under 180 words"
+
+  followup_email:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Concise reply-checked 10-day follow-up drafts"
+
+  gmail_tracker:
+    primary: hermes_ollama
+    fallbacks: [gemini, openai]
+    purpose: "Email status classification (confirmation, interview, rejection)"
+
+  arxiv_radar:
+    primary: gemini
+    fallbacks: [openai, hermes_ollama]
+    purpose: "Daily arXiv preprint relevance scoring, 5-bullet briefing, and grounded RAG Q&A"
+
+  voice_command:
+    primary: hermes_ollama
+    fallbacks: [gemini, openai]
+    purpose: "Fast voice intent classification with strict hard approval gate refusal"
+
+  prep_dossier:
+    primary: gemini
+    fallbacks: [openai, hermes_ollama]
+    purpose: "Long-context interview and lab-meeting prep dossier synthesis across papers, JD, and resume"
+
+  skill_evolution:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Minimal unified-diff SKILL.md improvements from grounded telemetry (stage-only)"
+
+  default:
+    primary: hermes_ollama
+    fallbacks: [gemini, openai]
+    purpose: "General fallback routing"

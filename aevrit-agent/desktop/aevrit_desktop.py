@@ -9,6 +9,7 @@ Provides:
 - Graceful shutdown terminating the managed backend process
 """
 import ctypes
+import hashlib
 import subprocess
 import sys
 import threading
@@ -19,6 +20,7 @@ from pathlib import Path
 import httpx
 
 from desktop.icon import ensure_icon_files
+from desktop.assistant import DesktopAssistant
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_HOST = "127.0.0.1"
@@ -28,6 +30,16 @@ STUDIO_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/"
 MUTEX_NAME = "Global\\AEVRIT_Studio_SingleInstance_v2"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_VALUE = "AEVRITStudio"
+
+
+def studio_launch_url() -> str:
+    """Version the WebView document URL when the installed frontend changes."""
+    try:
+        index = (REPO_ROOT / "frontend" / "dist" / "index.html").read_bytes()
+    except OSError:
+        return STUDIO_URL
+    revision = hashlib.sha256(index).hexdigest()[:16]
+    return f"{STUDIO_URL}?bundle={revision}"
 
 
 def acquire_single_instance_mutex() -> int | None:
@@ -41,6 +53,26 @@ def acquire_single_instance_mutex() -> int | None:
             kernel32.CloseHandle(handle)
         return None
     return int(handle)
+
+
+def restore_existing_window() -> bool:
+    """Bring the existing desktop window back when the shortcut is launched again."""
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        hwnd = user32.FindWindowW(None, "AEVRIT Studio — Personal Intelligence OS")
+        if not hwnd:
+            return False
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE works for hidden and minimized windows.
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except (AttributeError, OSError):
+        return False
 
 
 def is_startup_enabled() -> bool:
@@ -104,7 +136,7 @@ class BackendSupervisor:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
         self.proc = subprocess.Popen(
-            [exe, "-m", "uvicorn", "backend.main:app", "--host", BACKEND_HOST, "--port", str(BACKEND_PORT)],
+            [exe, "-m", "uvicorn", "backend.main:app", "--host", BACKEND_HOST, "--port", str(BACKEND_PORT), "--workers", "1"],
             cwd=str(REPO_ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -156,7 +188,7 @@ class BackendSupervisor:
 def run_desktop_app() -> int:
     mutex = acquire_single_instance_mutex()
     if mutex is None:
-        # Another AEVRIT Studio instance is already running
+        restore_existing_window()
         return 0
 
     import pystray
@@ -173,21 +205,25 @@ def run_desktop_app() -> int:
         supervisor.shutdown()
         return 1
 
-    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
-    mon_thread = threading.Thread(target=supervisor.monitor_loop, args=(tray_icon,), daemon=True)
-    mon_thread.start()
-
     quitting = threading.Event()
+    def choose_item(action):
+        kind = webview.FileDialog.FOLDER if action == 'select_folder' else webview.FileDialog.OPEN
+        selected = window.create_file_dialog(kind, allow_multiple=False)
+        return selected[0] if selected else None
+
+    assistant = DesktopAssistant(picker=choose_item)
     window = webview.create_window(
         "AEVRIT Studio — Personal Intelligence OS",
-        STUDIO_URL,
+        studio_launch_url(),
         width=1366,
         height=840,
         min_size=(960, 640),
         background_color="#050609",
+        js_api=assistant,
     )
 
     def _on_closing() -> bool:
+        assistant.stop_assistance()
         if quitting.is_set():
             return True
         # Minimize to tray instead of killing background intelligence
@@ -226,6 +262,9 @@ def run_desktop_app() -> int:
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit AEVRIT", _quit_app),
     )
+    tray_icon = pystray.Icon("AEVRITStudio", tray_img, "AEVRIT Studio", menu)
+    mon_thread = threading.Thread(target=supervisor.monitor_loop, args=(tray_icon,), daemon=True)
+    mon_thread.start()
     threading.Thread(target=tray_icon.run, daemon=True).start()
 
     try:

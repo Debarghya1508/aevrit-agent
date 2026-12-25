@@ -66,175 +66,12 @@ TOOL_SENSITIVITY = {
 }
 
 
-@dataclass
-class SyntheticFixtures:
-    """Synthetic data for development when cloud processing is disabled."""
-    
-    @staticmethod
-    def gmail_message(message_id: str = "msg_synthetic") -> dict[str, Any]:
-        return {
-            "id": message_id,
-            "thread_id": "thread_synthetic",
-            "from": "hr@example.com",
-            "to": "user@gmail.com",
-            "subject": "Synthetic: Job Opportunity",
-            "snippet": "We are excited to offer you...",
-            "date": "2026-12-17T10:00:00+00:00",
-            "labels": ["INBOX"],
-            "body": "[SYNTHETIC BODY - Cloud processing disabled]",
-            "attachments": [],
-        }
-    
-    @staticmethod
-    def gmail_threads(thread_id: str = "thread_synthetic") -> list[dict[str, Any]]:
-        """Synthetic thread response."""
-        return [{
-            "id": "msg_synthetic_1",
-            "thread_id": thread_id,
-            "from": "hr@example.com",
-            "to": "user@gmail.com",
-            "subject": "Synthetic: Job Opportunity",
-            "snippet": "We are excited...",
-            "internal_date": "2026-12-17T10:00:00+00:00",
-            "labels": ["INBOX"],
-            "has_attachments": False,
-        }]
-    
-    @staticmethod
-    def gmail_messages_list() -> dict[str, Any]:
-        """Synthetic message list response (metadata)."""
-        return {
-            "messages": [
-                {"id": "msg_1", "thread_id": "thread_1", "snippet": "[SYNTHETIC] Interview follow-up"},
-                {"id": "msg_2", "thread_id": "thread_2", "snippet": "[SYNTHETIC] Job application received"},
-            ],
-            "nextPageToken": None,
-            "resultSizeEstimate": 2,
-        }
-    
-    @staticmethod
-    def gmail_search_results(query: str = "internship") -> dict[str, Any]:
-        """Synthetic search results response."""
-        return {
-            "messages": [
-                {"id": "msg_1", "thread_id": "thread_1", "snippet": f"[SYNTHETIC] Result for '{query}'"},
-            ],
-            "resultSizeEstimate": 1,
-        }
-    
-    @staticmethod
-    def gmail_inbox_summary() -> dict[str, Any]:
-        """Synthetic inbox summary response."""
-        return {
-            "categories": {"INBOX": 10, "CATEGORY_PERSONAL": 2, "CATEGORY_UPDATES": 1},
-            "total_messages": 13,
-            "unread_count": 3,
-            "important_count": 5,
-        }
-    
-    @staticmethod
-    def gmail_classification() -> dict[str, Any]:
-        """Synthetic classification response."""
-        return {
-            "classified": [
-                {"id": "msg_1", "category": "intern_opportunity", "confidence": 0.95},
-            ],
-            "categories_seen": ["intern_opportunity", "newsletter", "transaction"],
-        }
-    
-    @staticmethod
-    def gmail_deadlines() -> dict[str, Any]:
-        """Synthetic deadline extraction response."""
-        return {
-            "deadlines": [],
-            "note": "[SYNTHETIC: Cloud processing disabled]",
-        }
-    
-    @staticmethod
-    def gmail_drafts_list() -> dict[str, Any]:
-        """Synthetic draft list response."""
-        return {
-            "drafts": [],
-            "note": "[SYNTHETIC: Cloud processing disabled]",
-        }
-    
-    @staticmethod
-    def gmail_attachment() -> dict[str, Any]:
-        return {
-            "data": "[SYNTHETIC ATTACHMENT - Cloud processing disabled]",
-            "size": 0,
-            "filename": "synthetic_attachment.pdf",
-            "mimeType": "application/pdf",
-        }
-    
-    @staticmethod
-    def gmail_prepare_reply() -> dict[str, Any]:
-        return {
-            "original_message_id": "msg_synthetic",
-            "thread_id": "thread_synthetic",
-            "to": "hr@example.com",
-            "suggested_subject": "Re: Synthetic: Job Opportunity",
-            "suggested_body": "\n\n---\n[SYNTHETIC REPLY - Cloud processing disabled]",
-        }
-
-    @staticmethod
-    def career_opportunity_list() -> list[dict[str, Any]]:
-        return [{
-            "id": 0,
-            "title": "[SYNTHETIC] AI/ML Research Intern",
-            "company": "Synthetic Research Lab",
-            "description": "[SYNTHETIC FIXTURE - Cloud processing disabled]",
-            "location": "Remote",
-            "source": "synthetic_fixture",
-            "eligible": None,
-        }]
-
-    @staticmethod
-    def career_opportunity_detail() -> dict[str, Any]:
-        return {
-            "id": 0,
-            "title": "[SYNTHETIC] AI/ML Research Intern",
-            "company": "Synthetic Research Lab",
-            "description": "[SYNTHETIC FIXTURE - Cloud processing disabled]",
-            "source": "synthetic_fixture",
-        }
-
-    @staticmethod
-    def calendar_events() -> dict[str, Any]:
-        return {
-            "timezone": "Asia/Kolkata",
-            "days": 14,
-            "events": [{
-                "id": "ev_synthetic",
-                "summary": "[SYNTHETIC] Mock Technical Screening",
-                "start": "2026-12-20T10:00:00+05:30",
-                "end": "2026-12-20T10:45:00+05:30",
-                "timezone": "Asia/Kolkata",
-                "is_interview": True,
-            }],
-        }
-
-    @staticmethod
-    def calendar_reminders() -> dict[str, Any]:
-        return {
-            "timezone": "Asia/Kolkata",
-            "calendar_connected": False,
-            "reminders": [{
-                "kind": "application_deadline",
-                "title": "[SYNTHETIC] Sample Deadline",
-                "when": "2026-12-22T18:00:00+05:30",
-                "timezone": "Asia/Kolkata",
-                "source": "synthetic_fixture",
-            }],
-        }
-
-
 def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
     """Filter/redact tool result based on privacy settings.
     
     If `allow_cloud_processing=False`:
     - PUBLIC tools: pass through unchanged
-    - PRIVATE tools: return synthetic/redacted data
+    - PRIVATE/RESTRICTED tools: honest privacy_blocked failure (never fabricate)
     - RESTRICTED tools: return error/blocked
     
     If `allow_cloud_processing=True`: pass through unchanged (original behavior).
@@ -271,8 +108,16 @@ def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]
         }
 
     if sensitivity == DataSensitivity.PRIVATE:
-        synthetic = _get_synthetic_for_tool(tool_name)
-        return {"ok": True, "result": synthetic}
+        # Honest fail-closed: never fabricate tool output. The model sees a
+        # privacy policy error instead of invented emails/opportunities.
+        return {
+            "ok": False,
+            "error": "privacy_blocked",
+            "detail": f"Tool '{tool_name}' returns private data and cloud "
+                      "processing is disabled. Enable AEVRIT_ALLOW_CLOUD_PROCESSING=true "
+                      "to allow the cloud runtime to access this data, or use the "
+                      "local Studio interfaces which read real data directly.",
+        }
 
     if sensitivity == DataSensitivity.RESTRICTED:
         return {
@@ -285,36 +130,10 @@ def filter_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]
     return result
 
 
-def _get_synthetic_for_tool(tool_name: str) -> Any:
-    """Generate synthetic fixture for a tool when cloud processing is disabled."""
-    fixtures = SyntheticFixtures()
-
-    mapping = {
-        "gmail_get_message": fixtures.gmail_message,
-        "gmail_get_thread": fixtures.gmail_threads,
-        "gmail_get_attachment": fixtures.gmail_attachment,
-        "gmail_prepare_reply": fixtures.gmail_prepare_reply,
-        "gmail_list_messages": fixtures.gmail_messages_list,
-        "gmail_search_messages": fixtures.gmail_search_results,
-        "gmail_summarize_inbox": fixtures.gmail_inbox_summary,
-        "gmail_classify_messages": fixtures.gmail_classification,
-        "gmail_extract_deadlines": fixtures.gmail_deadlines,
-        "gmail_list_drafts": fixtures.gmail_drafts_list,
-        "career_list_opportunities": fixtures.career_opportunity_list,
-        "career_rank_opportunities": fixtures.career_opportunity_list,
-        "career_get_opportunity": fixtures.career_opportunity_detail,
-        "calendar_list_events": fixtures.calendar_events,
-        "calendar_get_reminders": fixtures.calendar_reminders,
-    }
-    if tool_name in mapping:
-        return mapping[tool_name]()
-
-    return {"synthetic": True, "tool": tool_name, "note": "[SYNTHETIC - Cloud processing disabled]"}
-
-
 def get_tool_sensitivity(tool_name: str) -> DataSensitivity:
     """Get the sensitivity level of a tool (unknown tools fail closed as PRIVATE)."""
     return TOOL_SENSITIVITY.get(tool_name, DataSensitivity.PRIVATE)
+
 
 
 def execute_with_privacy(tool_name: str, fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -322,7 +141,7 @@ def execute_with_privacy(tool_name: str, fn: Any, kwargs: dict[str, Any]) -> dic
 
     When allow_cloud_processing=False and the tool is PRIVATE or RESTRICTED,
     we do NOT invoke the underlying private DB/Gmail/profile function at all —
-    we return the filtered synthetic/blocked payload immediately.
+    the caller receives an honest privacy_blocked failure (never fabricated data).
     """
     settings = get_settings()
     sensitivity = get_tool_sensitivity(tool_name)

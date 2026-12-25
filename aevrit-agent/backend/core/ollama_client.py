@@ -128,7 +128,7 @@ def choose_chat_engine(
     if clean_mode == "local":
         if model:
             return ("ollama", model)
-        return ("hermes", None) if allow_cloud else ("blocked_privacy", None)
+        return ("blocked_privacy", None)
 
     # auto mode: privacy takes precedence over tool capability & latency
     if not allow_cloud:

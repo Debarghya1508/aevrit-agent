@@ -33,11 +33,19 @@ class Approval(Base):
     __tablename__ = "approvals"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)           # uuid4 hex
     action_type: Mapped[str] = mapped_column(String(64), index=True)        # gmail_send | social_post | ...
+    agent_type: Mapped[str] = mapped_column(String(32), default="system_action", index=True)  # job_apply|professor_email|followup_email|system_action
+    priority: Mapped[str] = mapped_column(String(16), default="normal")     # low|normal|high|urgent
+    match_score: Mapped[float | None] = mapped_column(Float, nullable=True) # 0-100 fit score when applicable
+    model_used: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload_hash: Mapped[str] = mapped_column(String(64), index=True)       # sha256 of canonical payload
-    payload: Mapped[dict] = mapped_column(JSON)                             # exact content to be executed
+    payload: Mapped[dict] = mapped_column(JSON)                             # exact content, attachments & grounded_sources
+    approval_token: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    execution_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # screenshots, message IDs, errors
+    user_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)  # rejection reason / edit feedback
     account_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     recipient: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)  # pending|approved|rejected|expired|executed|cancelled
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)  # pending|approved|queued|executing|completed|succeeded|needs_human_handoff|failed|outcome_unknown|rejected|cancelled|expired
     source: Mapped[str | None] = mapped_column(String(128), nullable=True)  # which workflow/agent requested it
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -231,6 +239,13 @@ class SkillRecord(Base):
     failure_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class NexusToolState(Base):
+    """User-controlled state for fixed NEXUS tools; no dynamic executable code."""
+    __tablename__ = "nexus_tool_states"
+    tool_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -295,6 +310,7 @@ class ChatMessage(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # structured payload (e.g. brief cards)
 
 
 class LocalDraft(Base):
@@ -385,6 +401,13 @@ class CalendarEventDraft(Base):
     google_event_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CalendarDeadlineDraftMarker(Base):
+    """Remember automated drafts even after a user deletes the draft."""
+    __tablename__ = "calendar_deadline_draft_markers"
+    opportunity_id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AgentRun(Base):
@@ -672,6 +695,204 @@ class ForgeWorkflowVersion(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     spec_json: Mapped[dict] = mapped_column(JSON)
     changelog: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UsedApprovalNonce(Base):
+    """SQLite-persisted single-use nonce registry preventing approval token replay across restarts."""
+    __tablename__ = "used_approval_nonces"
+    nonce: Mapped[str] = mapped_column(String(128), primary_key=True)
+    approval_id: Mapped[str] = mapped_column(String(36), index=True)
+    consumed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ApprovalEvent(Base):
+    """Structured execution & review event log powering SSE/WebSocket live approval streams."""
+    __tablename__ = "approval_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    approval_id: Mapped[str] = mapped_column(ForeignKey("approvals.id"), index=True)
+    level: Mapped[str] = mapped_column(String(16), default="info")  # debug|info|warning|error
+    stage: Mapped[str] = mapped_column(String(48), default="lifecycle")
+    message: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RuntimeConfig(Base):
+    """Persisted non-secret runtime overrides (dry_run, daily caps, cooldowns) surviving restarts."""
+    __tablename__ = "runtime_config"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value_json: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class LLMUsageLog(Base):
+    """Per-request token, latency, failover, and estimated cost log for the multi-model router."""
+    __tablename__ = "llm_usage_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent_type: Mapped[str] = mapped_column(String(48), index=True)
+    provider: Mapped[str] = mapped_column(String(48), index=True)
+    model: Mapped[str] = mapped_column(String(128))
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    success: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProfessorContact(Base):
+    """Academic outreach CRM record with 30-day cooldown & reply-checked follow-up tracking."""
+    __tablename__ = "professor_contacts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    institution: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    homepage_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    openalex_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    semantic_scholar_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    research_topics: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="discovered", index=True)  # discovered|drafted|sent|replied|cooldown|declined
+    last_contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    followup_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PaperSource(Base):
+    """Verified academic paper stored verbatim from OpenAlex, Semantic Scholar, or arXiv."""
+    __tablename__ = "paper_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    professor_id: Mapped[int] = mapped_column(ForeignKey("professor_contacts.id"), index=True)
+    source_api: Mapped[str] = mapped_column(String(32), index=True)  # openalex|semantic_scholar|arxiv
+    external_id: Mapped[str] = mapped_column(String(255), index=True)
+    title: Mapped[str] = mapped_column(String(512))
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    abstract_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_response: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobApplicationRun(Base):
+    """Audit & screenshot log of each dry-run or live Playwright job application execution."""
+    __tablename__ = "job_application_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(ForeignKey("opportunities.id"), index=True)
+    approval_id: Mapped[str] = mapped_column(ForeignKey("approvals.id"), index=True)
+    application_url: Mapped[str] = mapped_column(String(1024), index=True)
+    ats_type: Mapped[str | None] = mapped_column(String(32), nullable=True)  # greenhouse|lever|ashby|rss|generic
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)  # queued|executing|completed|needs_human_handoff|failed
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=True)
+    screenshot_paths: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    form_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    handoff_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ArxivPreprint(Base):
+    """Fresh arXiv preprint tracked by the daily Research Radar watcher."""
+    __tablename__ = "arxiv_preprints"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    arxiv_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # canonical without vN
+    version: Mapped[str] = mapped_column(String(16), default="v1")
+    title: Mapped[str] = mapped_column(String(1024))
+    authors: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    categories: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    abstract: Mapped[str] = mapped_column(Text, default="")
+    pdf_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    abs_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    relevance_score: Mapped[float | None] = mapped_column(Float, nullable=True, index=True)
+    relevance_rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    matched_topics: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    local_pdf_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outreach_approval_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True
+    )
+    raw_xml: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PreprintChunk(Base):
+    """Page-level overlapping text chunk extracted from an indexed arXiv PDF."""
+    __tablename__ = "preprint_chunks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    preprint_id: Mapped[int] = mapped_column(
+        ForeignKey("arxiv_preprints.id", ondelete="CASCADE"), index=True
+    )
+    page_number: Mapped[int] = mapped_column(Integer, default=1)
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0)
+    content: Mapped[str] = mapped_column(Text)
+    embedding_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ResearchBriefing(Base):
+    """Generated 5-bullet morning research briefing over fresh arXiv preprints."""
+    __tablename__ = "research_briefings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    briefing_date: Mapped[str] = mapped_column(String(16), index=True)  # YYYY-MM-DD
+    headline: Mapped[str] = mapped_column(String(512), default="")
+    bullets: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    top_preprint_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    telegram_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PrepDossier(Base):
+    """Reply-triggered or manual Interview & Lab-Meeting Prep Dossier (Phase 6D)."""
+    __tablename__ = "prep_dossiers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dossier_type: Mapped[str] = mapped_column(String(32), index=True)  # job_interview | lab_meeting
+    professor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("professor_contacts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    application_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    opportunity_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("opportunities.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    trigger_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    event_datetime: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    structured_content: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    grounded_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    markdown_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    calendar_approval_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="ready", index=True)  # ready | archived
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SkillEvolutionRun(Base):
+    """Auditable SKILL.md self-evolution diff proposal & rollback record (Phase 6E)."""
+    __tablename__ = "skill_evolution_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    skill_name: Mapped[str] = mapped_column(String(128), index=True)
+    baseline_sha256: Mapped[str] = mapped_column(String(64))
+    proposed_sha256: Mapped[str] = mapped_column(String(64))
+    unified_diff: Mapped[str] = mapped_column(Text, default="")
+    metrics_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    approval_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    backup_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="proposed", index=True)  # proposed|applied|dry_run_applied|rejected|rolled_back
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

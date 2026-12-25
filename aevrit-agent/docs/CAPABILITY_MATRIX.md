@@ -1,5 +1,7 @@
 # AEVRIT 2.1 — Capability Matrix
 
+> NEXUS update: a bundled one-shot stdio MCP echo was exercised in an isolated browser. General MCP/plugin management and authenticated central orchestration remain incomplete; see [qualification](../AEVRIT_NEXUS_FINAL_QUALIFICATION.md).
+
 Classification definitions:
 - **LIVE VERIFIED**: Observed end-to-end in live browser UI / running backend with real data.
 - **AUTOMATED TEST VERIFIED**: Verified via automated `pytest` against real SQLite/FastAPI codepaths.

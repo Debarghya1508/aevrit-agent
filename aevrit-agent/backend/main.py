@@ -6,16 +6,17 @@ import time
 import hashlib
 import json
 
-from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends
+from fastapi import FastAPI, HTTPException, Request, Response, Cookie, Header, Depends, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from backend.approvals import service as approvals
-from backend.approvals.service import ApprovalError
+from backend.approvals.executor import assert_executable_approval
+from backend.approvals.guards import GuardViolationError
+from backend.approvals.service import ApprovalConflictError, ApprovalError
 from backend.core.configuration import get_settings
+from backend.core import runtime_config as runtime_config_svc
 from backend.database.session import init_db, session_scope
 from backend.database.models import Approval
 from backend.integrations.gmail import auth as gmail_auth
@@ -112,7 +113,7 @@ def _verify_human_confirmation(token: str) -> dict | None:
 def _create_human_auth_session(account_email: str) -> str:
     """Create a session for a human who has authenticated via the browser.
     
-    This is ONLY called after browser-based interaction proves human presence.
+    This local session is not independent proof of human presence.
     """
     _cleanup_human_sessions()
     token = secrets.token_urlsafe(32)
@@ -147,6 +148,7 @@ async def lifespan(app: FastAPI):
     init_db()
     agent_svc.recover_interrupted_runs()
     task_planner.recover_interrupted_plans()
+    agent_coordinator.recover_interrupted_missions()
     approvals.expire_stale()
     skills_manager.ensure_default_skills()
     flow_workflows.register_all()
@@ -176,7 +178,6 @@ def integrations() -> dict[str, Any]:
     return {
         "gmail": gmail.connection_status(),
         "calendar": calendar_service.connection_status(),
-        "whatsapp": social_connect.whatsapp_connection_status(),
         "linkedin": social_connect.linkedin_connection_status(),
     }
 
@@ -300,7 +301,7 @@ def calendar_reminders(days: int = 14, timezone: str = "Asia/Kolkata") -> dict[s
 
 @app.get("/api/calendar/drafts")
 def calendar_drafts_list() -> dict[str, Any]:
-    return {"drafts": calendar_service.draft_list(), "writes_enabled": calendar_service.CALENDAR_WRITES_ENABLED}
+    return {"drafts": calendar_service.draft_list(), "writes_enabled": calendar_service.calendar_writes_enabled()}
 
 
 @app.post("/api/calendar/drafts")
@@ -381,6 +382,12 @@ def gmail_messages(query: str = "", max_results: int = 25, page_token: str | Non
         return {"messages": [gmail.serialize_message(m) for m in messages], "next_page_token": next_token}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail message details could not be retrieved. Please retry.")
+        return {"messages": [gmail.serialize_message(m) for m in e.messages],
+                "next_page_token": e.next_page_token, "partial": True,
+                "failed_count": e.failed_count}
     except Exception as e:
         msg = str(e)
         if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
@@ -421,6 +428,15 @@ def gmail_deadlines() -> dict[str, Any]:
         return {"deadlines": gmail.extract_deadlines()}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail deadline scan could not retrieve message details. Please retry.")
+        return {"deadlines": [], "partial": True, "failed_count": e.failed_count}
+    except Exception as e:
+        msg = str(e)
+        if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
+            raise HTTPException(status_code=429, detail="Gmail API rate limit reached. Please wait a few seconds and retry.")
+        raise HTTPException(status_code=502, detail=f"Gmail deadline scan failed: {msg}")
 
 
 @app.get("/api/gmail/classify")
@@ -428,18 +444,36 @@ def gmail_classify(max_results: int = 50) -> dict[str, Any]:
     """Classify recent messages by category (recruiter, interview, deadline, etc.)."""
     try:
         messages, _ = gmail.list_messages(max_results=max_results)
-        classified = []
-        for m in messages:
-            cat = gmail.classify(m.from_addr, m.subject, m.snippet)
-            classified.append({
-                "id": m.id, "thread_id": m.thread_id, "from": m.from_addr,
-                "subject": m.subject, "snippet": m.snippet,
-                "date": m.internal_date.isoformat() if m.internal_date else None,
-                "labels": m.labels, "category": cat
-            })
-        return {"classified": classified}
+        partial = False
+        failed_count = 0
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail message details could not be retrieved. Please retry.")
+        messages = e.messages
+        partial = True
+        failed_count = e.failed_count
+    except Exception as e:
+        msg = str(e)
+        if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
+            raise HTTPException(status_code=429, detail="Gmail API rate limit reached. Please wait a few seconds and retry.")
+        raise HTTPException(status_code=502, detail=f"Gmail classify request failed: {msg}")
+
+    classified = []
+    for m in messages:
+        cat = gmail.classify(m.from_addr, m.subject, m.snippet)
+        classified.append({
+            "id": m.id, "thread_id": m.thread_id, "from": m.from_addr,
+            "subject": m.subject, "snippet": m.snippet,
+            "date": m.internal_date.isoformat() if m.internal_date else None,
+            "labels": m.labels, "category": cat
+        })
+    result: dict[str, Any] = {"classified": classified}
+    if partial:
+        result["partial"] = True
+        result["failed_count"] = failed_count
+    return result
 
 
 class PrepareReplyIn(BaseModel):
@@ -580,24 +614,24 @@ class HumanSessionOut(BaseModel):
 
 @app.post("/api/human/session/init")
 def human_init_session(response: Response) -> HumanSessionOut:
-    """Human visits Approval Centre and clicks "Authenticate".
-    
-    SECURITY NOTE: This creates a session cookie that:
-    - Is HttpOnly (JavaScript cannot read it)
-    - Is SameSite=strict (prevents cross-origin usage)
-    - BUT scripts on the same machine CAN still obtain it
-    
-    Therefore, real email sending is DISABLED. Only draft creation
-    and approval REQUESTS are allowed. The user must manually enable
-    sends by editing config after understanding the risk.
+    """Human visits Approval Centre and clicks "Start review session".
+
+    In live mode (`dry_run=False`), requires Gmail OAuth to be connected.
+    In `DRY_RUN=true` mode, falls back to a local-only review identity
+    (`local-dry-run@localhost`) so the Approval Centre can be inspected,
+    edited, and dry-run tested before connecting Gmail OAuth.
     """
     account_email = _resolve_gmail_account()
     if not account_email:
-        raise HTTPException(
-            status_code=400, 
-            detail="Gmail must be connected. Complete OAuth first."
-        )
-    
+        rt_cfg = runtime_config_svc.get_runtime_config()
+        if bool(rt_cfg.get("dry_run", True)):
+            account_email = "local-dry-run@localhost"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Gmail must be connected before starting a live approval session. Complete OAuth first.",
+            )
+
     token = _create_human_auth_session(account_email)
     response.set_cookie(
         key="human_session",
@@ -629,6 +663,14 @@ def human_session_status(human_session: str | None = Cookie(default=None)) -> di
     return {"valid": False, "account_email": None}
 
 
+def _get_human_session(request: Request | None) -> dict | None:
+    """Return the verified human session dict if present and valid, else None."""
+    if request is None:
+        return None
+    token = request.cookies.get("human_session")
+    return _verify_human_auth_session(token)
+
+
 def _require_human_session(human_session: str | None = Cookie(default=None)) -> dict:
     """Dependency to require valid human session."""
     session = _verify_human_auth_session(human_session)
@@ -645,7 +687,7 @@ def _require_human_session(human_session: str | None = Cookie(default=None)) -> 
 # ---------------------------------------------------------------------------
 
 SENDS_ENABLED = False  # Fail-safe default: real sends disabled
-PUBLISHES_ENABLED = False  # Fail-safe default: social publishing (LinkedIn) disabled
+PUBLISHES_ENABLED = SETTINGS.linkedin_publishes_enabled  # Explicit opt-in; approval required.
 
 @app.post("/api/approvals")
 def create_approval(req: ApprovalIn) -> dict[str, Any]:
@@ -674,88 +716,1197 @@ def create_approval(req: ApprovalIn) -> dict[str, Any]:
 
 
 @app.get("/api/approvals")
-def list_approvals(status: str | None = None, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
-    return {"approvals": approvals.list_approvals(status)}
+def list_approvals(
+    status: str | None = None,
+    agent_type: str | None = None,
+    priority: str | None = None,
+    limit: int = 100,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    return {
+        "approvals": approvals.list_approvals(
+            status=status,
+            limit=limit,
+            agent_type=agent_type,
+            priority=priority,
+        ),
+        "runtime_config": runtime_config_svc.get_runtime_config(),
+    }
 
 
-class DecisionIn(BaseModel):
-    decision: str  # approve | reject | cancel
+@app.get("/api/approvals/{approval_id}")
+def get_approval_detail(
+    approval_id: str,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    item = approvals.get_approval(approval_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    item["events"] = approvals.list_approval_events(approval_id)
+    return item
 
 
-@app.post("/api/approvals/{approval_id}/decision")
-def decide_approval(approval_id: str, req: DecisionIn, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
+class ApprovalEditIn(BaseModel):
+    payload: dict[str, Any]
+    summary: str | None = None
+
+
+@app.patch("/api/approvals/{approval_id}")
+def edit_approval(
+    approval_id: str,
+    req: ApprovalEditIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
     try:
-        return approvals.decide(approval_id, req.decision)
+        return approvals.edit_approval_payload(approval_id, req.payload, summary=req.summary)
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ApprovalError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.post("/api/approvals/{approval_id}/execute")
-def execute_approval(
-    approval_id: str, 
+class EditAndApproveIn(BaseModel):
+    payload: dict[str, Any] | None = None
+    summary: str | None = None
+
+
+@app.post("/api/approvals/{approval_id}/edit-and-approve")
+def edit_and_approve_approval(
+    approval_id: str,
+    req: EditAndApproveIn,
     human_session: dict = Depends(_require_human_session),
 ) -> dict[str, Any]:
-    """Execute an approved action exactly once. Verifies binding before sending.
-    
-    SECURITY: This endpoint is disabled by default (SENDS_ENABLED=False).
-    The user must explicitly enable sends to allow this to work.
-    """
-    if not SENDS_ENABLED:
-        raise HTTPException(
-            status_code=403, 
-            detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable."
+    actor = (human_session.get("account_email") or "human:studio").strip()
+    try:
+        return approvals.edit_and_approve(
+            approval_id,
+            actor=actor,
+            payload=req.payload,
+            summary=req.summary,
         )
-    
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class DecisionIn(BaseModel):
+    decision: str  # approve | reject | cancel
+    user_feedback: str | None = None
+    teach_agent: bool = False
+
+
+@app.post("/api/approvals/{approval_id}/decision")
+def decide_approval(
+    approval_id: str,
+    req: DecisionIn,
+    request: Request,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    actor = (human_session.get("account_email") or "human:studio").strip()
+    client_ip = request.client.host if request.client else None
+    try:
+        return approvals.decide(
+            approval_id,
+            req.decision,
+            requester_ip=client_ip,
+            actor=actor if req.decision == "approve" else None,
+            user_feedback=req.user_feedback,
+            teach_agent=req.teach_agent,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/approvals/{approval_id}/events")
+def get_approval_events(
+    approval_id: str,
+    limit: int = 200,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    item = approvals.get_approval(approval_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    return {"approval_id": approval_id, "events": approvals.list_approval_events(approval_id, limit=limit)}
+
+
+@app.get("/api/approvals/{approval_id}/stream")
+async def stream_approval_events(
+    approval_id: str,
+    request: Request,
+    human_session: dict = Depends(_require_human_session),
+) -> StreamingResponse:
+    """Server-Sent Events stream of live execution logs for one approval."""
+    import asyncio as _asyncio
+
+    if approvals.get_approval(approval_id) is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+
+    async def event_gen():
+        backlog = approvals.list_approval_events(approval_id, limit=100)
+        for ev in backlog:
+            yield f"data: {json.dumps(ev)}\n\n"
+        queue = approvals.subscribe_events(approval_id)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await _asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {json.dumps(ev)}\n\n"
+                except _asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            approvals.unsubscribe_events(queue, approval_id)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
+@app.websocket("/ws/approvals")
+async def ws_approvals(websocket: WebSocket) -> None:
+    """WebSocket stream broadcasting approval lifecycle and execution events."""
+    import asyncio as _asyncio
+
+    await websocket.accept()
+    queue = approvals.subscribe_events(None)
+    try:
+        while True:
+            try:
+                ev = await _asyncio.wait_for(queue.get(), timeout=20.0)
+                await websocket.send_json(ev)
+            except _asyncio.TimeoutError:
+                await websocket.send_json({"type": "keepalive"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        approvals.unsubscribe_events(queue, None)
+
+
+class RuntimeConfigPatchIn(BaseModel):
+    dry_run: bool | None = None
+    daily_email_cap: int | None = None
+    daily_job_app_cap: int | None = None
+    professor_cooldown_days: int | None = None
+    followup_delay_days: int | None = None
+    auto_tailor_resume: bool | None = None
+    auto_prep_dossier: bool | None = None
+    voice_enabled: bool | None = None
+    voice_tts_enabled: bool | None = None
+    telegram_voice_reply: bool | None = None
+    playwright_sandbox_mode: str | None = None
+
+
+@app.get("/api/config/runtime")
+def get_runtime_config_endpoint() -> dict[str, Any]:
+    """Return live persisted runtime configuration (never returns raw secrets)."""
+    return runtime_config_svc.get_runtime_config()
+
+
+@app.patch("/api/config/runtime")
+def patch_runtime_config_endpoint(
+    req: RuntimeConfigPatchIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Update persisted runtime safety config. Rejects dry_run=false without explicit HMAC key."""
+    updates = req.model_dump(exclude_none=True)
+    try:
+        return runtime_config_svc.update_runtime_config(updates)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/models/usage")
+def get_models_usage_endpoint(limit: int = 50) -> dict[str, Any]:
+    """Return aggregated multi-model router token, latency, failover, and cost telemetry."""
+    summary = model_router.get_llm_usage_summary(limit=limit)
+    summary["allow_cloud_processing"] = bool(SETTINGS.allow_cloud_processing)
+    if not SETTINGS.allow_cloud_processing:
+        summary["cloud_warning"] = (
+            "AEVRIT_ALLOW_CLOUD_PROCESSING is false. Cloud providers (Gemini/OpenAI) are blocked "
+            "and router calls will fall back to local Ollama or fail with explicit warnings."
+        )
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Academic Professor Outreach & User Profile API
+# ---------------------------------------------------------------------------
+
+class ProfDiscoverIn(BaseModel):
+    topics: list[str] | None = None
+    institutions: list[str] | None = None
+    per_source_limit: int = 5
+
+
+class ProfUpdateIn(BaseModel):
+    email: str | None = None
+    email_verified: bool | None = None
+    homepage_url: str | None = None
+    department: str | None = None
+    notes: str | None = None
+    status: str | None = None
+
+
+class ProfDraftIn(BaseModel):
+    professor_id: int
+    resume_pdf_path: str | None = None
+    paper_count: int | None = None
+
+
+class ProfileYamlIn(BaseModel):
+    content: str
+
+
+@app.post("/api/prof-outreach/discover")
+async def prof_outreach_discover(req: ProfDiscoverIn | None = None) -> dict[str, Any]:
+    """Discover faculty & verbatim papers via OpenAlex, Semantic Scholar (429 fallback), and arXiv."""
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    body = req or ProfDiscoverIn()
+    return await prof_discovery.discover_professors(
+        topics=body.topics,
+        institutions=body.institutions,
+        per_source_limit=body.per_source_limit,
+    )
+
+
+@app.get("/api/prof-outreach/professors")
+def prof_outreach_list(status: str | None = None, verified_only: bool = False) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return {"professors": prof_discovery.list_professors(status=status, verified_only=verified_only)}
+
+
+@app.patch("/api/prof-outreach/professors/{professor_id}")
+def prof_outreach_update(professor_id: int, req: ProfUpdateIn) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    try:
+        return prof_discovery.update_professor(
+            professor_id,
+            email=req.email,
+            email_verified=req.email_verified,
+            homepage_url=req.homepage_url,
+            department=req.department,
+            notes=req.notes,
+            status=req.status,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/prof-outreach/professors/{professor_id}/papers")
+def prof_outreach_papers(professor_id: int) -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return {"professor_id": professor_id, "papers": prof_discovery.list_professor_papers(professor_id)}
+
+
+@app.post("/api/prof-outreach/draft")
+async def prof_outreach_draft(
+    req: ProfDraftIn,
+    request: Request,
+) -> dict[str, Any]:
+    """Generate a grounded anti-cliché draft and stage an independent pending Approval."""
+    from backend.agents.prof_outreach import drafter as prof_drafter
+
+    sess = _get_human_session(request)
+    account_email = sess.get("account_email") if sess else None
+    try:
+        return await prof_drafter.draft_and_stage_professor_email(
+            req.professor_id,
+            account_email=account_email,
+            resume_pdf_path=req.resume_pdf_path,
+            paper_count=req.paper_count,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except prof_drafter.DraftValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/prof-outreach/followup-sweep")
+def api_prof_outreach_followup_sweep() -> dict[str, Any]:
+    """Run the reply-checked 10-day professor follow-up sweep (stage-only)."""
+    from backend.automation.workflows import run_professor_followup_sweep
+
+    return run_professor_followup_sweep()
+
+
+@app.get("/api/prof-outreach/crm")
+def prof_outreach_crm() -> dict[str, Any]:
+    from backend.agents.prof_outreach import discovery as prof_discovery
+
+    return prof_discovery.get_crm_summary()
+
+
+@app.get("/api/profile")
+def get_user_profile_yaml() -> dict[str, Any]:
+    """Read `data/user_profile.yaml` raw text and parsed structure."""
+    import yaml as _yaml
+
+    path = SETTINGS.user_profile_file
+    if not path.exists():
+        return {"path": str(path), "content": "", "parsed": {}}
+    text = path.read_text(encoding="utf-8")
+    try:
+        parsed = _yaml.safe_load(text) or {}
+    except Exception:
+        parsed = {}
+    return {"path": str(path), "content": text, "parsed": parsed}
+
+
+@app.put("/api/profile")
+def update_user_profile_yaml(
+    req: ProfileYamlIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Validate and save `data/user_profile.yaml`."""
+    import yaml as _yaml
+
+    try:
+        parsed = _yaml.safe_load(req.content)
+        if not isinstance(parsed, dict):
+            raise ValueError("Profile YAML must be a mapping (top-level key: value pairs).")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+
+    path = SETTINGS.user_profile_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(req.content, encoding="utf-8")
+    return {"saved": True, "path": str(path), "parsed": parsed}
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Job Hunter & Auto-Apply Agent + Screenshot Artifacts
+# ---------------------------------------------------------------------------
+
+class JobDiscoverIn(BaseModel):
+    greenhouse_boards: list[str] | None = None
+    lever_boards: list[str] | None = None
+    ashby_boards: list[str] | None = None
+    rss_feeds: list[str] | None = None
+    career_pages: list[str] | None = None
+    apply_profile_filters: bool = True
+
+
+class JobScoreStageIn(BaseModel):
+    opportunity_ids: list[int] | None = None
+    min_match_score: float | None = None
+    limit: int = 10
+    resume_pdf_path: str | None = None
+
+
+class JobTrackGmailIn(BaseModel):
+    max_results: int = 20
+
+
+@app.post("/api/job-hunter/discover")
+async def job_hunter_discover(req: JobDiscoverIn | None = None) -> dict[str, Any]:
+    """Discover roles from public ATS APIs (Greenhouse/Lever/Ashby), RSS feeds, and public pages."""
+    from backend.agents.job_hunter import discovery as job_discovery
+
+    body = req or JobDiscoverIn()
+    return await job_discovery.discover_jobs(
+        greenhouse_boards=body.greenhouse_boards,
+        lever_boards=body.lever_boards,
+        ashby_boards=body.ashby_boards,
+        rss_feeds=body.rss_feeds,
+        career_pages=body.career_pages,
+        apply_profile_filters=body.apply_profile_filters,
+    )
+
+
+@app.post("/api/job-hunter/score-and-stage")
+async def job_hunter_score_and_stage(
+    req: JobScoreStageIn | None = None,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Score discovered opportunities via LLMRouter (Gemini primary) and stage Approvals."""
+    from backend.agents.job_hunter import scorer as job_scorer
+    from backend.agents.job_hunter.profile_loader import ResumeUploadError
+
+    body = req or JobScoreStageIn()
+    sess = _get_human_session(request) if request is not None else None
+    account_email = sess.get("account_email") if sess else None
+    try:
+        return await job_scorer.score_and_stage_opportunities(
+            opportunity_ids=body.opportunity_ids,
+            min_match_score=body.min_match_score,
+            limit=body.limit,
+            account_email=account_email,
+            resume_pdf_path=body.resume_pdf_path,
+        )
+    except ResumeUploadError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/job-hunter/runs")
+def job_hunter_runs(limit: int = 50) -> dict[str, Any]:
+    """List recent JobApplicationRun records (dry-run & live)."""
+    from backend.database.models import JobApplicationRun
+    from sqlalchemy import select as _select
+
+    with session_scope() as session:
+        rows = session.execute(
+            _select(JobApplicationRun).order_by(JobApplicationRun.started_at.desc()).limit(max(1, min(limit, 200)))
+        ).scalars().all()
+        runs = [
+            {
+                "id": r.id,
+                "opportunity_id": r.opportunity_id,
+                "approval_id": r.approval_id,
+                "application_url": r.application_url,
+                "ats_type": r.ats_type,
+                "status": r.status,
+                "dry_run": bool(r.dry_run),
+                "screenshot_paths": r.screenshot_paths or [],
+                "form_fields": r.form_fields or {},
+                "handoff_reason": r.handoff_reason,
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+            }
+            for r in rows
+        ]
+    return {"runs": runs}
+
+
+@app.post("/api/job-hunter/track-gmail")
+async def job_hunter_track_gmail(req: JobTrackGmailIn | None = None) -> dict[str, Any]:
+    """Scan read-only Gmail for tracked job application status updates idempotently."""
+    from backend.agents.job_hunter import gmail_tracker
+
+    body = req or JobTrackGmailIn()
+    return await gmail_tracker.track_gmail_applications(max_results=body.max_results)
+
+
+@app.get("/api/artifacts/screenshots/{filename}")
+def get_artifact_screenshot(filename: str):
+    """Serve PNG/JPG screenshots inside `data/screenshots/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    # Reject any path separator, null byte, or parent-directory reference immediately.
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid screenshot filename.")
+
+    allowed_exts = {".png", ".jpg", ".jpeg"}
+    base_dir = SETTINGS.screenshots_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() not in allowed_exts:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Screenshot not found.")
+
+    media_type = "image/png" if candidate.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(path=str(candidate), media_type=media_type, filename=candidate.name)
+
+
+@app.get("/api/artifacts/resumes/{filename}")
+def get_artifact_resume_pdf(filename: str):
+    """Serve tailored 1-page PDFs inside `data/resumes/tailored/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid resume filename.")
+
+    base_dir = SETTINGS.resumes_tailored_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() != ".pdf":
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Tailored resume PDF not found.")
+
+    return FileResponse(
+        path=str(candidate),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{candidate.name}"'},
+    )
+
+
+@app.get("/api/artifacts/dossiers/{filename}")
+def get_artifact_dossier_markdown(filename: str):
+    """Serve generated Prep Dossier Markdown files inside `data/dossiers/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid dossier filename.")
+
+    base_dir = SETTINGS.dossiers_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() != ".md":
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Prep dossier markdown not found.")
+
+    return FileResponse(
+        path=str(candidate),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{candidate.name}"'},
+    )
+
+
+# ── Phase 6D: Interview & Lab-Meeting Prep Dossiers ──────────────────────────
+
+class PrepDossierGenerateIn(BaseModel):
+    dossier_type: str  # lab_meeting | job_interview
+    professor_id: int | None = None
+    application_id: int | None = None
+    stage_calendar: bool = True
+    event_datetime: str | None = None
+    reply_text: str | None = None
+    force: bool = False
+
+
+class PrepDossierStatusIn(BaseModel):
+    status: str  # ready | archived
+
+
+@app.get("/api/prep-dossiers")
+def list_prep_dossiers_endpoint(
+    dossier_type: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """List Prep Dossiers ordered by `created_at DESC, id DESC`."""
+    from sqlalchemy import desc, select as sa_select
+
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    safe_limit = max(1, min(int(limit), 200))
+    with session_scope() as session:
+        stmt = sa_select(PrepDossier)
+        if dossier_type:
+            stmt = stmt.where(PrepDossier.dossier_type == dossier_type.strip())
+        if status:
+            stmt = stmt.where(PrepDossier.status == status.strip())
+        stmt = stmt.order_by(desc(PrepDossier.created_at), desc(PrepDossier.id)).limit(safe_limit)
+        rows = session.execute(stmt).scalars().all()
+        items = [serialize_dossier(r) for r in rows]
+    return {"ok": True, "count": len(items), "dossiers": items}
+
+
+@app.get("/api/prep-dossiers/{dossier_id}")
+def get_prep_dossier_endpoint(dossier_id: int) -> dict[str, Any]:
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    with session_scope() as session:
+        row = session.get(PrepDossier, dossier_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Prep dossier not found.")
+        return {"ok": True, "dossier": serialize_dossier(row)}
+
+
+@app.patch("/api/prep-dossiers/{dossier_id}")
+def update_prep_dossier_status_endpoint(dossier_id: int, req: PrepDossierStatusIn) -> dict[str, Any]:
+    """Toggle dossier status between `ready` and `archived`."""
+    from datetime import datetime, timezone
+
+    from backend.agents.prep_dossier.generator import serialize_dossier
+    from backend.database.models import PrepDossier
+
+    new_status = (req.status or "").strip().lower()
+    if new_status not in {"ready", "archived"}:
+        raise HTTPException(status_code=400, detail="status must be 'ready' or 'archived'.")
+    with session_scope() as session:
+        row = session.get(PrepDossier, dossier_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Prep dossier not found.")
+        row.status = new_status
+        row.updated_at = datetime.now(timezone.utc)
+        session.flush()
+        return {"ok": True, "dossier": serialize_dossier(row)}
+
+
+@app.post("/api/prep-dossiers/generate")
+async def generate_prep_dossier_endpoint(req: PrepDossierGenerateIn) -> dict[str, Any]:
+    """Generate a grounded Prep Dossier and optionally stage pending Calendar prep block(s)."""
+    from datetime import datetime, timezone
+
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+    from backend.agents.prep_dossier.generator import (
+        generate_job_interview_dossier,
+        generate_lab_meeting_dossier,
+    )
+
+    dtype = (req.dossier_type or "").strip().lower()
+    parsed_dt: datetime | None = None
+    if req.event_datetime:
+        try:
+            parsed_dt = datetime.fromisoformat(req.event_datetime.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid event_datetime ISO string: {exc}")
+
+    try:
+        if dtype == "lab_meeting":
+            if req.professor_id is None:
+                raise HTTPException(status_code=400, detail="professor_id is required for lab_meeting dossiers.")
+            dossier = await generate_lab_meeting_dossier(
+                int(req.professor_id),
+                reply_text=req.reply_text,
+                event_datetime=parsed_dt,
+                force=bool(req.force),
+            )
+        elif dtype == "job_interview":
+            if req.application_id is None:
+                raise HTTPException(status_code=400, detail="application_id is required for job_interview dossiers.")
+            dossier = await generate_job_interview_dossier(
+                int(req.application_id),
+                reply_text=req.reply_text,
+                event_datetime=parsed_dt,
+                force=bool(req.force),
+            )
+        else:
+            raise HTTPException(status_code=400, detail="dossier_type must be 'lab_meeting' or 'job_interview'.")
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    cal_result = None
+    if req.stage_calendar and dossier.get("id") is not None:
+        cal_result = stage_calendar_prep_blocks(int(dossier["id"]), event_datetime=parsed_dt)
+        dossier["calendar_approval_ids"] = cal_result.get("approval_ids", [])
+
+    return {"ok": True, "dossier": dossier, "calendar_staging": cal_result}
+
+
+@app.post("/api/prep-dossiers/{dossier_id}/stage-calendar")
+def stage_prep_dossier_calendar_endpoint(dossier_id: int) -> dict[str, Any]:
+    """Manually stage pending Calendar prep block approval(s) for an existing Prep Dossier."""
+    from backend.agents.prep_dossier.calendar_stager import stage_calendar_prep_blocks
+
+    try:
+        return stage_calendar_prep_blocks(int(dossier_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# ── Phase 6E: Self-Evolving SKILL.md Diff Loop & Docker Playwright Sandbox ──
+
+class SkillEvolutionProposeIn(BaseModel):
+    skill_name: str
+    proposed_content_override: str | None = None
+    rationale_override: str | None = None
+
+
+@app.get("/api/skills/evolution/metrics")
+def get_skill_evolution_metrics_endpoint(limit: int = 30) -> dict[str, Any]:
+    """Return grounded SQLite edit-distance/reply/conversion telemetry & evolution run history."""
+    from backend.hermes_core.skill_evolver import (
+        AUTO_EVOLVABLE_SKILLS,
+        compute_skill_telemetry,
+        list_evolution_runs,
+    )
+
+    return {
+        "ok": True,
+        "auto_evolvable_skills": list(AUTO_EVOLVABLE_SKILLS),
+        "telemetry": compute_skill_telemetry(),
+        "runs": list_evolution_runs(limit=limit),
+    }
+
+
+@app.post("/api/skills/evolution/propose")
+async def propose_skill_evolution_endpoint(req: SkillEvolutionProposeIn) -> dict[str, Any]:
+    """Propose a minimal unified-diff SKILL.md update and stage a pending `skill_update` Approval."""
+    from backend.hermes_core.skill_evolver import SkillSafetyError, propose_skill_update
+
+    try:
+        return await propose_skill_update(
+            req.skill_name,
+            proposed_content_override=req.proposed_content_override,
+            rationale_override=req.rationale_override,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (SkillSafetyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/skills/evolution/{run_id}/rollback")
+def stage_skill_rollback_endpoint(run_id: int) -> dict[str, Any]:
+    """Stage a pending rollback `skill_update` Approval restoring a confined backup snapshot."""
+    from backend.hermes_core.skill_evolver import SkillSafetyError, stage_skill_rollback
+
+    try:
+        return stage_skill_rollback(int(run_id))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (SkillSafetyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/sandbox/status")
+def get_sandbox_status_endpoint() -> dict[str, Any]:
+    """Return Docker CLI, daemon reachability, sandbox image status, and active sandbox mode."""
+    from backend.agents.job_hunter.sandbox_runner import detect_docker_sandbox_status
+
+    return {"ok": True, **detect_docker_sandbox_status()}
+
+
+class TailorPreviewIn(BaseModel):
+    approval_id: str
+
+
+@app.post("/api/resumes/tailor-preview")
+async def tailor_resume_preview_endpoint(
+    req: TailorPreviewIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Re-run 1-page LaTeX resume tailoring on demand for an existing `pending` approval.
+
+    Updates `payload`, recomputes `payload_hash`, and clears any stale token.
+    Rejects with HTTP 409 if the approval is not in `pending` status.
+    """
+    from backend.agents.job_hunter.profile_loader import (
+        load_user_profile,
+        resolve_resume_pdf_path,
+        validate_resume_pdf_upload,
+    )
+    from backend.documents.latex_compiler import tailor_resume_for_target
+
+    existing = approvals.get_approval(req.approval_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Approval '{req.approval_id}' not found.")
+    if existing.get("status") != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot re-tailor approval in status '{existing.get('status')}'; only 'pending' approvals may be edited.",
+        )
+
+    payload = dict(existing.get("payload") or {})
+    agent_type = str(existing.get("agent_type") or existing.get("action_type") or "job_apply")
+    profile = load_user_profile()
+
+    # Determine base PDF path (prefer previously recorded base_pdf_path, else profile master_pdf_path).
+    prev_tailoring = payload.get("resume_tailoring") if isinstance(payload.get("resume_tailoring"), dict) else {}
+    raw_base = (
+        prev_tailoring.get("base_pdf_path")
+        or payload.get("resume_pdf_path")
+        or payload.get("attachment_path")
+        or resolve_resume_pdf_path(profile)
+    )
+    resolved_base, _warn = validate_resume_pdf_upload(raw_base) if raw_base else (None, None)
+
+    if agent_type == "professor_email":
+        slug = f"prof_{payload.get('professor_id') or existing['id'][:8]}_{payload.get('professor_name') or 'faculty'}"
+        sources = payload.get("grounded_sources") or []
+        papers_text = "\n".join(
+            f"- {s.get('title', '')} ({s.get('year') or 'n.d.'}) [{s.get('source_api', '')}:{s.get('external_id', '')}]"
+            for s in sources
+            if isinstance(s, dict)
+        )
+        context = (
+            f"Professor: {payload.get('professor_name', '')} ({payload.get('institution', '')})\n"
+            f"Research papers:\n{papers_text}\n\nDraft email:\n{payload.get('body', '')}"
+        )
+        path_key = "attachment_path"
+    else:
+        slug = f"{payload.get('company') or 'company'}_{payload.get('title') or existing['id'][:8]}"
+        context = (
+            f"Company: {payload.get('company', '')}\n"
+            f"Role: {payload.get('title', '')}\n"
+            f"Matched skills: {', '.join(payload.get('matched_skills') or [])}\n"
+            f"Cover letter:\n{payload.get('cover_letter') or payload.get('body') or ''}"
+        )
+        path_key = "resume_pdf_path"
+
+    try:
+        tailoring = await tailor_resume_for_target(
+            target_type=agent_type,
+            slug=slug,
+            target_context=context,
+            profile=profile,
+            base_pdf_path=resolved_base,
+            force=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload["resume_tailoring"] = tailoring
+    if tailoring.get("using_tailored_pdf") and tailoring.get("pdf_path"):
+        payload[path_key] = tailoring["pdf_path"]
+    elif resolved_base:
+        payload[path_key] = resolved_base
+
+    try:
+        updated = approvals.edit_approval_payload(req.approval_id, payload)
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {"approval": updated, "resume_tailoring": tailoring}
+
+
+# ---------------------------------------------------------------------------
+# Phase 6B — Daily arXiv Preprint Radar, Local RAG & 48h Grounded Outreach
+# ---------------------------------------------------------------------------
+
+class RadarScanIn(BaseModel):
+    lookback_hours: int | None = None
+    min_radar_score: int | None = None
+    max_pdfs: int | None = None
+    push_telegram: bool = False
+
+
+class RadarAskIn(BaseModel):
+    query: str
+    arxiv_id: str | None = None
+    top_k: int = 5
+
+
+class RadarStageOutreachIn(BaseModel):
+    email_override: str | None = None
+    verify_email: bool = False
+
+
+@app.post("/api/research-radar/scan")
+async def research_radar_scan_endpoint(
+    req: RadarScanIn | None = None,
+) -> dict[str, Any]:
+    """Scan arXiv (HTTPS), score relevance, index top PDFs, and build morning briefing."""
+    from backend.automation.workflows import run_daily_arxiv_preprint_radar_async
+
+    body = req or RadarScanIn()
+    return await run_daily_arxiv_preprint_radar_async(
+        lookback_hours=body.lookback_hours,
+        min_radar_score=body.min_radar_score,
+        max_pdfs=body.max_pdfs,
+        push_telegram=bool(body.push_telegram),
+    )
+
+
+@app.get("/api/research-radar/preprints")
+def research_radar_list_preprints_endpoint(
+    min_score: float | None = None,
+    indexed_only: bool = False,
+    category: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """List fresh arXiv preprints with optional filters."""
+    from sqlalchemy import select as sa_select
+
+    from backend.database.models import ArxivPreprint
+
+    safe_limit = max(1, min(int(limit), 200))
+    with session_scope() as session:
+        stmt = sa_select(ArxivPreprint)
+        if min_score is not None:
+            stmt = stmt.where(ArxivPreprint.relevance_score >= float(min_score))
+        if indexed_only:
+            stmt = stmt.where(ArxivPreprint.indexed_at.is_not(None))
+        stmt = stmt.order_by(
+            ArxivPreprint.relevance_score.desc().nullslast(),
+            ArxivPreprint.published_at.desc().nullslast(),
+        ).limit(safe_limit * 2 if category else safe_limit)
+        rows = session.execute(stmt).scalars().all()
+
+        items: list[dict[str, Any]] = []
+        cat_filter = (category or "").strip().lower()
+        for r in rows:
+            cats = list(r.categories or [])
+            if cat_filter and not any(cat_filter == c.lower() for c in cats):
+                continue
+            items.append({
+                "id": r.id,
+                "arxiv_id": r.arxiv_id,
+                "version": r.version,
+                "title": r.title,
+                "authors": list(r.authors or []),
+                "categories": cats,
+                "abstract": r.abstract,
+                "pdf_url": r.pdf_url,
+                "abs_url": r.abs_url,
+                "published_at": r.published_at.isoformat() if r.published_at else None,
+                "relevance_score": r.relevance_score,
+                "relevance_rationale": r.relevance_rationale,
+                "matched_topics": list(r.matched_topics or []),
+                "local_pdf_path": r.local_pdf_path,
+                "indexed": r.indexed_at is not None,
+                "indexed_at": r.indexed_at.isoformat() if r.indexed_at else None,
+                "outreach_approval_id": r.outreach_approval_id,
+            })
+            if len(items) >= safe_limit:
+                break
+
+    return {"ok": True, "count": len(items), "preprints": items}
+
+
+@app.get("/api/research-radar/briefings/latest")
+def research_radar_latest_briefing_endpoint() -> dict[str, Any]:
+    """Return the newest morning briefing ordered by `created_at DESC, id DESC`."""
+    from backend.agents.arxiv_radar.briefing import get_latest_briefing
+
+    return {"ok": True, "briefing": get_latest_briefing()}
+
+
+@app.post("/api/research-radar/ask")
+async def research_radar_ask_endpoint(req: RadarAskIn) -> dict[str, Any]:
+    """Grounded RAG Q&A over indexed arXiv PDFs (returns empty-hit refusal when unmatched)."""
+    from backend.agents.arxiv_radar.rag_index import query_preprint_rag
+
+    if not (req.query or "").strip():
+        raise HTTPException(status_code=400, detail="Query must not be empty.")
+    return await query_preprint_rag(
+        req.query.strip(),
+        arxiv_id=req.arxiv_id.strip() if req.arxiv_id else None,
+        top_k=max(1, min(int(req.top_k), 15)),
+    )
+
+
+@app.post("/api/research-radar/preprints/{preprint_id}/stage-outreach")
+async def research_radar_stage_outreach_endpoint(
+    preprint_id: int,
+    req: RadarStageOutreachIn | None = None,
+) -> dict[str, Any]:
+    """Stage a grounded 48-hour professor outreach draft into the Approval Center (pending only)."""
+    from backend.agents.arxiv_radar.outreach_bridge import stage_preprint_outreach
+    from backend.agents.prof_outreach.drafter import DraftValidationError
+    from backend.approvals.guards import GuardViolationError
+
+    body = req or RadarStageOutreachIn()
+    try:
+        return await stage_preprint_outreach(
+            preprint_id,
+            email_override=body.email_override,
+            verify_email=bool(body.verify_email),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, DraftValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except GuardViolationError as exc:
+        raise HTTPException(status_code=409, detail=exc.message)
+
+
+@app.post("/api/approvals/{approval_id}/execute")
+def execute_approval(
+    approval_id: str,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Execute an approved action exactly once under the hard cryptographic approval gate.
+
+    Enforces:
+    - Live RuntimeConfig dry_run flag (default true: simulates without dispatching).
+    - assert_executable_approval(): status == 'approved', non-null decided_at, human actor,
+      matching canonical payload_hash, valid single-use HMAC approval_token.
+    - All Phase 2 safety guards (cooldown, daily cap, duplicate job URL, grounded citations).
+    """
     with session_scope() as session:
         approval = session.get(Approval, approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="Approval not found")
         if approval.status != "approved":
             raise HTTPException(status_code=400, detail=f"Approval not approved (status={approval.status})")
-        # Account binding: verify approval was for the same account as the human session
-        # Fails closed: must have matching account_email for both approval and session
         session_email = human_session.get("account_email")
         if not approval.account_email:
             raise HTTPException(
                 status_code=403,
-                detail="Approval has no account binding - cannot execute"
+                detail="Approval has no account binding - cannot execute",
             )
-        if session_email and approval.account_email != session_email:
+        if not session_email or approval.account_email != session_email:
             raise HTTPException(
-                status_code=403, 
-                detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}"
+                status_code=403,
+                detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}",
             )
         payload = dict(approval.payload)
         action_type = approval.action_type
         ph = approval.payload_hash
 
-    if approvals.has_executed(ph):
-        raise HTTPException(status_code=409, detail="This action was already executed (idempotency guard)")
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    dry_run = bool(rt_cfg["dry_run"])
 
     try:
+        assert_executable_approval(
+            approval_id,
+            actor=human_session.get("account_email"),
+            payload=payload,
+            consume_token=True,
+            enforce_guards=True,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except GuardViolationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if not dry_run:
+        if action_type == "gmail_send" and not SENDS_ENABLED:
+            raise HTTPException(
+                status_code=403,
+                detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable.",
+            )
+        if action_type == "calendar_create" and not rt_cfg["effective_calendar_writes_enabled"]:
+            raise HTTPException(status_code=403, detail="Calendar writes are disabled.")
+        if action_type == "linkedin_post" and not rt_cfg["effective_linkedin_publishes_enabled"]:
+            raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
+    if action_type not in {"gmail_send", "calendar_create", "linkedin_post", "professor_email", "followup_email", "job_apply"}:
+        raise HTTPException(status_code=400, detail="Unsupported action type")
+    if not dry_run and action_type == "linkedin_post":
+        status = social_connect.linkedin_connection_status()
+        if not status.get("connected") or not status.get("has_publish_scope") or status.get("member_urn") != payload.get("member_urn"):
+            raise HTTPException(status_code=409, detail="LinkedIn account or publish permission changed; request a new approval.")
+    if approvals.has_executed(ph) or approvals.has_uncertain_outcome(ph):
+        raise HTTPException(status_code=409, detail="This action already succeeded or has an uncertain outcome; review it before retrying")
+
+    if action_type in {"professor_email", "followup_email"}:
+        from backend.agents.prof_outreach import executor as prof_executor
+
+        try:
+            return prof_executor.execute_professor_email_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except (PermissionError,) as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except GuardViolationError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Execution failed. Review the action status before retrying.")
+
+    if action_type == "job_apply":
+        from backend.agents.job_hunter import executor as job_executor
+        from backend.agents.job_hunter.profile_loader import ResumeUploadError
+
+        try:
+            return job_executor.execute_job_apply_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except GuardViolationError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except (ResumeUploadError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Job application execution failed. Review status before retrying.")
+
+    if action_type == "skill_update":
+        from backend.hermes_core.skill_evolver import SkillSafetyError, execute_skill_update_approval
+
+        try:
+            return execute_skill_update_approval(
+                approval_id,
+                actor=human_session.get("account_email") or "human:studio",
+                gate_already_consumed=True,
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except (SkillSafetyError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=502, detail="Skill update execution failed. Review status before retrying.")
+
+    exec_approval_id = None
+    try:
+        exec_approval_id, approval_dict = approvals.begin_execution(action_type, payload, approval_id=approval_id)
+        if exec_approval_id != approval_id:
+            raise ApprovalError("Approval identity mismatch")
+        if dry_run:
+            approvals.append_approval_event(
+                exec_approval_id,
+                f"DRY_RUN enabled: simulating {action_type} without external dispatch.",
+                stage="dry_run",
+                meta={"action_type": action_type, "payload_hash": ph},
+            )
+            result = {
+                "dry_run": True,
+                "simulated": True,
+                "action_type": action_type,
+                "payload_hash": ph,
+                "message": "Simulated execution succeeded (DRY_RUN=true; no external side effect dispatched).",
+            }
+            approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
+            return {"executed": True, "dry_run": True, "result": result}
         if action_type == "gmail_send":
-            # Full execution lifecycle: begin -> execute -> complete
-            exec_approval_id, approval_dict = approvals.begin_execution(action_type, payload)
             result = gmail.send_approved(
                 payload["to"], payload["subject"], payload["body"], payload.get("thread_id")
             )
-            approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
+        elif action_type == "calendar_create":
+            result = calendar_service.create_approved_event(payload["draft_id"], approval_id=exec_approval_id)
         else:
-            raise HTTPException(status_code=400, detail=f"Unsupported action type: {action_type}")
+            result = social_connect.linkedin_create_post(payload["body"], payload["visibility"], expected_member_urn=payload["member_urn"], approval_id=exec_approval_id)
+            if not result.get("published"):
+                raise RuntimeError("LinkedIn provider did not confirm publishing")
+        approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
         return {"executed": True, "result": result}
     except ApprovalError as e:
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error="ApprovalError")
         raise HTTPException(status_code=400, detail=str(e))
+    except calendar_service.CalendarApprovalRequired as e:
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error="CalendarApprovalRequired")
+        raise HTTPException(status_code=409, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        approvals.complete_execution(approval_id, action_type, ph, False, error=str(e))
-        raise HTTPException(status_code=502, detail=f"Execution failed: {e}")
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error=type(e).__name__, outcome_unknown=True)
+        raise HTTPException(status_code=502, detail="Execution failed. Review the action status before retrying.")
 
 
 @app.post("/api/calendar/drafts/{draft_id}/approve-create")
 def calendar_drafts_approve_create(draft_id: int, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
     try:
-        return calendar_service.create_approved_event(draft_id)
+        if not calendar_service.calendar_writes_enabled():
+            raise calendar_service.CalendarWriteDisabled("Calendar writes are disabled.")
+        status = calendar_service.connection_status()
+        if not status.get("connected") or not status.get("can_write_events"):
+            raise calendar_service.CalendarNotAuthorized("Google Calendar write permission is required.")
+        account = status.get("account_email")
+        if not account or account != human_session.get("account_email"):
+            raise HTTPException(status_code=403, detail="Calendar and approval-session accounts must match.")
+        payload = calendar_service.calendar_approval_payload(draft_id)
+        approval = approvals.request_approval("calendar_create", payload, source="calendar", account_email=account, recipient=account)
+        return {"approval_id": approval["id"], "status": approval["status"], "created": False}
     except calendar_service.CalendarWriteDisabled as e:
         raise HTTPException(status_code=403, detail=str(e))
     except calendar_service.CalendarNotAuthorized as e:
@@ -782,6 +1933,28 @@ class PublicFeedIn(BaseModel):
 def career_discover_public(req: PublicFeedIn | None = None) -> dict[str, Any]:
     """Scan permitted public JSON/RSS/Atom career feeds (no scraping)."""
     return career_discovery.discover_from_public_feeds(req.feeds if req else None)
+
+
+class GoogleXRayIn(BaseModel):
+    role: str
+    location: str | None = None
+    remote_only: bool = False
+    sites: list[str] | None = None
+    skills: list[str] | None = None
+    max_results_per_site: int = 10
+
+
+@app.post("/api/career/discover/google-xray")
+def career_discover_google_xray(req: GoogleXRayIn) -> dict[str, Any]:
+    """Build Google X-Ray search queries and optionally run them via official Google Custom Search JSON API."""
+    return career_discovery.discover_from_google_xray(
+        role=req.role,
+        location=req.location,
+        remote_only=req.remote_only,
+        sites=req.sites,
+        skills=req.skills,
+        max_results_per_site=req.max_results_per_site,
+    )
 
 
 class OpportunityIn(BaseModel):
@@ -824,7 +1997,9 @@ def career_add_opportunity(req: OpportunityIn) -> dict[str, Any]:
 def career_list_opportunities(limit: int = 100, source: str | None = None, status: str | None = None) -> dict[str, Any]:
     opps = career_discovery.list_opportunities(limit, source, status)
     profile = career_ranking.build_ranking_profile()
-    return {"opportunities": career_ranking.rank(opps, profile)}
+    genuine = [o for o in opps if o.get("source") != "synthetic_fixture"]
+    demos = [o for o in opps if o.get("source") == "synthetic_fixture"]
+    return {"opportunities": career_ranking.rank(genuine, profile) + demos}
 
 
 @app.get("/api/career/opportunities/{opportunity_id}")
@@ -832,6 +2007,8 @@ def career_get_opportunity(opportunity_id: int) -> dict[str, Any]:
     opp = career_discovery.get_opportunity(opportunity_id)
     if opp is None:
         raise HTTPException(status_code=404, detail="Opportunity not found")
+    if opp.get("source") == "synthetic_fixture":
+        return {"opportunity": opp}
     profile = career_ranking.build_ranking_profile()
     ranked = career_ranking.rank([opp], profile)[0]
     return {"opportunity": ranked}
@@ -918,14 +2095,15 @@ class InternshipSearchIn(BaseModel):
 
 @app.post("/api/career/internships/discover")
 def career_discover_internships(req: InternshipSearchIn) -> dict[str, Any]:
-    """Discover internships via Google's index (avoids LinkedIn API rate limits)."""
+    """Report unavailable until a genuine internship search provider is configured."""
     jobs = career_applications.discover_internships(
         keywords=req.keywords,
         location=req.location,
         remote_only=req.remote_only,
         limit=req.limit,
     )
-    return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs)}
+    return {"jobs": [j.model_dump() for j in jobs], "count": len(jobs),
+            "available": False, "reason": "no_live_internship_search_provider"}
 
 
 # ---------------------------------------------------------------------------
@@ -1571,7 +2749,9 @@ def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
 class MultiAgentMissionIn(BaseModel):
     objective: str
     agents: list[str] | None = None
-    use_model: bool = False
+    use_model: bool = True
+    execution_mode: str = "supervisor_multi_agent"
+    allow_stage_approvals: bool = False
 
 
 @app.get("/api/agents")
@@ -1584,11 +2764,24 @@ def agents_list_missions(limit: int = 20) -> dict[str, Any]:
     return {"missions": agent_coordinator.list_missions(limit=limit)}
 
 
+@app.post("/api/agents/missions/preview")
+def agents_preview_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
+    return agent_coordinator.select_execution_mode(
+        req.objective,
+        allow_model=req.use_model,
+        allow_stage_approvals=req.allow_stage_approvals,
+    )
+
+
 @app.post("/api/agents/missions")
 def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
     try:
         return agent_coordinator.run_mission(
-            req.objective, requested_agents=req.agents, use_model=req.use_model
+            req.objective,
+            requested_agents=req.agents,
+            use_model=req.use_model,
+            execution_mode=req.execution_mode,
+            allow_stage_approvals=req.allow_stage_approvals,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1997,6 +3190,16 @@ def forge_schedule(workflow_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@app.post("/api/forge/workflows/{workflow_id}/run-nexus")
+def forge_run_nexus(workflow_id: str) -> dict[str, Any]:
+    try:
+        return forge_builder.run_nexus_workflow(workflow_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ---------------------------------------------------------------------------
 # AEVRIT VAULT — Privacy & Scoped Memory Audit (Phase 28)
 # ---------------------------------------------------------------------------
@@ -2035,7 +3238,7 @@ def diagnostics_summary() -> dict[str, Any]:
 
     return {
         "correlation_id": cid,
-        "backend_health": {"ok": True, "version": "3.5.0"},
+        "backend_health": {"ok": True, "version": SETTINGS.app_version},
         "hermes": {"available": hermes.get("available"), "configured_model": hermes.get("configured_model"), "probe_mode": hermes.get("probe_mode")},
         "integrations": {
             "gmail_connected": gmail_auth.get_credentials() is not None,
@@ -2043,7 +3246,7 @@ def diagnostics_summary() -> dict[str, Any]:
             "linkedin_connected": bool(social_connect.linkedin_connection_status().get("connected")),
             "sends_enabled": SENDS_ENABLED,
             "publishes_enabled": PUBLISHES_ENABLED,
-            "calendar_writes_enabled": bool(getattr(calendar_auth, "CALENDAR_WRITES_ENABLED", False)),
+            "calendar_writes_enabled": calendar_service.calendar_writes_enabled(),
         },
         "scheduler": {"total_jobs": len(jobs), "enabled_jobs": sum(1 for j in jobs if j.enabled), "recent_failed_runs": failed_list},
         "database": db_health,
@@ -2696,15 +3899,11 @@ def connect_hub_summary() -> dict[str, Any]:
         sends_enabled=SENDS_ENABLED,
         publishes_enabled=PUBLISHES_ENABLED,
     )
-    wa_convos = social_connect.inbound_store.list_conversations(limit=50)
     with session_scope() as session:
-        wa_drafts = session.execute(select(ConnectDraft).where(ConnectDraft.platform == "whatsapp")).scalars().all()
         li_hist = session.execute(select(ConnectHistory).where(ConnectHistory.platform == "linkedin")).scalars().all()
     return {
         "capabilities": caps,
         "counts": {
-            "whatsapp_conversations": len(wa_convos),
-            "whatsapp_drafts": len(wa_drafts),
             "linkedin_history_items": len(li_hist),
         },
     }
@@ -2771,15 +3970,7 @@ def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
     Blocked by default: WhatsApp real sends require the same trustworthy human-approval
     boundary as Gmail sends (still unqualified; see SECURITY.md limitation #1).
     """
-    if not SENDS_ENABLED:
-        raise HTTPException(status_code=403, detail="WhatsApp sends disabled (SENDS_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.whatsapp_send_text(req.to, req.body)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {e}")
+    raise HTTPException(status_code=403, detail="WhatsApp sending is unavailable until Approval Centre execution is qualified.")
 
 
 @app.get("/api/connect/linkedin/auth/status")
@@ -2809,21 +4000,29 @@ def linkedin_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
     except social_connect.SocialAuthError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {e}")
+        raise HTTPException(status_code=400, detail=f"LinkedIn OAuth exchange failed: {social_connect._redact_secrets(e)}")
 
 
 @app.post("/api/connect/linkedin/post")
 def linkedin_post(req: LinkedInPostIn, request: Request) -> dict[str, Any]:
-    """Create a LinkedIn member post — requires human session + PUBLISHES_ENABLED (disabled by default)."""
+    """Prepare an account-bound post for review; never publish from this route."""
     if not PUBLISHES_ENABLED:
-        raise HTTPException(status_code=403, detail="LinkedIn publishing disabled (PUBLISHES_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.linkedin_create_post(req.commentary, req.visibility)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"LinkedIn post failed: {e}")
+        raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
+    human_session = _verify_human_auth_session(request.cookies.get("human_session"))
+    if not human_session or not human_session.get("account_email"):
+        raise HTTPException(status_code=403, detail="Open Approval Centre and authenticate before preparing a post.")
+    commentary = req.commentary.strip()
+    if not commentary or len(commentary) > 3000 or req.visibility not in {"PUBLIC", "CONNECTIONS"} or req.approval_id:
+        raise HTTPException(status_code=400, detail="Provide post text up to 3000 characters and a supported audience.")
+    status = social_connect.linkedin_connection_status()
+    member = status.get("member_urn")
+    if not status.get("connected") or not status.get("has_publish_scope") or not member:
+        raise HTTPException(status_code=403, detail="Connect LinkedIn with posting permission first.")
+    name = str((status.get("account") or {}).get("name") or "LinkedIn account")[:120]
+    payload = {"subject": "LinkedIn post", "to": f"{name} ({member}) · {req.visibility}", "body": commentary,
+               "visibility": req.visibility, "member_urn": member}
+    record = approvals.request_approval("linkedin_post", payload, source="linkedin", account_email=human_session["account_email"], recipient=member)
+    return {"approval_id": record["id"], "status": record["status"], "published": False}
 
 
 @app.get("/api/agent/runtime")
@@ -2834,6 +4033,301 @@ def agent_runtime_status() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Desktop / Production Static Frontend Serving (Phase 18)
 # ---------------------------------------------------------------------------
+
+class SentinelOcrIn(BaseModel):
+    image_base64: str
+
+
+class VoiceAudioIn(BaseModel):
+    audio_base64: str = Field(max_length=1_400_000)
+
+
+class VoiceSpeechIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+
+
+class VoiceTtsIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+    voice: str | None = None
+
+
+class VoiceCommandIn(BaseModel):
+    transcript: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/voice/status")
+def voice_status() -> dict[str, Any]:
+    from backend.voice.stt import get_stt_status
+    from backend.voice.transcription import voice_status as get_voice_status
+    from backend.voice.tts import get_tts_status
+
+    base = get_voice_status()
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    stt = get_stt_status()
+    tts = get_tts_status()
+    return {
+        **base,
+        **stt,
+        **tts,
+        "voice_enabled": bool(rt_cfg.get("voice_enabled", True)),
+        "voice_tts_enabled": bool(rt_cfg.get("voice_tts_enabled", True)),
+        "telegram_voice_reply": bool(rt_cfg.get("telegram_voice_reply", False)),
+    }
+
+
+@app.post("/api/voice/transcribe")
+async def voice_transcribe(request: Request) -> dict[str, Any]:
+    from pydantic import ValidationError as PydanticValidationError
+    from backend.voice.stt import VoiceBackendUnavailableError, transcribe_audio_bytes
+    from backend.voice.transcription import transcribe_audio
+
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    if not bool(rt_cfg.get("voice_enabled", True)):
+        raise HTTPException(status_code=403, detail="Voice commands are disabled in Settings.")
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="Missing multipart audio file field ('file').")
+        raw_bytes = await upload.read()
+        raw_dur = form.get("duration_seconds")
+        dur_val: float | None = None
+        if raw_dur is not None and str(raw_dur).strip():
+            try:
+                dur_val = float(str(raw_dur))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid duration_seconds value.")
+        try:
+            res = await transcribe_audio_bytes(
+                raw_bytes,
+                content_type=getattr(upload, "content_type", None),
+                filename=getattr(upload, "filename", None),
+                duration_seconds=dur_val,
+            )
+            return {**res, "text": res["transcript"]}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except VoiceBackendUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+
+    # Legacy JSON payload: {"audio_base64": "..."}
+    try:
+        body = await request.json()
+        req = VoiceAudioIn.model_validate(body)
+    except (ValueError, PydanticValidationError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON voice payload: {exc}")
+    try:
+        return transcribe_audio(req.audio_base64)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/speak")
+def voice_speak(req: VoiceSpeechIn) -> Response:
+    from backend.voice.transcription import synthesize_speech
+    try:
+        return Response(synthesize_speech(req.text), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/tts")
+async def voice_tts(req: VoiceTtsIn) -> Response:
+    from backend.voice.tts import VoiceTTSUnavailableError, synthesize_neural_speech
+
+    try:
+        audio_bytes, backend_name = await synthesize_neural_speech(req.text, voice=req.voice)
+        return Response(
+            audio_bytes,
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "no-store",
+                "X-JARVIS-TTS-Backend": backend_name,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except VoiceTTSUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.post("/api/voice/command")
+async def voice_command(request: Request) -> dict[str, Any]:
+    from pydantic import ValidationError as PydanticValidationError
+    from backend.voice.intent_router import route_voice_command
+    from backend.voice.stt import VoiceBackendUnavailableError, transcribe_audio_bytes
+
+    rt_cfg = runtime_config_svc.get_runtime_config()
+    if not bool(rt_cfg.get("voice_enabled", True)):
+        raise HTTPException(status_code=403, detail="Voice commands are disabled in Settings.")
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    transcript = ""
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="Missing multipart audio file field ('file').")
+        raw_bytes = await upload.read()
+        raw_dur = form.get("duration_seconds")
+        dur_val: float | None = None
+        if raw_dur is not None and str(raw_dur).strip():
+            try:
+                dur_val = float(str(raw_dur))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid duration_seconds value.")
+        try:
+            stt_res = await transcribe_audio_bytes(
+                raw_bytes,
+                content_type=getattr(upload, "content_type", None),
+                filename=getattr(upload, "filename", None),
+                duration_seconds=dur_val,
+            )
+            transcript = str(stt_res.get("transcript") or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except VoiceBackendUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+    else:
+        try:
+            body = await request.json()
+            req = VoiceCommandIn.model_validate(body)
+            transcript = req.transcript
+        except (ValueError, PydanticValidationError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON voice command payload: {exc}")
+
+    return await route_voice_command(transcript)
+
+
+class NexusToolTestIn(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class NexusToolStateIn(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/nexus/tools")
+def nexus_tools() -> dict[str, Any]:
+    from backend.nexus.catalog import list_tools
+    return {"tools": list_tools()}
+
+
+@app.post("/api/nexus/knowledge/search")
+def nexus_knowledge_search(req: NexusToolTestIn) -> dict[str, Any]:
+    from backend.nexus.catalog import studio_knowledge_search
+    try:
+        return studio_knowledge_search(req.arguments)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/nexus/tools/{tool_id}/test")
+def nexus_test_builtin(tool_id: str, req: NexusToolTestIn) -> dict[str, Any]:
+    """Run only fixed, non-sensitive, read-only built-ins; no agent identity is accepted."""
+    from backend.nexus.catalog import execute_builtin
+    try:
+        return execute_builtin(tool_id, req.arguments)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Local tool execution failed") from exc
+
+
+@app.post("/api/nexus/tools/{tool_id}/state")
+def nexus_set_tool_state(tool_id: str, req: NexusToolStateIn) -> dict[str, Any]:
+    from backend.nexus.catalog import set_enabled
+    try:
+        return set_enabled(tool_id, req.enabled)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class NexusRoutineIn(BaseModel):
+    command: str = Field(max_length=200)
+
+
+@app.post("/api/nexus/prime/routine")
+def nexus_prime_routine(req: NexusRoutineIn) -> dict[str, Any]:
+    try:
+        return agent_coordinator.execute_nexus_routine(req.command)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Local tool execution failed") from exc
+
+
+@app.get("/api/nexus/activity")
+def nexus_activity() -> dict[str, Any]:
+    from sqlalchemy import select
+    from backend.database.models import ActivityLog
+    with session_scope() as session:
+        rows = session.execute(select(ActivityLog).where(ActivityLog.module == "nexus")
+                               .order_by(ActivityLog.id.desc()).limit(50)).scalars().all()
+        return {"activity": [{"id": row.id, "event": row.event, "detail": row.detail,
+                              "created_at": row.created_at.isoformat()} for row in rows]}
+
+
+@app.post("/api/nexus/servers/bundled-reference/register")
+def nexus_register_bundled_reference() -> dict[str, Any]:
+    """Probe and register only the bundled, read-only reference server."""
+    from backend.nexus.catalog import register_reference
+    try:
+        return register_reference()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Bundled MCP probe failed") from exc
+
+
+class SentinelTextIn(BaseModel):
+    text: str
+    task: str = "summarize"
+    source: str = "user-imported image"
+
+
+@app.post("/api/sentinel/analyze")
+def sentinel_analyze(req: SentinelTextIn) -> dict[str, Any]:
+    from backend.sentinel import intelligence
+    try:
+        if req.task == "dates":
+            return {"ok": True, **intelligence.dates(req.text)}
+        if req.task == "profile":
+            return {"ok": True, **intelligence.match_profile(req.text)}
+        return intelligence.analyze(req.text, req.task)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sentinel/save-note")
+def sentinel_save_note(req: SentinelTextIn) -> dict[str, Any]:
+    from backend.sentinel import intelligence
+    try:
+        return intelligence.save_note(req.text, req.source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sentinel/ocr")
+def sentinel_ocr(req: SentinelOcrIn) -> dict[str, Any]:
+    """Process only an explicitly supplied image; this endpoint cannot capture a screen."""
+    try:
+        from backend.sentinel.ocr import extract_image
+        return extract_image(req.image_base64)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, ImportError) as exc:
+        raise HTTPException(status_code=503, detail="Local OCR is unavailable") from exc
 
 def _mount_frontend_spa() -> None:
     from pathlib import Path
@@ -2858,6 +4352,9 @@ def _mount_frontend_spa() -> None:
         return FileResponse(str(index_html))
 
 
+# Retire the integration endpoints without deleting their stored data or credentials.
+app.router.routes[:] = [route for route in app.router.routes
+                        if not getattr(route, "path", "").startswith("/api/connect/whatsapp/")]
 _mount_frontend_spa()
 
 

@@ -1,7 +1,9 @@
 """Opportunity discovery from permitted sources (A10) — Gmail alerts, public feeds & manual JDs."""
 import html
 import json
+import os
 import re
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -361,9 +363,174 @@ def list_opportunities(limit: int = 100, source: str | None = None,
         )
         if source:
             stmt = stmt.where(Opportunity.source == source)
+        else:
+            # Explicitly requested demos remain inspectable; ordinary discovery is real-only.
+            stmt = stmt.where(Opportunity.source != "synthetic_fixture")
         if status:
             if status == "discovered":
                 stmt = stmt.where((Application.status == "discovered") | (Application.id.is_(None)))
             else:
                 stmt = stmt.where(Application.status == status)
         return [serialize_opportunity(o, a) for o, a in session.execute(stmt)]
+
+
+DEFAULT_XRAY_SITES = [
+    "linkedin.com/jobs",
+    "greenhouse.io",
+    "lever.co",
+    "ashbyhq.com",
+    "indeed.com",
+    "glassdoor.com",
+    "workday.com",
+]
+
+
+def build_google_xray_query(
+    role: str,
+    location: str | None = None,
+    remote_only: bool = False,
+    site: str = "linkedin.com/jobs",
+    skills: list[str] | None = None,
+) -> str:
+    """Build a safe Google X-Ray search query using the site: operator."""
+    clean_role = role.strip().replace('"', "")
+    clean_site = re.sub(r"^https?://", "", site.strip()).strip("/")
+    parts = [f"site:{clean_site}", f'intitle:"{clean_role}"']
+    if location and location.strip():
+        clean_loc = location.strip().replace('"', "")
+        parts.append(f'"{clean_loc}"')
+    if remote_only:
+        parts.append('("remote" OR "work from home" OR "wfh")')
+    if skills:
+        clean_skills = [f'"{s.strip().replace(chr(34), "")}"' for s in skills if s and s.strip()]
+        if clean_skills:
+            parts.append(f'({" OR ".join(clean_skills)})')
+    parts.append('("job" OR "position" OR "opening" OR "career" OR "hiring" OR "intern")')
+    parts.append('-("login" OR "signup" OR "register" OR "privacy" OR "terms")')
+    return " ".join(parts)
+
+
+def discover_from_google_xray(
+    role: str,
+    location: str | None = None,
+    remote_only: bool = False,
+    sites: list[str] | None = None,
+    skills: list[str] | None = None,
+    max_results_per_site: int = 10,
+) -> dict[str, Any]:
+    """Generate Google X-Ray queries and optionally execute them via the official Google Custom Search JSON API.
+
+    Never scrapes Google HTML or attempts to bypass CAPTCHAs/anti-bot gates.
+    """
+    clean_role = role.strip()
+    if not clean_role:
+        return {
+            "ok": False,
+            "mode": "query_builder",
+            "cse_configured": False,
+            "error": "Role is required.",
+            "queries": [],
+            "discovered": 0,
+            "stored": 0,
+            "duplicates_skipped": 0,
+            "stored_ids": [],
+            "errors": [],
+        }
+
+    target_sites = [s.strip() for s in (sites or DEFAULT_XRAY_SITES) if s and s.strip()]
+    if not target_sites:
+        target_sites = list(DEFAULT_XRAY_SITES)
+
+    queries: list[dict[str, str]] = []
+    for site in target_sites:
+        q = build_google_xray_query(
+            role=clean_role,
+            location=location,
+            remote_only=remote_only,
+            site=site,
+            skills=skills,
+        )
+        queries.append({
+            "site": site,
+            "query": q,
+            "google_url": f"https://www.google.com/search?q={urllib.parse.quote_plus(q)}",
+        })
+
+    api_key = os.environ.get("GOOGLE_CSE_API_KEY", "").strip()
+    cse_cx = os.environ.get("GOOGLE_CSE_CX", "").strip()
+    cse_configured = bool(api_key and cse_cx)
+
+    if not cse_configured:
+        return {
+            "ok": True,
+            "mode": "query_builder",
+            "cse_configured": False,
+            "note": (
+                "Generated ready-to-use Google X-Ray queries. Set GOOGLE_CSE_API_KEY and "
+                "GOOGLE_CSE_CX to fetch results automatically via the official Google Custom Search JSON API "
+                "(HTML scraping is intentionally disabled)."
+            ),
+            "queries": queries,
+            "discovered": 0,
+            "stored": 0,
+            "duplicates_skipped": 0,
+            "stored_ids": [],
+            "errors": [],
+        }
+
+    num = max(1, min(int(max_results_per_site or 10), 10))
+    discovered = 0
+    stored = 0
+    duplicates_skipped = 0
+    stored_ids: list[int] = []
+    errors: list[dict[str, str]] = []
+
+    for item in queries:
+        params = urllib.parse.urlencode({
+            "key": api_key,
+            "cx": cse_cx,
+            "q": item["query"],
+            "num": num,
+        })
+        url = f"https://www.googleapis.com/customsearch/v1?{params}"
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception as e:
+            errors.append({"site": item["site"], "error": str(e)[:200]})
+            continue
+
+        for result in payload.get("items") or []:
+            title = html.unescape(str(result.get("title") or "")).strip()
+            link = str(result.get("link") or "").strip()
+            snippet = html.unescape(str(result.get("snippet") or "")).strip()
+            if not title or not link:
+                continue
+            discovered += 1
+            saved = store_manual_opportunity(
+                title=title,
+                company=item["site"].split(".")[0].capitalize(),
+                url=link,
+                description=snippet,
+                location=location,
+                remote=True if remote_only else None,
+                source="google_xray",
+            )
+            if saved.get("duplicate"):
+                duplicates_skipped += 1
+            elif saved.get("opportunity_id"):
+                stored += 1
+                stored_ids.append(int(saved["opportunity_id"]))
+
+    return {
+        "ok": True,
+        "mode": "google_cse_api",
+        "cse_configured": True,
+        "queries": queries,
+        "discovered": discovered,
+        "stored": stored,
+        "duplicates_skipped": duplicates_skipped,
+        "stored_ids": stored_ids,
+        "errors": errors,
+    }

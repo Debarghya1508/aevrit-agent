@@ -145,17 +145,11 @@ def test_social_companions_and_truthful_integration_states(monkeypatch):
     monkeypatch.setattr(social_connect, "_load", lambda provider: None)
     client = TestClient(app)
     integ = client.get("/api/integrations").json()
-    for plat in ("whatsapp", "linkedin"):
+    for plat in ("linkedin",):
         assert integ[plat]["connected"] is False
         assert integ[plat]["status"] == "companion_only"
 
-    # WhatsApp draft CRUD
-    wa_id = "wa-test-1"
-    assert client.post("/api/connect/whatsapp/drafts", json={
-        "id": wa_id, "contact": "Recruiter", "body": "Synthetic reply", "tone": "professional", "created": "2026-12-18"
-    }).status_code == 200
-    assert len(client.get("/api/connect/whatsapp/drafts").json()["drafts"]) == 1
-    assert client.delete(f"/api/connect/whatsapp/drafts/{wa_id}").json()["deleted"] is True
+    assert "whatsapp" not in integ
 
     # LinkedIn JD analysis against verified facts + history
     career_profile.upsert_fact("basic", "name", "Ada Synth", verified=True)
@@ -336,4 +330,4 @@ async def test_synthetic_demo_cannot_access_real_tokens_even_when_regular_instan
     g_res = await gmail_tools.call_tool("gmail_list_messages", {"max_results": 3})
     assert g_res["ok"] is False and g_res["error"] == "gmail_not_authorized"
     c_res = await prod_mcp.call_tool("calendar_list_events", {"days": 7})
-    assert c_res.get("ok") is True and "SYNTHETIC" in str(c_res["result"])
+    assert c_res.get("ok") is False and c_res.get("error") == "privacy_blocked"

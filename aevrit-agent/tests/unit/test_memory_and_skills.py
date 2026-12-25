@@ -97,7 +97,7 @@ def test_real_hermes_skills_execute_version_rollback_and_delete():
     assert assess["file_exists"] is True
     assert Path(assess["file_path"]).exists()
 
-    # Seed approved career preference + synthetic opportunity and execute real skill
+    # Model a real manual opportunity using isolated test data and execute the skill.
     client = TestClient(app)
     client.post("/api/memory", json={
         "category": "approved_preference",
@@ -109,7 +109,7 @@ def test_real_hermes_skills_execute_version_rollback_and_delete():
         "title": "Synthetic Agentic AI Intern",
         "company": "SynthLab",
         "location": "Remote",
-        "source": "synthetic_fixture",
+        "source": "manual",
         "description": "Work on Agentic AI, LLMs, and RAG.",
     })
 

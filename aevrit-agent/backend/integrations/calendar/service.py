@@ -1,17 +1,31 @@
 """Google Calendar service — status, read-only events, reminders, editable drafts & guarded writes."""
 from datetime import datetime, timedelta, timezone
+import re
+import json
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from googleapiclient.discovery import build
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from backend.core.configuration import get_settings
-from backend.database.models import Application, CalendarEventDraft, Opportunity
+from backend.database.models import Application, CalendarDeadlineDraftMarker, CalendarEventDraft, Opportunity
 from backend.database.session import session_scope
 from backend.integrations.calendar import auth
 
-CALENDAR_WRITES_ENABLED = False  # Fail-safe default until hardware-verified approval channel exists
+CALENDAR_WRITES_ENABLED = get_settings().calendar_writes_enabled
+
+
+def calendar_writes_enabled() -> bool:
+    """Return the explicit local setting; unreadable policy files fail closed."""
+    if CALENDAR_WRITES_ENABLED:
+        return True
+    try:
+        policy = json.loads(get_settings().calendar_write_policy_file.read_text(encoding="utf-8"))
+        return isinstance(policy, dict) and policy.get("enabled") is True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 class CalendarNotAuthorized(Exception):
@@ -19,6 +33,10 @@ class CalendarNotAuthorized(Exception):
 
 
 class CalendarWriteDisabled(Exception):
+    pass
+
+
+class CalendarApprovalRequired(Exception):
     pass
 
 
@@ -35,7 +53,7 @@ def connection_status() -> dict[str, Any]:
         return {
             "connected": False,
             "reason": "not_authorized",
-            "writes_enabled": CALENDAR_WRITES_ENABLED,
+            "writes_enabled": calendar_writes_enabled(),
             "default_timezone": get_settings().timezone or "Asia/Kolkata",
         }
     try:
@@ -54,14 +72,14 @@ def connection_status() -> dict[str, Any]:
             "required_scopes": sorted(required_scopes),
             "missing_scopes": sorted(missing_scopes),
             "scope_upgrade_needed": len(missing_scopes) > 0,
-            "can_write_events": auth.CALENDAR_EVENTS_SCOPE in granted_scopes and CALENDAR_WRITES_ENABLED,
-            "writes_enabled": CALENDAR_WRITES_ENABLED,
+            "can_write_events": auth.CALENDAR_EVENTS_SCOPE in granted_scopes and calendar_writes_enabled(),
+            "writes_enabled": calendar_writes_enabled(),
         }
     except Exception as exc:
         return {
             "connected": False,
             "reason": f"error: {exc}",
-            "writes_enabled": CALENDAR_WRITES_ENABLED,
+            "writes_enabled": calendar_writes_enabled(),
             "default_timezone": get_settings().timezone or "Asia/Kolkata",
         }
 
@@ -235,6 +253,52 @@ def draft_list() -> list[dict[str, Any]]:
         return [_serialize_draft(d) for d in rows]
 
 
+def prepare_internship_deadline_drafts() -> dict[str, Any]:
+    """Create local, editable drafts once per saved internship; never write to Google."""
+    tz_name = get_settings().timezone or "Asia/Kolkata"
+    tz = ZoneInfo(tz_name)
+    now = datetime.now(timezone.utc)
+    created = 0
+    with session_scope() as session:
+        opportunities = session.execute(select(Opportunity).where(
+            Opportunity.deadline.is_not(None), Opportunity.source != "synthetic_fixture"
+        )).scalars().all()
+        for opp in opportunities:
+            if not re.search(r"\bintern(?:ship|s)?\b", opp.title or "", re.IGNORECASE):
+                continue
+            deadline = opp.deadline
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            if deadline <= now:
+                continue
+            if session.get(CalendarDeadlineDraftMarker, opp.id):
+                continue
+            # Respect existing manually suggested drafts, including previously created events.
+            existing = session.execute(select(CalendarEventDraft.id).where(
+                CalendarEventDraft.source_type == "opportunity",
+                CalendarEventDraft.source_ref == str(opp.id),
+            ).limit(1)).first()
+            try:
+                with session.begin_nested():
+                    session.add(CalendarDeadlineDraftMarker(opportunity_id=opp.id))
+                    session.flush()
+                    if not existing:
+                        session.add(CalendarEventDraft(
+                            title=(f"Application deadline: {opp.title}" + (f" ({opp.company})" if opp.company else ""))[:250],
+                            event_date=deadline.astimezone(tz).strftime("%Y-%m-%d"),
+                            start_time="10:00", end_time="10:30", timezone=tz_name,
+                            notes=(f"Saved Career opportunity #{opp.id}. Deadline: {deadline.isoformat()}. "
+                                   "The draft time is a placeholder; check the deadline and edit before approval."),
+                            source_type="opportunity", source_ref=str(opp.id), status="draft",
+                        ))
+                        session.flush()
+                        created += 1
+            except IntegrityError:
+                # Another scheduler already claimed this opportunity.
+                continue
+    return {"ok": True, "created": created, "external_writes": False}
+
+
 def draft_update(draft_id: int, **fields) -> dict[str, Any] | None:
     if "timezone" in fields and fields["timezone"]:
         ZoneInfo(fields["timezone"])
@@ -316,14 +380,46 @@ def draft_export_ics(draft_id: int) -> tuple[str, str]:
         return f"aevrit_event_{d.id}.ics", ics
 
 
-def create_approved_event(draft_id: int) -> dict[str, Any]:
-    """Guarded Calendar write — disabled when CALENDAR_WRITES_ENABLED=False."""
-    if not CALENDAR_WRITES_ENABLED:
+def calendar_approval_payload(draft_id: int) -> dict[str, Any]:
+    """Snapshot the exact event for review before any external write."""
+    with session_scope() as session:
+        d = session.get(CalendarEventDraft, draft_id)
+        if d is None:
+            raise ValueError("Calendar draft not found")
+        if d.status != "draft":
+            raise ValueError("Calendar draft is not available for creation")
+        event = {
+            "summary": d.title,
+            "description": d.notes or "",
+            "start": {"dateTime": f"{d.event_date}T{d.start_time}:00", "timeZone": d.timezone},
+            "end": {"dateTime": f"{d.event_date}T{d.end_time}:00", "timeZone": d.timezone},
+        }
+        return {"draft_id": d.id, "subject": d.title, "to": "Primary Google Calendar",
+                "body": f"{d.event_date} {d.start_time}–{d.end_time} ({d.timezone})\n{d.notes or ''}",
+                "event": event}
+
+
+def create_approved_event(draft_id: int, *, approval_id: str | None = None) -> dict[str, Any]:
+    """Create only the exact event bound to an executing Approval Centre record."""
+    if not calendar_writes_enabled():
         raise CalendarWriteDisabled(
-            "Google Calendar writes are disabled (CALENDAR_WRITES_ENABLED=False) because "
-            "the local approval channel cannot verify hardware human presence. Export the .ics "
-            "draft or add the event manually."
+            "Google Calendar writes are disabled. Export the .ics draft or add the event manually."
         )
+    from backend.approvals.service import payload_hash
+    from backend.database.models import Approval
+
+    with session_scope() as session:
+        approval = session.get(Approval, approval_id) if approval_id else None
+        if (approval is None or approval.status != "executing" or
+                approval.action_type != "calendar_create" or
+                approval.payload.get("draft_id") != draft_id or
+                approval.payload_hash != payload_hash(approval.payload)):
+            raise CalendarApprovalRequired("An executing Approval Centre authorization is required.")
+        approved = dict(approval.payload)
+        event_id = approval.payload_hash
+        approved_account = approval.account_email
+    if calendar_approval_payload(draft_id) != approved:
+        raise CalendarApprovalRequired("The draft changed after approval; request a new approval.")
     creds = auth.get_credentials()
     if creds is None:
         raise CalendarNotAuthorized("Google Calendar is not authorized.")
@@ -333,13 +429,11 @@ def create_approved_event(draft_id: int) -> dict[str, Any]:
         d = session.get(CalendarEventDraft, draft_id)
         if d is None:
             raise ValueError("Calendar draft not found")
-        svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
-        body = {
-            "summary": d.title,
-            "description": d.notes or "",
-            "start": {"dateTime": f"{d.event_date}T{d.start_time}:00", "timeZone": d.timezone},
-            "end": {"dateTime": f"{d.event_date}T{d.end_time}:00", "timeZone": d.timezone},
-        }
+        svc = _service()
+        current_account = svc.calendars().get(calendarId="primary").execute().get("id")
+        if not current_account or current_account != approved_account:
+            raise CalendarApprovalRequired("Calendar account changed after approval; request a new approval.")
+        body = {**approved["event"], "id": event_id}
         created = svc.events().insert(calendarId="primary", body=body).execute()
         d.status = "created"
         d.google_event_id = created.get("id")
