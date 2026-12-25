@@ -94,6 +94,27 @@ export interface GroundedSourceItem {
   url?: string | null
 }
 
+export interface ResumeTailoringSectionDiff {
+  section: string
+  before: string
+  after: string
+}
+
+export interface ResumeTailoringMeta {
+  status: 'compiled_1page' | 'overflow_fallback' | 'compiler_unavailable' | 'skipped' | string
+  compiler_used: string
+  page_count?: number | null
+  pdf_filename?: string | null
+  pdf_path?: string | null
+  pdf_sha256?: string | null
+  base_pdf_path?: string | null
+  using_tailored_pdf: boolean
+  section_diffs?: ResumeTailoringSectionDiff[]
+  keywords_highlighted?: string[]
+  warning?: string | null
+  model_used?: string | null
+}
+
 export interface ApprovalPayload {
   to?: string
   subject?: string
@@ -101,6 +122,9 @@ export interface ApprovalPayload {
   application_url?: string
   form_fields?: Record<string, string>
   grounded_sources?: GroundedSourceItem[]
+  resume_tailoring?: ResumeTailoringMeta
+  resume_pdf_path?: string | null
+  attachment_path?: string | null
   [key: string]: unknown
 }
 
@@ -147,6 +171,7 @@ export interface RuntimeConfigData {
   daily_job_app_cap: number
   professor_cooldown_days: number
   followup_delay_days: number
+  auto_tailor_resume?: boolean
   allow_cloud_processing: boolean
   hmac_key_configured: boolean
   effective_calendar_writes_enabled: boolean

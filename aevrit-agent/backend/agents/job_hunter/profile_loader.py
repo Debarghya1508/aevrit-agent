@@ -92,7 +92,12 @@ def extract_resume_text(resume_path: str | Path | None = None) -> tuple[str, str
     for raw in candidates:
         if not raw:
             continue
-        p = Path(str(raw))
+        from backend.documents.latex_compiler import normalize_resume_path
+
+        norm_raw = normalize_resume_path(str(raw))
+        if not norm_raw:
+            continue
+        p = Path(norm_raw)
         if not p.is_absolute():
             p = BASE_DIR / p
         if not p.exists() or not p.is_file():
@@ -129,13 +134,20 @@ def resolve_resume_pdf_path(profile: dict[str, Any] | None = None, override_path
 def validate_resume_pdf_upload(raw_path: str | None) -> tuple[str | None, str | None]:
     """Validate that a resume upload path is a compiled `.pdf` (never `.tex`).
 
+    Normalizes Windows/POSIX `file:///` URIs cleanly before checking extension & existence.
     Returns `(resolved_path_or_none, warning_or_none)`.
     Raises `ResumeUploadError` if a `.tex` or non-`.pdf` file is supplied.
     """
     if not raw_path or not str(raw_path).strip():
         return None, "No resume_pdf_path configured in data/user_profile.yaml."
 
-    p = Path(str(raw_path).strip())
+    from backend.documents.latex_compiler import normalize_resume_path
+
+    norm_raw = normalize_resume_path(str(raw_path).strip())
+    if not norm_raw:
+        return None, "No resume_pdf_path configured in data/user_profile.yaml."
+
+    p = Path(norm_raw)
     if not p.is_absolute():
         p = BASE_DIR / p
 

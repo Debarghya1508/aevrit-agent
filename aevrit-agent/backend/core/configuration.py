@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_allowed_chat_ids: str = ""
 
+    # Dynamic 1-page LaTeX resume tailoring (optional local compiler)
+    latex_compiler: str = ""  # "" = auto-detect (tectonic -> pdflatex -> xelatex)
+    latex_compile_timeout_seconds: int = 30
+
     # Legacy live-write flags (still gated by dry_run=False and Approval Centre)
     calendar_writes_enabled: bool = False
     linkedin_publishes_enabled: bool = False
@@ -88,6 +92,8 @@ class Settings(BaseSettings):
     user_profile_file: Path = BASE_DIR / "data" / "user_profile.yaml"
     documents_dir: Path = BASE_DIR / "data" / "documents"
     screenshots_dir: Path = BASE_DIR / "data" / "screenshots"
+    master_resume_tex_file: Path = BASE_DIR / "data" / "master_resume.tex"
+    resumes_tailored_dir: Path = BASE_DIR / "data" / "resumes" / "tailored"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
     token_dir: Path = BASE_DIR / "secrets" / "tokens"
 
@@ -115,6 +121,6 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    for sub in ("config", "data", "data/documents", "data/screenshots", "logs", "secrets", "secrets/tokens"):
+    for sub in ("config", "data", "data/documents", "data/screenshots", "data/resumes/tailored", "logs", "secrets", "secrets/tokens"):
         (BASE_DIR / sub).mkdir(parents=True, exist_ok=True)
     return settings

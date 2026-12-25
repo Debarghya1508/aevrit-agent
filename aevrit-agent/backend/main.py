@@ -896,6 +896,7 @@ class RuntimeConfigPatchIn(BaseModel):
     daily_job_app_cap: int | None = None
     professor_cooldown_days: int | None = None
     followup_delay_days: int | None = None
+    auto_tailor_resume: bool | None = None
 
 
 @app.get("/api/config/runtime")
@@ -1215,6 +1216,131 @@ def get_artifact_screenshot(filename: str):
 
     media_type = "image/png" if candidate.suffix.lower() == ".png" else "image/jpeg"
     return FileResponse(path=str(candidate), media_type=media_type, filename=candidate.name)
+
+
+@app.get("/api/artifacts/resumes/{filename}")
+def get_artifact_resume_pdf(filename: str):
+    """Serve tailored 1-page PDFs inside `data/resumes/tailored/` with strict path-traversal guards."""
+    from fastapi.responses import FileResponse
+
+    if (
+        not filename
+        or ".." in filename
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or filename.startswith(".")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid resume filename.")
+
+    base_dir = SETTINGS.resumes_tailored_dir.resolve()
+    candidate = (base_dir / filename).resolve()
+
+    if candidate.parent != base_dir or candidate.suffix.lower() != ".pdf":
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Tailored resume PDF not found.")
+
+    return FileResponse(
+        path=str(candidate),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{candidate.name}"'},
+    )
+
+
+class TailorPreviewIn(BaseModel):
+    approval_id: str
+
+
+@app.post("/api/resumes/tailor-preview")
+async def tailor_resume_preview_endpoint(
+    req: TailorPreviewIn,
+    human_session: dict = Depends(_require_human_session),
+) -> dict[str, Any]:
+    """Re-run 1-page LaTeX resume tailoring on demand for an existing `pending` approval.
+
+    Updates `payload`, recomputes `payload_hash`, and clears any stale token.
+    Rejects with HTTP 409 if the approval is not in `pending` status.
+    """
+    from backend.agents.job_hunter.profile_loader import (
+        load_user_profile,
+        resolve_resume_pdf_path,
+        validate_resume_pdf_upload,
+    )
+    from backend.documents.latex_compiler import tailor_resume_for_target
+
+    existing = approvals.get_approval(req.approval_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Approval '{req.approval_id}' not found.")
+    if existing.get("status") != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot re-tailor approval in status '{existing.get('status')}'; only 'pending' approvals may be edited.",
+        )
+
+    payload = dict(existing.get("payload") or {})
+    agent_type = str(existing.get("agent_type") or existing.get("action_type") or "job_apply")
+    profile = load_user_profile()
+
+    # Determine base PDF path (prefer previously recorded base_pdf_path, else profile master_pdf_path).
+    prev_tailoring = payload.get("resume_tailoring") if isinstance(payload.get("resume_tailoring"), dict) else {}
+    raw_base = (
+        prev_tailoring.get("base_pdf_path")
+        or payload.get("resume_pdf_path")
+        or payload.get("attachment_path")
+        or resolve_resume_pdf_path(profile)
+    )
+    resolved_base, _warn = validate_resume_pdf_upload(raw_base) if raw_base else (None, None)
+
+    if agent_type == "professor_email":
+        slug = f"prof_{payload.get('professor_id') or existing['id'][:8]}_{payload.get('professor_name') or 'faculty'}"
+        sources = payload.get("grounded_sources") or []
+        papers_text = "\n".join(
+            f"- {s.get('title', '')} ({s.get('year') or 'n.d.'}) [{s.get('source_api', '')}:{s.get('external_id', '')}]"
+            for s in sources
+            if isinstance(s, dict)
+        )
+        context = (
+            f"Professor: {payload.get('professor_name', '')} ({payload.get('institution', '')})\n"
+            f"Research papers:\n{papers_text}\n\nDraft email:\n{payload.get('body', '')}"
+        )
+        path_key = "attachment_path"
+    else:
+        slug = f"{payload.get('company') or 'company'}_{payload.get('title') or existing['id'][:8]}"
+        context = (
+            f"Company: {payload.get('company', '')}\n"
+            f"Role: {payload.get('title', '')}\n"
+            f"Matched skills: {', '.join(payload.get('matched_skills') or [])}\n"
+            f"Cover letter:\n{payload.get('cover_letter') or payload.get('body') or ''}"
+        )
+        path_key = "resume_pdf_path"
+
+    try:
+        tailoring = await tailor_resume_for_target(
+            target_type=agent_type,
+            slug=slug,
+            target_context=context,
+            profile=profile,
+            base_pdf_path=resolved_base,
+            force=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload["resume_tailoring"] = tailoring
+    if tailoring.get("using_tailored_pdf") and tailoring.get("pdf_path"):
+        payload[path_key] = tailoring["pdf_path"]
+    elif resolved_base:
+        payload[path_key] = resolved_base
+
+    try:
+        updated = approvals.edit_approval_payload(req.approval_id, payload)
+    except ApprovalConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ApprovalError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {"approval": updated, "resume_tailoring": tailoring}
 
 
 @app.post("/api/approvals/{approval_id}/execute")

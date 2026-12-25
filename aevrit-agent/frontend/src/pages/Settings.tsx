@@ -293,6 +293,22 @@ export default function Settings() {
                 </Button>
                 {runtimeCfg && (
                   <Button
+                    variant={runtimeCfg.auto_tailor_resume === false ? 'secondary' : 'primary'}
+                    size="sm"
+                    loading={saving}
+                    onClick={() =>
+                      void saveRuntimeConfig({
+                        auto_tailor_resume: runtimeCfg.auto_tailor_resume === false,
+                      })
+                    }
+                  >
+                    {runtimeCfg.auto_tailor_resume === false
+                      ? 'Auto-Tailor Resume: OFF'
+                      : 'Auto-Tailor Resume: ON'}
+                  </Button>
+                )}
+                {runtimeCfg && (
+                  <Button
                     variant={runtimeCfg.dry_run ? 'danger' : 'success'}
                     size="sm"
                     loading={saving}

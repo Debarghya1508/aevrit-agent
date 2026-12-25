@@ -22,6 +22,7 @@ EDITABLE_KEYS = (
     "daily_job_app_cap",
     "professor_cooldown_days",
     "followup_delay_days",
+    "auto_tailor_resume",
 )
 
 
@@ -41,13 +42,14 @@ def _defaults() -> dict[str, Any]:
         "daily_job_app_cap": int(s.daily_job_app_cap),
         "professor_cooldown_days": int(s.professor_cooldown_days),
         "followup_delay_days": int(s.followup_delay_days),
+        "auto_tailor_resume": True,
     }
 
 
 def _coerce_value(key: str, raw: Any) -> Any:
-    if key == "dry_run":
+    if key in ("dry_run", "auto_tailor_resume"):
         if not isinstance(raw, bool):
-            raise ValueError("dry_run must be a boolean")
+            raise ValueError(f"{key} must be a boolean")
         return raw
     if key in ("daily_email_cap", "daily_job_app_cap", "professor_cooldown_days", "followup_delay_days"):
         if isinstance(raw, bool) or not isinstance(raw, int):

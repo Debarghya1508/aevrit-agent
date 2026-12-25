@@ -52,6 +52,11 @@ agent_routes:
     fallbacks: [gemini, hermes_ollama]
     purpose: "Tailored resume bullets and cover letter drafts"
 
+  resume_tailor:
+    primary: openai
+    fallbacks: [gemini, hermes_ollama]
+    purpose: "Truthfulness-guarded 1-page LaTeX resume slot tailoring"
+
   prof_outreach:
     primary: openai
     fallbacks: [gemini, hermes_ollama]

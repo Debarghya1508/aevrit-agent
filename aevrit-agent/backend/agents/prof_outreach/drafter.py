@@ -65,13 +65,16 @@ def count_words(text: str) -> int:
 def validate_resume_attachment(attachment_path: str | None) -> tuple[str | None, str | None]:
     """Validate resume attachment path for professor emails.
 
+    Normalizes Windows/POSIX `file:///` URIs cleanly.
     Returns (resolved_path_or_none, warning_or_none).
     Hard-rejects `.tex` source files.
     """
     if not attachment_path or not str(attachment_path).strip():
         return None, "No resume PDF path configured in data/user_profile.yaml."
 
-    raw = str(attachment_path).strip()
+    from backend.documents.latex_compiler import normalize_resume_path
+
+    raw = normalize_resume_path(str(attachment_path).strip()) or ""
     if raw.lower().endswith(".tex"):
         raise DraftValidationError(
             [f"Raw LaTeX file '{raw}' cannot be attached to a professor email. Compile it to PDF first."]
@@ -355,6 +358,30 @@ async def draft_and_stage_professor_email(
     if issues:
         raise DraftValidationError(issues)
 
+    # Dynamic 1-page LaTeX resume tailoring (gracefully falls back to base PDF).
+    from backend.documents.latex_compiler import tailor_resume_for_target
+
+    papers_context = "\n".join(
+        f"- {p['title']} ({p.get('year') or 'n.d.'}) [{p['source_api']}:{p['external_id']}]"
+        for p in papers
+    )
+    tailoring = await tailor_resume_for_target(
+        target_type="professor_email",
+        slug=f"prof_{prof_dict['id']}_{prof_dict['name']}",
+        target_context=(
+            f"Professor: {prof_dict['name']} ({prof_dict.get('institution') or ''})\n"
+            f"Research papers:\n{papers_context}\n\nDraft email:\n{body}"
+        ),
+        profile=profile,
+        base_pdf_path=resolved_pdf,
+        router=llm,
+    )
+    final_attachment_path = (
+        tailoring["pdf_path"]
+        if tailoring.get("using_tailored_pdf") and tailoring.get("pdf_path")
+        else resolved_pdf
+    )
+
     payload: dict[str, Any] = {
         "to": prof_dict["email"],
         "subject": subject,
@@ -364,8 +391,9 @@ async def draft_and_stage_professor_email(
         "institution": prof_dict["institution"],
         "email_verified": prof_dict["email_verified"],
         "grounded_sources": grounded_sources,
-        "attachment_path": resolved_pdf,
+        "attachment_path": final_attachment_path,
         "attachment_warning": attachment_warning,
+        "resume_tailoring": tailoring,
         "word_count": count_words(body),
     }
 

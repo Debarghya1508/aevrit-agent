@@ -287,6 +287,30 @@ async def score_and_stage_opportunities(
             continue
 
         opp_info = result["opportunity"]
+
+        # Dynamic 1-page LaTeX resume tailoring (gracefully falls back to base PDF).
+        from backend.documents.latex_compiler import tailor_resume_for_target
+
+        tailoring = await tailor_resume_for_target(
+            target_type="job_apply",
+            slug=f"{opp_info.get('company') or 'company'}_{opp_info.get('title') or oid}",
+            target_context=(
+                f"Company: {opp_info.get('company') or ''}\n"
+                f"Role: {opp_info.get('title') or ''}\n"
+                f"Matched skills: {', '.join(result['matched_skills'])}\n"
+                f"Missing gaps: {', '.join(result['missing_gaps'])}\n"
+                f"Description:\n{(opp_info.get('description') or '')[:3500]}"
+            ),
+            profile=prof,
+            base_pdf_path=resolved_pdf,
+            router=llm,
+        )
+        final_resume_pdf = (
+            tailoring["pdf_path"]
+            if tailoring.get("using_tailored_pdf") and tailoring.get("pdf_path")
+            else resolved_pdf
+        )
+
         payload: dict[str, Any] = {
             "opportunity_id": oid,
             "company": opp_info.get("company"),
@@ -304,8 +328,9 @@ async def score_and_stage_opportunities(
             "tailored_resume_bullets": result["tailored_resume_bullets"],
             "cover_letter": result["cover_letter"],
             "form_fields": result["form_fields"],
-            "resume_pdf_path": resolved_pdf,
+            "resume_pdf_path": final_resume_pdf,
             "resume_warning": pdf_warning,
+            "resume_tailoring": tailoring,
         }
         summary = (
             f"{opp_info.get('title')} @ {opp_info.get('company') or 'Company'} "

@@ -5,6 +5,7 @@ import {
   type Approval,
   type ApprovalEventItem,
   type GmailStatus,
+  type ResumeTailoringMeta,
   type RuntimeConfigData,
 } from '../lib/api'
 import {
@@ -23,6 +24,7 @@ import {
   Check,
   CheckCircle2,
   Edit3,
+  FileText,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
@@ -66,6 +68,7 @@ export default function Approvals() {
   const eventSourceRef = useRef<EventSource | null>(null)
 
   const [busy, setBusy] = useState(false)
+  const [showPdfPreview, setShowPdfPreview] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
 
@@ -274,6 +277,63 @@ export default function Approvals() {
   const screenshots = Array.isArray(selected?.execution_result?.screenshot_paths)
     ? selected.execution_result.screenshot_paths
     : []
+  const resumeTailoring = (selected?.payload?.resume_tailoring || null) as ResumeTailoringMeta | null
+
+  const toggleResumeVariant = async (useTailored: boolean) => {
+    if (!selected || !resumeTailoring) return
+    const nextPath = useTailored ? resumeTailoring.pdf_path : resumeTailoring.base_pdf_path
+    if (!nextPath) return
+    const pathKey =
+      (selected.agent_type || selected.action_type) === 'professor_email'
+        ? 'attachment_path'
+        : 'resume_pdf_path'
+    const nextPayload: Record<string, unknown> = {
+      ...(selected.payload || {}),
+      [pathKey]: nextPath,
+      resume_tailoring: {
+        ...resumeTailoring,
+        using_tailored_pdf: useTailored,
+      },
+    }
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      await api.patch(`/approvals/${selected.id}`, { payload: nextPayload })
+      setMsg(
+        useTailored
+          ? 'Switched to tailored 1-page PDF (payload_hash recomputed; prior token cleared).'
+          : 'Switched to base master PDF (payload_hash recomputed; prior token cleared).'
+      )
+      await loadApprovals()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const retailorPreview = async () => {
+    if (!selected) return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      const res = await api.post<{ resume_tailoring: ResumeTailoringMeta }>(
+        '/resumes/tailor-preview',
+        { approval_id: selected.id }
+      )
+      setMsg(
+        `Resume tailoring refreshed: ${res.resume_tailoring.status}` +
+          (res.resume_tailoring.page_count ? ` (${res.resume_tailoring.page_count}p)` : '')
+      )
+      await loadApprovals()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="space-y-5 animate-slide-up">
@@ -536,6 +596,135 @@ export default function Approvals() {
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {/* Resume Tailoring & PDF Diff */}
+                  {resumeTailoring && (
+                    <div className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-elevated)] p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--obs-text)]">
+                          <FileText size={13} className="text-[var(--obs-cyan)]" />
+                          <span>Resume Tailoring</span>
+                          <StatusBadge
+                            tone={
+                              resumeTailoring.status === 'compiled_1page'
+                                ? 'ok'
+                                : resumeTailoring.status === 'skipped'
+                                  ? 'neutral'
+                                  : 'warn'
+                            }
+                          >
+                            {resumeTailoring.status}
+                          </StatusBadge>
+                          <span className="font-mono-tech text-[10px] text-[var(--obs-text-muted)]">
+                            compiler: {resumeTailoring.compiler_used || 'none'}
+                            {resumeTailoring.page_count != null ? ` · ${resumeTailoring.page_count}p` : ''}
+                            {resumeTailoring.pdf_sha256 ? ` · sha256:${resumeTailoring.pdf_sha256.slice(0, 10)}` : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {selected.status === 'pending' && humanSession?.valid && (
+                            <Button variant="secondary" size="sm" loading={busy} onClick={() => void retailorPreview()}>
+                              <RefreshCw size={12} /> Re-tailor
+                            </Button>
+                          )}
+                          {resumeTailoring.pdf_filename && (
+                            <>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setShowPdfPreview((v) => !v)}
+                              >
+                                {showPdfPreview ? 'Hide PDF' : 'Preview PDF'}
+                              </Button>
+                              <a
+                                href={`/api/artifacts/resumes/${encodeURIComponent(resumeTailoring.pdf_filename)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center rounded-md border border-[var(--obs-line)] bg-[var(--obs-nav)] px-2.5 py-1 text-[11px] font-medium text-[var(--obs-cyan)] hover:border-[var(--obs-cyan)]"
+                              >
+                                Open PDF
+                              </a>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {resumeTailoring.warning && (
+                        <div className="text-[11px] text-[var(--obs-warn)]">{resumeTailoring.warning}</div>
+                      )}
+
+                      {selected.status === 'pending' && humanSession?.valid && resumeTailoring.pdf_path && resumeTailoring.base_pdf_path && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant={resumeTailoring.using_tailored_pdf ? 'primary' : 'secondary'}
+                            size="sm"
+                            loading={busy}
+                            onClick={() => void toggleResumeVariant(true)}
+                          >
+                            Use Tailored PDF
+                          </Button>
+                          <Button
+                            variant={!resumeTailoring.using_tailored_pdf ? 'primary' : 'secondary'}
+                            size="sm"
+                            loading={busy}
+                            onClick={() => void toggleResumeVariant(false)}
+                          >
+                            Use Base Master PDF
+                          </Button>
+                        </div>
+                      )}
+
+                      {Array.isArray(resumeTailoring.keywords_highlighted) &&
+                        resumeTailoring.keywords_highlighted.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {resumeTailoring.keywords_highlighted.map((kw, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded bg-[var(--obs-nav)] px-2 py-0.5 font-mono-tech text-[10px] text-[var(--obs-cyan)] border border-[var(--obs-cyan)]/25"
+                              >
+                                {kw}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                      {showPdfPreview && resumeTailoring.pdf_filename && (
+                        <div className="overflow-hidden rounded border border-[var(--obs-line)] bg-black/40">
+                          <iframe
+                            title={`Tailored resume ${resumeTailoring.pdf_filename}`}
+                            src={`/api/artifacts/resumes/${encodeURIComponent(resumeTailoring.pdf_filename)}`}
+                            className="h-96 w-full"
+                          />
+                        </div>
+                      )}
+
+                      {Array.isArray(resumeTailoring.section_diffs) &&
+                        resumeTailoring.section_diffs.length > 0 && (
+                          <div className="space-y-2">
+                            {resumeTailoring.section_diffs.map((diff, idx) => (
+                              <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[11px]">
+                                <div className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)] p-2">
+                                  <div className="mb-1 font-mono-tech text-[10px] uppercase text-[var(--obs-text-muted)]">
+                                    {diff.section} · before
+                                  </div>
+                                  <pre className="whitespace-pre-wrap font-mono-tech text-[10px] text-[var(--obs-text-muted)]">
+                                    {diff.before}
+                                  </pre>
+                                </div>
+                                <div className="rounded border border-[var(--obs-ok)]/25 bg-[var(--obs-canvas)] p-2">
+                                  <div className="mb-1 font-mono-tech text-[10px] uppercase text-[var(--obs-ok)]">
+                                    {diff.section} · after
+                                  </div>
+                                  <pre className="whitespace-pre-wrap font-mono-tech text-[10px] text-[var(--obs-text-secondary)]">
+                                    {diff.after}
+                                  </pre>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                     </div>
                   )}
 
