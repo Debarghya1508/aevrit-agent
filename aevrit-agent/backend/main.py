@@ -614,24 +614,24 @@ class HumanSessionOut(BaseModel):
 
 @app.post("/api/human/session/init")
 def human_init_session(response: Response) -> HumanSessionOut:
-    """Human visits Approval Centre and clicks "Authenticate".
-    
-    SECURITY NOTE: This creates a session cookie that:
-    - Is HttpOnly (JavaScript cannot read it)
-    - Is SameSite=strict (prevents cross-origin usage)
-    - BUT scripts on the same machine CAN still obtain it
-    
-    Therefore, real email sending is DISABLED. Only draft creation
-    and approval REQUESTS are allowed. The user must manually enable
-    sends by editing config after understanding the risk.
+    """Human visits Approval Centre and clicks "Start review session".
+
+    In live mode (`dry_run=False`), requires Gmail OAuth to be connected.
+    In `DRY_RUN=true` mode, falls back to a local-only review identity
+    (`local-dry-run@localhost`) so the Approval Centre can be inspected,
+    edited, and dry-run tested before connecting Gmail OAuth.
     """
     account_email = _resolve_gmail_account()
     if not account_email:
-        raise HTTPException(
-            status_code=400, 
-            detail="Gmail must be connected. Complete OAuth first."
-        )
-    
+        rt_cfg = runtime_config_svc.get_runtime_config()
+        if bool(rt_cfg.get("dry_run", True)):
+            account_email = "local-dry-run@localhost"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Gmail must be connected before starting a live approval session. Complete OAuth first.",
+            )
+
     token = _create_human_auth_session(account_email)
     response.set_cookie(
         key="human_session",
@@ -661,6 +661,14 @@ def human_session_status(human_session: str | None = Cookie(default=None)) -> di
     if session:
         return {"valid": True, "account_email": session.get("account_email")}
     return {"valid": False, "account_email": None}
+
+
+def _get_human_session(request: Request | None) -> dict | None:
+    """Return the verified human session dict if present and valid, else None."""
+    if request is None:
+        return None
+    token = request.cookies.get("human_session")
+    return _verify_human_auth_session(token)
 
 
 def _require_human_session(human_session: str | None = Cookie(default=None)) -> dict:

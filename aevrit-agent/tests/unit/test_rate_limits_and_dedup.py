@@ -32,6 +32,8 @@ def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("AEVRIT_DRY_RUN", "true")
     monkeypatch.delenv("AEVRIT_APPROVAL_HMAC_KEY", raising=False)
     get_settings.cache_clear()
+    # Also clear the field loaded from local .env by pydantic-settings so tests stay isolated.
+    monkeypatch.setattr(get_settings(), "approval_hmac_key", "")
 
     eng = create_engine(db_url, connect_args={"check_same_thread": False}, future=True)
     sl = sessionmaker(bind=eng, expire_on_commit=False, future=True)

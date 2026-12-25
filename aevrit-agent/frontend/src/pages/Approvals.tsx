@@ -90,8 +90,13 @@ export default function Approvals() {
       const gmail_status = await api.get<GmailStatus>('/gmail/auth/status')
       await api.post<{ expires_in: number }>('/human/session/init', { gmail_status })
       await checkHumanSession()
-    } catch {
-      setErr('Human session initialization failed. Ensure Gmail is connected or retry browser authentication.')
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : ''
+      setErr(
+        detail
+          ? `Human session initialization failed: ${detail}`
+          : 'Human session initialization failed. Ensure Gmail is connected or retry browser authentication.'
+      )
     } finally {
       setCheckingSession(false)
     }
