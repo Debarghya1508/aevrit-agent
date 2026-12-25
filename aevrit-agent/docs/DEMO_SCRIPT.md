@@ -31,5 +31,5 @@
 
 4. **Calendar Draft, Social Companion & Flow Recovery (60s)**
    - Open **Calendar** → create an editable draft `SynthAI Interview Prep` (`Asia/Kolkata`) and note the `CALENDAR_WRITES_ENABLED=False` banner (`.ics` export available).
-   - Open **Connect** → show `Companion Mode Only` status for WhatsApp/LinkedIn/Instagram and create a local WhatsApp reply draft.
+   - Open **Connect** → show LinkedIn connection status and the available local LinkedIn draft workflow.
    - Open **Flow** → point out the single-authority (APScheduler) and laptop-off/asleep banner, click **Run now** on `daily_summary`, and expand the JSON `Output` (`llm_invoked: false`).

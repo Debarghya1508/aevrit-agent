@@ -33,55 +33,17 @@ def test_companion_status_when_no_credentials(monkeypatch):
     monkeypatch.setattr(social_connect, "whatsapp_config", lambda: {"phone_number_id": "", "access_token": "", "graph_version": "v23.0"})
     monkeypatch.setattr(social_connect, "_load", lambda provider: None)
     client = TestClient(app)
-    for provider in ("whatsapp", "linkedin"):
+    for provider in ("linkedin",):
         st = client.get(f"/api/connect/{provider}/auth/status").json()
         assert st["connected"] is False
         assert st["status"] in {"companion_only", "authorization_required", "disconnected", "blocked"}
         assert st.get("blocker")
 
 
-def test_whatsapp_unconfigured_returns_companion_blocker(monkeypatch):
-    monkeypatch.setattr(social_connect, "whatsapp_config", lambda: {"phone_number_id": "", "access_token": "", "graph_version": "v23.0"})
-    client = TestClient(app)
-    st = client.get("/api/connect/whatsapp/auth/status").json()
-    assert st["connected"] is False
-    assert "Cloud API" in st["blocker"] or "companion" in st["blocker"].lower()
 
 
-def test_whatsapp_webhook_verification():
-    from backend.main import SETTINGS
-
-    client = TestClient(app)
-    # Wrong verify token -> 403
-    r_bad = client.get(
-        "/api/connect/whatsapp/webhook",
-        params={"hub_mode": "subscribe", "hub_verify_token": "wrong", "hub_challenge": "chal-1"},
-    )
-    assert r_bad.status_code == 403
-    # Correct verify token -> echoes challenge
-    SETTINGS.whatsapp_verify_token = "synth-verify-token"
-    try:
-        r_ok = client.get(
-            "/api/connect/whatsapp/webhook",
-            params={"hub_mode": "subscribe", "hub_verify_token": "synth-verify-token", "hub_challenge": "chal-1"},
-        )
-        assert r_ok.status_code == 200
-        assert r_ok.text == "chal-1"
-        # Meta Cloud API sends dotted query params (hub.mode, hub.verify_token, hub.challenge)
-        r_dot = client.get(
-            "/api/connect/whatsapp/webhook",
-            params={"hub.mode": "subscribe", "hub.verify_token": "synth-verify-token", "hub.challenge": "chal-dot"},
-        )
-        assert r_dot.status_code == 200
-        assert r_dot.text == "chal-dot"
-    finally:
-        SETTINGS.whatsapp_verify_token = ""
 
 
-def test_whatsapp_send_blocked_without_human_session():
-    client = TestClient(app)
-    r = client.post("/api/connect/whatsapp/send", json={"to": "+15550001", "body": "synthetic"})
-    assert r.status_code == 403  # SENDS_ENABLED=False
 
 
 def test_linkedin_oauth_state_and_mocked_exchange(monkeypatch):
@@ -186,76 +148,10 @@ def test_whatsapp_parse_ignores_status_only_payloads():
     assert social_connect.whatsapp_parse_inbound_event({"object": "other"}) == []
 
 
-def test_whatsapp_webhook_post_requires_valid_signature(monkeypatch):
-    """POST validation requires valid X-Hub-Signature-256 HMAC; fails closed without app secret."""
-    client = TestClient(app)
-    raw = json.dumps(_META_PAYLOAD).encode("utf-8")
-    monkeypatch.setattr(social_connect, "_whatsapp_app_secret", lambda: "synth-app-secret")
-
-    # No signature header -> 403 (fail closed)
-    r_none = client.post("/api/connect/whatsapp/webhook", content=raw,
-                         headers={"Content-Type": "application/json"})
-    assert r_none.status_code == 403
-
-    # Wrong signature -> 403
-    r_bad = client.post("/api/connect/whatsapp/webhook", content=raw,
-                        headers={"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=deadbeef"})
-    assert r_bad.status_code == 403
-
-    # Tampered body (signature computed over different bytes) -> 403
-    r_tamper = client.post("/api/connect/whatsapp/webhook",
-                           content=json.dumps({**_META_PAYLOAD, "entry": []}).encode("utf-8"),
-                           headers=_signed_headers(raw, "synth-app-secret"))
-    assert r_tamper.status_code == 403
-
-    # Correct signature -> 200, message parsed and saved
-    r_ok = client.post("/api/connect/whatsapp/webhook", content=raw,
-                       headers=_signed_headers(raw, "synth-app-secret"))
-    assert r_ok.status_code == 200
-    assert r_ok.json()["received"] == 1
-    assert r_ok.json()["saved"] == ["wamid.SYNTHMSG1"]
 
 
-def test_whatsapp_app_secret_unset_fails_closed(monkeypatch):
-    """Without AEVRIT_WHATSAPP_APP_SECRET, signature verification fails-closed."""
-    client = TestClient(app)
-    raw = json.dumps(_META_PAYLOAD).encode("utf-8")
-    monkeypatch.setattr(social_connect, "_whatsapp_app_secret", lambda: "")
-    r = client.post("/api/connect/whatsapp/webhook", content=raw,
-                    headers=_signed_headers(raw, "anything"))
-    assert r.status_code == 403
 
 
-def test_whatsapp_inbound_dedup_and_listing(monkeypatch):
-    """Inbound messages are deduplicated by message_id and can be listed."""
-    from sqlalchemy import text as _sql
-
-    from backend.database.session import session_scope
-
-    # Clear any rows persisted by earlier tests in this isolated DB so the
-    # first POST below is genuinely new. Ensure the table exists first.
-    social_connect.inbound_store._ensure_table()
-    with session_scope() as s:
-        s.execute(_sql("DELETE FROM whatsapp_inbound"))
-
-    monkeypatch.setattr(social_connect, "_whatsapp_app_secret", lambda: "synth-app-secret")
-    client = TestClient(app)
-    raw = json.dumps(_META_PAYLOAD).encode("utf-8")
-
-    first = client.post("/api/connect/whatsapp/webhook", content=raw,
-                        headers=_signed_headers(raw, "synth-app-secret"))
-    assert first.json() == {"received": 1, "saved": ["wamid.SYNTHMSG1"]}
-
-    # Meta redelivers the same event -> deduplicated, nothing saved twice
-    second = client.post("/api/connect/whatsapp/webhook", content=raw,
-                         headers=_signed_headers(raw, "synth-app-secret"))
-    assert second.json() == {"received": 1, "saved": []}
-
-    listing = client.get("/api/connect/whatsapp/inbound").json()
-    matches = [m for m in listing["messages"] if m["message_id"] == "wamid.SYNTHMSG1"]
-    assert len(matches) == 1
-    assert matches[0]["body"] == "synthetic hello"
-    assert matches[0]["profile_name"] == "Synth Contact"
 
 
 # NOTE: Loopback OAuth callback listener functionality (scripts/oauth_callback_listener.py)

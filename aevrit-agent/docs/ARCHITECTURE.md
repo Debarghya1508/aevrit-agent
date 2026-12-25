@@ -79,7 +79,7 @@ flowchart LR
 | Aevrit Memory | `backend/memory/` | Persistent personal knowledge in SQLite |
 | Aevrit Cortex | skills + profile | Reusable skills and verified-facts profile (A14 guard) |
 | Aevrit Flow | `backend/automation/` | APScheduler + 7 deterministic workflows + durable `JobRun` history |
-| Aevrit Connect | `backend/integrations/` | Companion-mode helpers for WhatsApp/LinkedIn/Instagram |
+| Aevrit Connect | `backend/integrations/` | LinkedIn profile connection and local companion drafts |
 | Aevrit Vault | secrets/ + ACL | OS-protected credential storage; loopback-only binding |
 | Aevrit Insight | Studio Overview | Productivity analytics from JobRun and mail stats |
 
@@ -89,7 +89,7 @@ flowchart LR
 2. **Privacy middleware at tool boundary**: `backend/core/privacy.py` intercepts MCP tool results before they reach Hermes. Tools classified by sensitivity (`PUBLIC`/`PRIVATE`/`RESTRICTED`); when `AEVRIT_ALLOW_CLOUD_PROCESSING=False` (default), private/restricted data is blocked or replaced with synthetic fixtures. Cloud provider never receives private Gmail content.
 3. **A14 no-fabrication**: resume/cover-letter generation reads only `verified_profile()`. Attempting to overwrite a verified fact with inferred data is rejected and unit-tested.
 4. **Loopback-only**: backend binds `127.0.0.1`; CORS pinned to the Studio origin; no cloud processing without explicit consent.
-5. **Companion mode for social**: WhatsApp/LinkedIn/Instagram helpers draft and prepare; they never post autonomously (platform ToS + E2E encryption).
+5. **Companion mode for social**: LinkedIn helpers draft and prepare; they do not publish autonomously. WhatsApp and Instagram are retired.
 
 ## Hermes integration model
 
@@ -115,4 +115,77 @@ The Windows launcher derives a cache-busting query parameter from the qualified 
 ### Internship deadline drafting
 The scheduler registers the restored local deadline-draft workflow. A persistent opportunity marker prevents repeat creation after draft deletion. The workflow creates editable local drafts and does not write Google Calendar events.
 
+### Calendar event approval
+Calendar creation requests snapshot the draft for Approval Centre review. Execution requires an approved, account-bound record, checks the unchanged draft and current Calendar account, and uses a stable event identifier. The local browser session is not independent human authentication against same-user code.
+
+### Nexus permitted Knowledge retrieval
+The Nexus Knowledge dispatcher requests only public and private documents in lexical retrieval. Sensitivity filtering occurs before the FTS candidate cap, and the dispatcher continues to filter its output and record metadata only. Other retrieval callers retain their existing defaults.
+# Sentinel and Nexus coordination follow-up
+
+WhatsApp is retired from active routes, the brief, communication overview and Connect workspace. Its historical database tables, drafts and credential files are retained. A disabled or shared send flag cannot reactivate its retired HTTP routes.
+
+Sentinel browser state expires ten minutes after an image or text first enters an otherwise empty workspace; local analysis results are invalidated when the source changes. Explicitly saved Knowledge and sent chat messages have independent persistence. The browser session is not authenticated proof of human presence.
+
+Nexus fixed-tool admission and state changes use short SQLite `BEGIN IMMEDIATE` transactions on the shared database. A disable blocks later admissions, but does not cancel previously admitted work. Separate databases, code with the same user's privileges, and existing paths outside Nexus are not governed by this mechanism.
+
+Nexus Studio can also read a bounded selection of existing Career opportunity fields using the local Career service. This omits notes and descriptions, filters demo-labelled records, and makes no discovery, write or model request. It inherits the same loopback trust assumptions as the existing Studio Knowledge route.
+
+Forge can compile `search knowledge for …` into a saved, single-step manual workflow. The run endpoint accepts a workflow ID, validates its stored specification, and invokes a fixed Forge wrapper using the existing Knowledge agent permission and Nexus admission checks. The returned local excerpts are untrusted; activity omits queries and results. This is not authenticated agent identity, not a general workflow executor and not scheduled. Nexus Knowledge workflows are rejected by the existing scheduler bridge, which otherwise maps Forge scheduling to a daily briefing.
+
+The Approval Centre deduplicates pending requests within an account and claims the specific approval ID on the API execution path. Provider exceptions after execution begins are recorded as `outcome_unknown` and matching API retries are blocked. WhatsApp and LinkedIn write routes remain unavailable until the Approval Centre paths are qualified; a cookie or same-user process is not an independent proof of human presence. Running processes must be restarted before these source changes take effect.
+
+
+### Local Voice interaction
+
+Agent Workspace captures bounded audio only after explicit user initiation, passes in-memory WAV to local Windows System.Speech recognition, and places the resulting text in the editable agent input. Optional speech synthesis also uses Windows System.Speech and returns an in-memory WAV. Agent requests follow the existing selected model routing; voice itself does not establish identity or authorize external actions. See AEVRIT_CORE_VOICE_QUALIFICATION.md for the qualified scope and limitations.
+
+### Local recognition accuracy
+
+When the separately installed local Faster Whisper small.en model and isolated runtime are present, voice transcription runs in a bounded local subprocess with in-memory audio; otherwise it uses the existing Windows recognizer. The subprocess uses local model files and does not download models during transcription. See AEVRIT_VOICE_ACCURACY_REPORT.md.
+
+### Voice Studio presentation
+
+Agent Workspace can expand a status-aware voice panel around the existing push-to-talk controls. The display derives its state from the actual recording, transcription, playback and agent-processing states; it does not enable background listening.
+
+### Spoken replies and Voice status
+
+Voice Studio can optionally speak new agent responses through the local Windows synthesizer. The status endpoint reports the configured recognition engine without claiming that it has been exercised. Silence detection avoids handing near-zero PCM to the recognizer; calendar/schedule requests use the existing read-only brief when they match a narrow set of phrases. See AEVRIT_VOICE_ASSISTANT_QUALIFICATION.md.
+
+### Voice automation candidate
+
+The current candidate can submit transcribed speech and speak replies by default, and maps exact phrases to existing workspace navigation. It also contains an end-of-speech pause detector; this final variant awaits live qualification. Voice input is not authentication or external-action approval.
+
+### Voice automation release
+
+The default voice interaction can end an utterance after silence, submit the result through the existing agent path, and play replies. Exact spoken workspace shortcuts use a fixed mapping. The user can disable each automatic behavior. No voice identity or wake-word boundary is implied.
+
+Voice conversation is explicitly started in the client and releases microphone capture before speech playback. It resumes after playback while active, and stops when the view is hidden. This is not a human identity or external-action approval boundary.
+Exact stop phrases are handled locally after transcription; the optional Hey AEVRIT prefix is parsed only while the microphone is already active and is not a wake-word detector.
+
+Desktop browser assistance uses a limited pywebview bridge, accepts only LinkedIn or bounded Google search, and expires after five minutes. Search terms go to Google. Stop blocks future dispatch; an already handed-off browser request cannot be recalled. The bridge is not a human identity boundary and cannot defend against arbitrary code running with the same user privileges.
+
+The native assistance allowlist also contains Windows Calculator and Notepad, launched as fixed executables without a shell; arbitrary programs and arguments are rejected. Wake-phrase experimentation is not installed.
+
+Explicit Agent Workspace Knowledge search requests route to the PRIME Nexus local lexical dispatcher before model selection. Results are bounded untrusted excerpts with document references, stored in the existing chat history; no document text is included in Nexus activity metadata.
+
+Explicit recent internship email requests use Gmail's bounded metadata search before general briefing or model routing; source subjects and senders are untrusted, and only validated Gmail thread links are rendered.
+
+- Desktop assistance now offers a user-selected Windows file or folder chooser, with cancellation, session expiry, restricted file types and metadata-only activity. Native picker and cancellation were checked with synthetic items in an isolated desktop; spoken selection has automated coverage but awaits a real microphone check. Wake phrase work is deferred.
+
+
+- Voice Studio now presents a larger live-state core with direct conversation controls. Microphone device disconnection stops capture and reports the problem. OpenUltron-style unrestricted Pilot and voice identity remain unimplemented; wake phrase remains deferred.
+
+
+- Desktop assistance can summarize a user-selected UTF-8 text or Markdown file (up to 20 KB) with loopback Ollama; summaries are temporary, and activity records contain no file text. This is a scoped action, not general desktop Pilot. The same-user desktop bridge is not an independent identity boundary. General observation, interaction and consequential-action review remain outstanding.
+
+
+- Scoped Browser Pilot searches Bing in a separate temporary Edge profile and summarizes results with local Ollama. Arbitrary navigation and consequential browser actions remain blocked; see docs/BROWSER_PILOT_SCOPED_REPORT.md for evidence and limits.
+
+
+Browser Pilot extracts bounded Bing result titles and snippets for local summarization; it reports missing snippets and displays selected evidence. It does not verify or follow result links.
+
 The shared shell exposes the current workspace as a presentation-only data attribute for scoped visual styling. Voice styling reflects existing runtime state; no service contracts changed.
+
+LinkedIn post requests snapshot text, audience and member identity into a local approval record. Provider execution checks the executing approval and current member; local review sessions do not prove human identity against same-user processes.
+
+Agent missions filter explicitly demo-labelled opportunities, keep draft suggestions separate from created drafts, and report partial failures. When cloud processing is disabled, optional PRIME synthesis uses local Ollama or reports it unavailable.

@@ -58,7 +58,7 @@ function StudioShell() {
         {page === 'mail' && <Mail />}
         {page === 'career' && <Career />}
         {page === 'kanban' && <CareerKanban />}
-        {page === 'calendar' && <Calendar />}
+        {page === 'calendar' && <Calendar onOpenApprovals={() => setPage('approvals')} />}
         {page === 'skills' && <SkillsLibrary />}
         {page === 'models' && <Models />}
         {page === 'settings' && <Settings />}

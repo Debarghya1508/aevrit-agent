@@ -57,17 +57,17 @@ def test_unified_capability_registry_and_hub_endpoints():
     init_db()
     caps = registry.build_capability_registry(sends_enabled=False, publishes_enabled=False)
     ids = {p["id"] for p in caps["platforms"]}
-    assert ids == {"gmail", "calendar", "linkedin", "whatsapp"}
+    assert ids == {"gmail", "calendar", "linkedin"}
     assert caps["global_gates"]["sends_enabled"] is False
     assert caps["global_gates"]["publishes_enabled"] is False
 
     with TestClient(app) as client:
         r_cap = client.get("/api/connect/capabilities")
         assert r_cap.status_code == 200
-        assert len(r_cap.json()["platforms"]) == 4
+        assert len(r_cap.json()["platforms"]) == 3
 
         r_hub = client.get("/api/connect/hub/summary")
         assert r_hub.status_code == 200
         assert "counts" in r_hub.json()
-        assert client.get("/api/connect/whatsapp/conversations").status_code == 200
+        assert client.get("/api/connect/whatsapp/conversations").status_code == 404
         assert client.get("/api/connect/instagram/media").status_code == 404

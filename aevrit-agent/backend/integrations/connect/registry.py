@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.integrations.calendar import auth as calendar_auth
+from backend.integrations.calendar import service as calendar_service
 from backend.integrations.connect import social as social_connect
 from backend.integrations.gmail import auth as gmail_auth
 
@@ -15,9 +16,8 @@ def build_capability_registry(sends_enabled: bool = False, publishes_enabled: bo
     """
     gmail_conn = gmail_auth.get_credentials() is not None
     cal_conn = calendar_auth.get_credentials() is not None
-    cal_writes = bool(getattr(calendar_auth, "CALENDAR_WRITES_ENABLED", False))
+    cal_writes = calendar_service.calendar_writes_enabled()
 
-    wa = social_connect.whatsapp_connection_status()
     li = social_connect.linkedin_connection_status()
 
     platforms: list[dict[str, Any]] = [
@@ -51,28 +51,13 @@ def build_capability_registry(sends_enabled: bool = False, publishes_enabled: bo
             "connection_state": li.get("status", "companion_only"),
             "access_level": "write_permission_available" if (li.get("connected") and li.get("has_publish_scope")) else ("read_only" if li.get("connected") else "companion_only"),
             "writes_disabled_by_aevrit": not publishes_enabled,
-            "supported_actions": ["get_profile", "jd_analysis", "post_draft", "outreach_draft"]
-            + (["publish_post_gated"] if li.get("connected") and li.get("has_publish_scope") else []),
+            "supported_actions": ["get_profile", "jd_analysis", "post_draft", "outreach_draft"],
             "restricted_actions": ["job_scraping", "inmail_automation", "connection_automation"]
-            + ([] if publishes_enabled else ["publish_post (PUBLISHES_ENABLED=False)"]),
+            + ([] if publishes_enabled else ["publish_post (disabled)"]),
             "scopes": li.get("scopes", []),
             "account": li.get("account"),
             "member_urn": li.get("member_urn"),
             "blocker": li.get("blocker"),
-        },
-        {
-            "id": "whatsapp",
-            "name": "WhatsApp Business Cloud API",
-            "connection_state": wa.get("status", "companion_only"),
-            "access_level": "sandbox" if wa.get("status") == "sandbox" else ("read_only" if wa.get("connected") and not sends_enabled else "companion_only"),
-            "writes_disabled_by_aevrit": not sends_enabled,
-            "supported_actions": ["webhook_verify", "webhook_inbound_dedup", "list_conversations", "local_draft"]
-            + (["send_text_gated"] if wa.get("connected") else []),
-            "restricted_actions": ["personal_history_import", "unofficial_web_bridges"]
-            + ([] if sends_enabled else ["send_message (SENDS_ENABLED=False)"]),
-            "scopes": ["whatsapp_business_messaging"] if wa.get("connected") else [],
-            "account": wa.get("account"),
-            "blocker": wa.get("blocker"),
         },
     ]
 

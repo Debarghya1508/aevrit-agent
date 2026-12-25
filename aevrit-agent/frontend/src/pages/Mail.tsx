@@ -10,7 +10,8 @@ import {
   Panel,
   PanelHeader,
   StatusBadge,
-  inputClass,
+  Input,
+  Textarea,
 } from '../components/ui'
 import { Check, Loader2, Mail as MailIcon, Send, ShieldAlert, UserCheck, X } from 'lucide-react'
 
@@ -130,7 +131,7 @@ export default function Mail() {
 
   if (!gmail?.connected) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-5 animate-slide-up">
         <PageHeader title="Aevrit Mail" subtitle="Gmail is not connected yet." />
         <EmptyState
           icon={<MailIcon size={26} />}
@@ -161,7 +162,7 @@ export default function Mail() {
   const pending = approvals.filter((a) => a.status === 'pending')
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Aevrit Mail"
         subtitle={`Connected as ${gmail.email} — ${gmail.messages_total?.toLocaleString() ?? 0} messages indexed.`}
@@ -185,7 +186,7 @@ export default function Mail() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Panel>
-          <PanelHeader title="Inbox Snapshot" icon={<MailIcon size={15} className="text-sky-400" />} />
+          <PanelHeader title="Inbox Snapshot" icon={<MailIcon size={15} className="text-[var(--obs-cyan)]" />} />
           <div className="p-5">
             {summary ? (
               <div className="space-y-3">
@@ -193,15 +194,15 @@ export default function Mail() {
                   {Object.entries(summary.categories).map(([cat, n]) => (
                     <StatusBadge key={cat} tone="neutral">
                       <span className="capitalize">{cat}</span>
-                      <span className="font-mono-tech text-slate-200">{n}</span>
+                      <span className="font-mono-tech text-[var(--obs-text)]">{n}</span>
                     </StatusBadge>
                   ))}
                 </div>
-                <ul className="max-h-80 divide-y divide-slate-400/10 overflow-y-auto">
+                <ul className="max-h-80 divide-y divide-[var(--obs-line-subtle)] overflow-y-auto">
                   {summary.top.map((m, i) => (
                     <li key={i} className="py-2.5 first:pt-0 last:pb-0 text-sm">
-                      <div className="truncate font-medium text-slate-200">{m.subject}</div>
-                      <div className="mt-0.5 truncate text-xs text-slate-400">
+                      <div className="truncate font-medium text-[var(--obs-text)]">{m.subject}</div>
+                      <div className="mt-0.5 truncate text-xs text-[var(--obs-text-muted)]">
                         {m.from} · {new Date(m.date).toLocaleString()}
                       </div>
                     </li>
@@ -209,7 +210,7 @@ export default function Mail() {
                 </ul>
               </div>
             ) : (
-              <p className="text-sm text-slate-400">Loading inbox summary…</p>
+              <p className="text-sm text-[var(--obs-text-muted)]">Loading inbox summary…</p>
             )}
           </div>
         </Panel>
@@ -218,30 +219,27 @@ export default function Mail() {
           <PanelHeader
             title="Compose (Approval-Gated)"
             subtitle="Nothing is sent directly. Every send requires your explicit approval."
-            icon={<ShieldAlert size={15} className="text-amber-400" />}
+            icon={<ShieldAlert size={15} className="text-[var(--obs-warn)]" />}
           />
           <div className="space-y-3 p-5">
-            <input
+            <Input
               value={to}
               onChange={(e) => setTo(e.target.value)}
               placeholder="To"
               aria-label="Recipient email"
-              className={inputClass}
             />
-            <input
+            <Input
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="Subject"
               aria-label="Email subject"
-              className={inputClass}
             />
-            <textarea
+            <Textarea
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Message body"
               rows={6}
               aria-label="Email body"
-              className={inputClass}
             />
             <Button
               variant="primary"
@@ -259,13 +257,13 @@ export default function Mail() {
         <PanelHeader
           title={`Pending Approvals (${pending.length})`}
           actions={
-            checkingSession ? <Loader2 size={14} className="animate-spin text-slate-400" /> : null
+            checkingSession ? <Loader2 size={14} className="animate-spin text-[var(--obs-text-muted)]" /> : null
           }
         />
         <div className="space-y-4 p-5">
           {!humanSession?.valid ? (
-            <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-4 space-y-2.5">
-              <div className="text-sm font-medium text-amber-200">
+            <div className="rounded-lg border border-[var(--obs-warn)]/25 bg-[var(--obs-warn-soft)] p-4 space-y-2.5">
+              <div className="text-sm font-medium text-[var(--obs-warn)]">
                 Browser authentication required to approve or execute sends
               </div>
               <Button
@@ -278,7 +276,7 @@ export default function Mail() {
               </Button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-xs text-emerald-300">
+            <div className="flex items-center gap-2 text-xs text-[var(--obs-ok)]">
               <UserCheck size={14} />
               <span>
                 Authenticated as{' '}
@@ -288,27 +286,27 @@ export default function Mail() {
           )}
 
           {pending.length === 0 && humanSession?.valid && (
-            <p className="text-sm text-slate-400">No pending approvals.</p>
+            <p className="text-sm text-[var(--obs-text-muted)]">No pending approvals.</p>
           )}
 
           <ul className="space-y-3">
             {pending.map((a) => (
               <li
                 key={a.id}
-                className="space-y-2 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3.5"
+                className="space-y-2 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3.5"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-slate-100">
+                    <div className="truncate text-sm font-medium text-[var(--obs-text)]">
                       {a.payload.subject}
                     </div>
-                    <div className="text-xs text-slate-400">to {a.payload.to}</div>
+                    <div className="text-xs text-[var(--obs-text-muted)]">to {a.payload.to}</div>
                   </div>
-                  <span className="shrink-0 text-xs text-slate-500 tabular-nums">
+                  <span className="shrink-0 text-xs text-[var(--obs-text-muted)] tabular-nums">
                     {new Date(a.created_at).toLocaleString()}
                   </span>
                 </div>
-                <p className="line-clamp-2 break-words text-xs text-slate-300">{a.payload.body}</p>
+                <p className="line-clamp-2 break-words text-xs text-[var(--obs-text-secondary)]">{a.payload.body}</p>
                 <div className="flex gap-2">
                   {humanSession?.valid ? (
                     <>

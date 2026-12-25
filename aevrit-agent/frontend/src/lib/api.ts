@@ -71,10 +71,16 @@ export interface LocalDraft {
 
 export interface Deadline {
   id?: number
-  title: string
+  message_id?: string
+  thread_id?: string
+  title?: string
+  subject?: string
   company?: string | null
+  from?: string | null
   deadline?: string | null
   date?: string | null
+  keyword?: string | null
+  context?: string | null
   source_snippet?: string | null
 }
 

@@ -1,7 +1,7 @@
 /** Smart Inbox — searchable, paginated, threaded Gmail interface with deadlines, reply prep & local drafts. */
 import { useCallback, useEffect, useState } from 'react'
 import { api, type GmailMessage, type GmailStatus, type LocalDraft } from '../lib/api'
-import { Banner, Button, EmptyState, LoadingState, PageHeader, Panel, StatusBadge, inputClass } from '../components/ui'
+import { Banner, Button, EmptyState, LoadingState, PageHeader, Panel, StatusBadge, Tabs, inputClass, Avatar } from '../components/ui'
 import {
   CalendarClock,
   CheckCircle2,
@@ -68,8 +68,8 @@ const LOCAL_CATEGORIES = new Set<Category>([
   'other',
 ])
 
-const CATEGORY_TONES: Record<string, 'indigo' | 'ok' | 'warn' | 'accent' | 'neutral'> = {
-  recruiter: 'indigo',
+const CATEGORY_TONES: Record<string, 'cool' | 'ok' | 'warn' | 'accent' | 'neutral'> = {
+  recruiter: 'cool',
   interview: 'ok',
   deadline: 'warn',
   professor: 'accent',
@@ -81,6 +81,12 @@ function formatDate(d: string | null | undefined): string {
   if (!d) return 'unknown'
   const dt = new Date(d)
   return Number.isNaN(dt.getTime()) ? d : dt.toLocaleString()
+}
+
+function formatShortDate(d: string | null | undefined): string {
+  if (!d) return ''
+  const dt = new Date(d)
+  return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString()
 }
 
 export default function SmartInbox() {
@@ -113,6 +119,7 @@ export default function SmartInbox() {
   const [deadlines, setDeadlines] = useState<DeadlineItem[]>([])
   const [deadlinesLoading, setDeadlinesLoading] = useState(false)
   const [deadlinesLoaded, setDeadlinesLoaded] = useState(false)
+  const [deadlinesError, setDeadlinesError] = useState<string | null>(null)
 
   // Local drafts state
   const [drafts, setDrafts] = useState<LocalDraft[]>([])
@@ -184,13 +191,17 @@ export default function SmartInbox() {
   const loadDeadlines = useCallback(async () => {
     if (!gmail?.connected) return
     setDeadlinesLoading(true)
+    setDeadlinesError(null)
     setErr(null)
     try {
       const r = await api.get<{ deadlines: DeadlineItem[] }>('/gmail/deadlines')
-      setDeadlines(r.deadlines)
+      setDeadlines(r.deadlines || [])
       setDeadlinesLoaded(true)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      setDeadlinesError(msg)
+      setDeadlinesLoaded(true)
+      setErr(msg)
     } finally {
       setDeadlinesLoading(false)
     }
@@ -352,8 +363,8 @@ export default function SmartInbox() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">Local Drafts (SQLite)</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-sm font-semibold text-[var(--obs-text)]">Local Drafts (SQLite)</h2>
+          <p className="text-xs text-[var(--obs-text-secondary)]">
             Stored privately on your device until you explicitly push one to Gmail Drafts. Nothing is auto-sent.
           </p>
         </div>
@@ -377,7 +388,7 @@ export default function SmartInbox() {
               <Panel key={d.id} className="p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono-tech text-xs text-slate-400">Draft #{d.id}</span>
+                    <span className="font-mono-tech text-xs text-[var(--obs-text-muted)]">Draft #{d.id}</span>
                     {d.is_gmail_draft ? (
                       <StatusBadge tone="ok" dot>
                         Synced to Gmail Drafts
@@ -388,7 +399,7 @@ export default function SmartInbox() {
                       </StatusBadge>
                     )}
                     {d.updated_at && (
-                      <span className="text-xs text-slate-500 tabular-nums">
+                      <span className="text-xs text-[var(--obs-text-muted)] tabular-nums">
                         {formatDate(d.updated_at)}
                       </span>
                     )}
@@ -455,9 +466,9 @@ export default function SmartInbox() {
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    <div className="text-sm font-medium text-slate-100">{d.subject}</div>
-                    <div className="text-xs text-slate-400">To: {d.to}</div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-300">
+                    <div className="text-sm font-medium text-[var(--obs-text)]">{d.subject}</div>
+                    <div className="text-xs text-[var(--obs-text-muted)]">To: {d.to}</div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--obs-text-secondary)]">
                       {d.body}
                     </p>
                   </div>
@@ -475,7 +486,7 @@ export default function SmartInbox() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Smart Inbox"
         subtitle={
@@ -496,29 +507,15 @@ export default function SmartInbox() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-400/15 bg-[#0b1019] p-0.5">
-              {(
-                [
-                  { id: 'inbox', label: 'Inbox', icon: Mail },
-                  { id: 'deadlines', label: 'Deadlines', icon: CalendarClock },
-                  { id: 'drafts', label: `Local Drafts (${drafts.length})`, icon: FileText },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setPanel(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    panel === id
-                      ? 'bg-sky-500/15 text-sky-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Icon size={13} />
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              tabs={[
+                { id: 'inbox', label: 'Inbox', icon: <Mail size={13} /> },
+                { id: 'deadlines', label: 'Deadlines', icon: <CalendarClock size={13} /> },
+                { id: 'drafts', label: `Local Drafts (${drafts.length})`, icon: <FileText size={13} /> },
+              ]}
+              activeTab={panel}
+              onChange={(id) => setPanel(id as PanelTab)}
+            />
             {!gmail?.connected && (
               <Button
                 variant="primary"
@@ -563,6 +560,17 @@ export default function SmartInbox() {
             />
           ) : deadlinesLoading ? (
             <LoadingState label="Scanning recent emails for deadlines…" />
+          ) : deadlinesError ? (
+            <EmptyState
+              icon={<CalendarClock size={24} />}
+              title="Could not scan deadlines"
+              description={deadlinesError}
+              action={
+                <Button variant="secondary" size="sm" onClick={() => void loadDeadlines()}>
+                  Retry scan
+                </Button>
+              }
+            />
           ) : deadlines.length === 0 ? (
             <EmptyState
               icon={<CheckCircle2 size={24} />}
@@ -576,15 +584,15 @@ export default function SmartInbox() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-slate-100">
+                        <span className="text-sm font-medium text-[var(--obs-text)]">
                           {dl.subject || '(No subject)'}
                         </span>
                         {dl.keyword && <StatusBadge tone="warn">{dl.keyword}</StatusBadge>}
                       </div>
-                      <div className="mt-0.5 text-xs text-slate-400">
+                      <div className="mt-0.5 text-xs text-[var(--obs-text-muted)]">
                         {dl.from} · {formatDate(dl.date)}
                       </div>
-                      <p className="mt-2 text-sm text-slate-300 leading-relaxed">{dl.context}</p>
+                      <p className="mt-2 text-sm text-[var(--obs-text-secondary)] leading-relaxed">{dl.context}</p>
                     </div>
                     {dl.thread_id && (
                       <Button
@@ -622,7 +630,7 @@ export default function SmartInbox() {
                 <Button variant="secondary" size="sm" onClick={backToList}>
                   <ChevronLeft size={14} /> Back to Inbox
                 </Button>
-                <span className="font-mono-tech text-xs text-slate-500">Thread {selectedThreadId}</span>
+                <span className="font-mono-tech text-xs text-[var(--obs-text-muted)]">Thread {selectedThreadId}</span>
               </div>
 
               {threadLoading ? (
@@ -631,18 +639,18 @@ export default function SmartInbox() {
                 <div className="space-y-4">
                   {threadMessages.map((m) => (
                     <Panel key={m.id} className="p-5">
-                      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-400/10 pb-3">
+                      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--obs-line-subtle)] pb-3">
                         <div className="min-w-0">
-                          <h3 className="text-base font-semibold text-slate-100">
+                          <h3 className="text-base font-semibold text-[var(--obs-text)]">
                             {m.subject || '(No subject)'}
                           </h3>
-                          <div className="mt-1 text-xs text-slate-400">
-                            <span className="font-medium text-slate-300">{m.from_addr}</span>
+                          <div className="mt-1 text-xs text-[var(--obs-text-muted)]">
+                            <span className="font-medium text-[var(--obs-text-secondary)]">{m.from_addr}</span>
                             {m.to && <span> → {m.to}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs text-slate-500 tabular-nums">
+                          <span className="text-xs text-[var(--obs-text-muted)] tabular-nums">
                             {formatDate(m.date)}
                           </span>
                           <Button
@@ -656,18 +664,18 @@ export default function SmartInbox() {
                         </div>
                       </div>
 
-                      <div className="whitespace-pre-wrap text-[15px] leading-[1.7] text-slate-200 break-words">
+                      <div className="whitespace-pre-wrap text-[15px] leading-[1.7] text-[var(--obs-text)]/95 break-words">
                         {m.body || m.snippet || '(Empty message body)'}
                       </div>
 
                       {m.attachments && m.attachments.length > 0 && (
-                        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-400/10 pt-3">
+                        <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--obs-line-subtle)] pt-3">
                           {m.attachments.map((att) => (
                             <span
                               key={att.attachment_id}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-400/15 bg-[#0b1019] px-2.5 py-1 text-xs text-slate-300"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1 text-xs text-[var(--obs-text-secondary)]"
                             >
-                              <Paperclip size={12} className="text-slate-400" />
+                              <Paperclip size={12} className="text-[var(--obs-text-muted)]" />
                               {att.filename}
                             </span>
                           ))}
@@ -677,13 +685,13 @@ export default function SmartInbox() {
                   ))}
 
                   {replyPrep && (
-                    <Panel elevated className="p-5">
+                    <Panel elevated className="p-5 border-[var(--obs-line)] bg-[var(--obs-elevated)]">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <h3 className="text-sm font-semibold text-slate-100">
+                          <h3 className="text-sm font-semibold text-[var(--obs-text)]">
                             Prepare Local Reply Draft
                           </h3>
-                          <p className="text-xs text-slate-400">
+                          <p className="text-xs text-[var(--obs-text-muted)]">
                             Saved locally to SQLite first — never sent automatically.
                           </p>
                         </div>
@@ -733,12 +741,12 @@ export default function SmartInbox() {
           ) : (
             <div className="space-y-4">
               {/* Search & filter bar — architectural hairline strip */}
-              <div className="space-y-3 border-b border-slate-200/8 pb-4">
+              <div className="space-y-3 border-b border-[var(--obs-line-subtle)] pb-4">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <div className="relative flex-1">
                     <Search
                       size={15}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--obs-text-muted)]"
                     />
                     <input
                       value={query}
@@ -776,10 +784,10 @@ export default function SmartInbox() {
                       key={cat}
                       type="button"
                       onClick={() => setCategory(cat)}
-                      className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors cursor-pointer ${
+                      className={`rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
                         category === cat
-                          ? 'bg-[#111722] text-sky-300 border border-sky-400/35'
-                          : 'bg-transparent text-slate-400 border border-slate-200/10 hover:text-slate-200'
+                          ? 'bg-[var(--obs-interactive)] text-[var(--obs-cyan)] border border-[var(--obs-cyan)]/35'
+                          : 'bg-transparent text-[var(--obs-text-muted)] border border-[var(--obs-line-subtle)] hover:text-[var(--obs-text-secondary)]'
                       }`}
                     >
                       {cat}
@@ -799,19 +807,19 @@ export default function SmartInbox() {
                 />
               ) : (
                 <Panel className="overflow-hidden">
-                  <ul className="divide-y divide-slate-400/10">
+                  <ul className="divide-y divide-[var(--obs-line-subtle)]">
                     {visibleMessages.map((m) => (
                       <li key={m.id}>
                         <button
                           type="button"
                           onClick={() => void loadThread(m.thread_id)}
-                          className="flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-400/5 cursor-pointer"
+                          className="flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--obs-interactive)]/50 cursor-pointer"
                         >
                           <div className="mt-1 shrink-0">
                             {!m.is_read ? (
-                              <Circle size={9} className="fill-sky-400 text-sky-400" />
+                              <Circle size={9} className="fill-[var(--obs-cyan)] text-[var(--obs-cyan)]" />
                             ) : (
-                              <Circle size={9} className="text-slate-600" />
+                              <Circle size={9} className="text-[var(--obs-line)]" />
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
@@ -819,32 +827,33 @@ export default function SmartInbox() {
                               <span
                                 className={`truncate text-sm ${
                                   !m.is_read
-                                    ? 'font-semibold text-slate-100'
-                                    : 'font-medium text-slate-200'
+                                    ? 'font-semibold text-[var(--obs-text)]'
+                                    : 'font-medium text-[var(--obs-text-secondary)]'
                                 }`}
                               >
                                 {m.subject || '(No subject)'}
                               </span>
-                              <span className="shrink-0 text-xs text-slate-500 tabular-nums">
-                                {formatDate(m.date)}
+                              <span className="shrink-0 text-xs text-[var(--obs-text-muted)] tabular-nums">
+                                {formatShortDate(m.date)}
                               </span>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--obs-text-muted)]">
+                              <Avatar name={m.from_addr} size="xs" />
                               <span className="truncate">{m.from_addr || 'Unknown sender'}</span>
                               {m.is_important && (
-                                <Star size={11} className="fill-amber-400 text-amber-400 shrink-0" />
+                                <Star size={11} className="fill-[var(--obs-warn)] text-[var(--obs-warn)] shrink-0" />
                               )}
                               {m.category && (
-                                <StatusBadge tone={CATEGORY_TONES[m.category] || 'neutral'}>
+                                <StatusBadge tone={CATEGORY_TONES[m.category as keyof typeof CATEGORY_TONES] || 'neutral'}>
                                   {m.category}
                                 </StatusBadge>
                               )}
                               {m.has_attachments && (
-                                <Flag size={11} className="text-slate-500 shrink-0" />
+                                <Flag size={11} className="text-[var(--obs-text-muted)] shrink-0" />
                               )}
                             </div>
                             {m.snippet && (
-                              <p className="mt-1 line-clamp-1 text-xs text-slate-400">{m.snippet}</p>
+                              <p className="mt-1 line-clamp-1 text-xs text-[var(--obs-text-muted)]">{m.snippet}</p>
                             )}
                           </div>
                         </button>
@@ -852,7 +861,7 @@ export default function SmartInbox() {
                     ))}
                   </ul>
                   {hasMore && (
-                    <div className="border-t border-slate-400/10 p-3 text-center">
+                    <div className="border-t border-[var(--obs-line-subtle)] p-3 text-center">
                       <Button
                         variant="secondary"
                         size="sm"

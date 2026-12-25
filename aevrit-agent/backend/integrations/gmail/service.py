@@ -262,7 +262,12 @@ def summarize_inbox(max_results: int = 10) -> dict[str, Any]:
 
 def extract_deadlines(messages: list[GmailMessage] | None = None) -> list[dict[str, Any]]:
     if messages is None:
-        messages = list_messages(query='deadline OR "apply by" OR "last date"', max_results=25)[0]
+        try:
+            messages = list_messages(query='deadline OR "apply by" OR "last date"', max_results=25)[0]
+        except GmailPartialFetchError as e:
+            if not e.messages:
+                raise
+            messages = e.messages
     out: list[dict[str, Any]] = []
     for m in messages:
         text = f"{m.subject or ''} {m.snippet or ''}"

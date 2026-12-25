@@ -9,7 +9,7 @@ import {
   Panel,
   PanelHeader,
   StatusBadge,
-  inputClass,
+  Input,
 } from '../components/ui'
 import {
   Briefcase,
@@ -134,7 +134,7 @@ export default function Settings() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-slide-up">
       <PageHeader
         title="Settings"
         subtitle="Manage preferences, career ranking weights, privacy status, and local data exports."
@@ -160,21 +160,20 @@ export default function Settings() {
             <PanelHeader
               title="Personal & Career Preferences"
               subtitle="Stored locally in SQLite and used by Career ranking."
-              icon={<SlidersHorizontal size={15} className="text-sky-400" />}
+              icon={<SlidersHorizontal size={15} className="text-[var(--obs-cyan)]" />}
             />
             <div className="space-y-4 p-5">
               <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs text-[var(--obs-text-muted)]">
                   <MapPin size={13} /> Preferred Locations (comma-separated)
                 </label>
                 <div className="flex gap-2">
-                  <input
+                  <Input
                     type="text"
                     value={locations}
                     onChange={(e) => setLocations(e.target.value)}
                     placeholder="e.g., San Francisco, Remote, Bengaluru"
                     aria-label="Preferred locations"
-                    className={inputClass}
                   />
                   <Button
                     variant="secondary"
@@ -188,17 +187,16 @@ export default function Settings() {
               </div>
 
               <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs text-[var(--obs-text-muted)]">
                   <Globe size={13} /> Interest Areas (comma-separated)
                 </label>
                 <div className="flex gap-2">
-                  <input
+                  <Input
                     type="text"
                     value={interests}
                     onChange={(e) => setInterests(e.target.value)}
                     placeholder="e.g., Machine Learning, NLP, Agentic AI"
                     aria-label="Interest areas"
-                    className={inputClass}
                   />
                   <Button
                     variant="secondary"
@@ -218,7 +216,7 @@ export default function Settings() {
             <PanelHeader
               title="Career Ranking Weights"
               subtitle="Adjusted automatically from your shortlist and reject feedback."
-              icon={<Briefcase size={15} className="text-indigo-400" />}
+              icon={<Briefcase size={15} className="text-[var(--obs-cool)]" />}
               actions={
                 <Button
                   variant="ghost"
@@ -236,17 +234,17 @@ export default function Settings() {
             <div className="grid grid-cols-2 gap-2.5 p-5 sm:grid-cols-3">
               {weights ? (
                 Object.entries(weights).map(([k, v]) => (
-                  <div key={k} className="rounded-lg border border-slate-400/10 bg-[#0b1019] p-3">
-                    <div className="text-[11px] capitalize text-slate-400">
+                  <div key={k} className="rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3">
+                    <div className="text-[11px] capitalize text-[var(--obs-text-muted)]">
                       {k.replace(/_/g, ' ')}
                     </div>
-                    <div className="mt-1 font-mono-tech text-sm font-medium text-sky-300 tabular-nums">
+                    <div className="mt-1 font-mono-tech text-sm font-medium text-[var(--obs-cyan)] tabular-nums">
                       {(v * 100).toFixed(1)}%
                     </div>
                   </div>
                 ))
               ) : (
-                <p className="col-span-full text-xs text-slate-400">Weights unavailable.</p>
+                <p className="col-span-full text-xs text-[var(--obs-text-muted)]">Weights unavailable.</p>
               )}
             </div>
           </Panel>
@@ -256,23 +254,23 @@ export default function Settings() {
             <PanelHeader
               title="Privacy & Integration Status"
               subtitle="Read-only view of active security boundaries."
-              icon={<ShieldCheck size={15} className="text-emerald-400" />}
+              icon={<ShieldCheck size={15} className="text-[var(--obs-ok)]" />}
             />
             <div className="space-y-3 p-5 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-300">Gmail OAuth</span>
+                <span className="text-[var(--obs-text-secondary)]">Gmail OAuth</span>
                 <StatusBadge tone={gmail?.connected ? 'ok' : 'warn'} dot>
                   {gmail?.connected ? gmail.email || 'Connected' : 'Disconnected'}
                 </StatusBadge>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-300">Google Calendar</span>
+                <span className="text-[var(--obs-text-secondary)]">Google Calendar</span>
                 <StatusBadge tone={calendar?.connected ? 'ok' : 'warn'} dot>
                   {calendar?.connected ? 'Connected' : 'Disconnected'}
                 </StatusBadge>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-300">Live Calendar Writes</span>
+                <span className="text-[var(--obs-text-secondary)]">Live Calendar Writes</span>
                 <StatusBadge tone={calendar?.writes_enabled ? 'warn' : 'ok'}>
                   {calendar?.writes_enabled ? 'Enabled' : 'Disabled (Safe default)'}
                 </StatusBadge>
@@ -285,7 +283,7 @@ export default function Settings() {
             <PanelHeader
               title="Local Data & Memory Exports"
               subtitle="All state stays on your device in local SQLite."
-              icon={<Database size={15} className="text-sky-400" />}
+              icon={<Database size={15} className="text-[var(--obs-cyan)]" />}
             />
             <div className="space-y-2.5 p-5">
               <Button
@@ -344,12 +342,12 @@ export default function Settings() {
                 </Button>
               </div>
               {diag && (
-                <pre className="text-[11px] font-mono text-[#A0AAB8] bg-[#050609] p-3 rounded border border-slate-200/10 whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
+                <pre className="text-[11px] font-mono text-[var(--obs-text-secondary)] bg-[var(--obs-canvas)] p-3 rounded border border-[var(--obs-line-subtle)] whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
                   {JSON.stringify(diag, null, 2)}
                 </pre>
               )}
               {backupRes && (
-                <pre className="text-[11px] font-mono text-[#54D6A0] bg-[#050609] p-3 rounded border border-slate-200/10 whitespace-pre-wrap break-all">
+                <pre className="text-[11px] font-mono text-[var(--obs-ok)] bg-[var(--obs-canvas)] p-3 rounded border border-[var(--obs-line-subtle)] whitespace-pre-wrap break-all">
                   {JSON.stringify(backupRes, null, 2)}
                 </pre>
               )}

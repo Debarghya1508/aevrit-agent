@@ -112,7 +112,7 @@ def _verify_human_confirmation(token: str) -> dict | None:
 def _create_human_auth_session(account_email: str) -> str:
     """Create a session for a human who has authenticated via the browser.
     
-    This is ONLY called after browser-based interaction proves human presence.
+    This local session is not independent proof of human presence.
     """
     _cleanup_human_sessions()
     token = secrets.token_urlsafe(32)
@@ -147,6 +147,7 @@ async def lifespan(app: FastAPI):
     init_db()
     agent_svc.recover_interrupted_runs()
     task_planner.recover_interrupted_plans()
+    agent_coordinator.recover_interrupted_missions()
     approvals.expire_stale()
     skills_manager.ensure_default_skills()
     flow_workflows.register_all()
@@ -176,7 +177,6 @@ def integrations() -> dict[str, Any]:
     return {
         "gmail": gmail.connection_status(),
         "calendar": calendar_service.connection_status(),
-        "whatsapp": social_connect.whatsapp_connection_status(),
         "linkedin": social_connect.linkedin_connection_status(),
     }
 
@@ -300,7 +300,7 @@ def calendar_reminders(days: int = 14, timezone: str = "Asia/Kolkata") -> dict[s
 
 @app.get("/api/calendar/drafts")
 def calendar_drafts_list() -> dict[str, Any]:
-    return {"drafts": calendar_service.draft_list(), "writes_enabled": calendar_service.CALENDAR_WRITES_ENABLED}
+    return {"drafts": calendar_service.draft_list(), "writes_enabled": calendar_service.calendar_writes_enabled()}
 
 
 @app.post("/api/calendar/drafts")
@@ -427,6 +427,15 @@ def gmail_deadlines() -> dict[str, Any]:
         return {"deadlines": gmail.extract_deadlines()}
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail deadline scan could not retrieve message details. Please retry.")
+        return {"deadlines": [], "partial": True, "failed_count": e.failed_count}
+    except Exception as e:
+        msg = str(e)
+        if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
+            raise HTTPException(status_code=429, detail="Gmail API rate limit reached. Please wait a few seconds and retry.")
+        raise HTTPException(status_code=502, detail=f"Gmail deadline scan failed: {msg}")
 
 
 @app.get("/api/gmail/classify")
@@ -434,18 +443,36 @@ def gmail_classify(max_results: int = 50) -> dict[str, Any]:
     """Classify recent messages by category (recruiter, interview, deadline, etc.)."""
     try:
         messages, _ = gmail.list_messages(max_results=max_results)
-        classified = []
-        for m in messages:
-            cat = gmail.classify(m.from_addr, m.subject, m.snippet)
-            classified.append({
-                "id": m.id, "thread_id": m.thread_id, "from": m.from_addr,
-                "subject": m.subject, "snippet": m.snippet,
-                "date": m.internal_date.isoformat() if m.internal_date else None,
-                "labels": m.labels, "category": cat
-            })
-        return {"classified": classified}
+        partial = False
+        failed_count = 0
     except gmail.GmailNotAuthorized as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except gmail.GmailPartialFetchError as e:
+        if not e.messages:
+            raise HTTPException(status_code=502, detail="Gmail message details could not be retrieved. Please retry.")
+        messages = e.messages
+        partial = True
+        failed_count = e.failed_count
+    except Exception as e:
+        msg = str(e)
+        if "rateLimitExceeded" in msg or "Quota exceeded" in msg or "429" in msg:
+            raise HTTPException(status_code=429, detail="Gmail API rate limit reached. Please wait a few seconds and retry.")
+        raise HTTPException(status_code=502, detail=f"Gmail classify request failed: {msg}")
+
+    classified = []
+    for m in messages:
+        cat = gmail.classify(m.from_addr, m.subject, m.snippet)
+        classified.append({
+            "id": m.id, "thread_id": m.thread_id, "from": m.from_addr,
+            "subject": m.subject, "snippet": m.snippet,
+            "date": m.internal_date.isoformat() if m.internal_date else None,
+            "labels": m.labels, "category": cat
+        })
+    result: dict[str, Any] = {"classified": classified}
+    if partial:
+        result["partial"] = True
+        result["failed_count"] = failed_count
+    return result
 
 
 class PrepareReplyIn(BaseModel):
@@ -651,7 +678,7 @@ def _require_human_session(human_session: str | None = Cookie(default=None)) -> 
 # ---------------------------------------------------------------------------
 
 SENDS_ENABLED = False  # Fail-safe default: real sends disabled
-PUBLISHES_ENABLED = False  # Fail-safe default: social publishing (LinkedIn) disabled
+PUBLISHES_ENABLED = SETTINGS.linkedin_publishes_enabled  # Explicit opt-in; approval required.
 
 @app.post("/api/approvals")
 def create_approval(req: ApprovalIn) -> dict[str, Any]:
@@ -706,12 +733,6 @@ def execute_approval(
     SECURITY: This endpoint is disabled by default (SENDS_ENABLED=False).
     The user must explicitly enable sends to allow this to work.
     """
-    if not SENDS_ENABLED:
-        raise HTTPException(
-            status_code=403, 
-            detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable."
-        )
-    
     with session_scope() as session:
         approval = session.get(Approval, approval_id)
         if approval is None:
@@ -726,7 +747,7 @@ def execute_approval(
                 status_code=403,
                 detail="Approval has no account binding - cannot execute"
             )
-        if session_email and approval.account_email != session_email:
+        if not session_email or approval.account_email != session_email:
             raise HTTPException(
                 status_code=403, 
                 detail=f"Account mismatch: approval for {approval.account_email}, session for {session_email}"
@@ -735,33 +756,68 @@ def execute_approval(
         action_type = approval.action_type
         ph = approval.payload_hash
 
-    if approvals.has_executed(ph):
-        raise HTTPException(status_code=409, detail="This action was already executed (idempotency guard)")
+    if action_type == "gmail_send" and not SENDS_ENABLED:
+        raise HTTPException(status_code=403, detail="Real sends are disabled by default for security. Set SENDS_ENABLED=True in configuration to enable.")
+    if action_type == "calendar_create" and not calendar_service.calendar_writes_enabled():
+        raise HTTPException(status_code=403, detail="Calendar writes are disabled.")
+    if action_type == "linkedin_post" and not PUBLISHES_ENABLED:
+        raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
+    if action_type not in {"gmail_send", "calendar_create", "linkedin_post"}:
+        raise HTTPException(status_code=400, detail="Unsupported action type")
+    if action_type == "linkedin_post":
+        status = social_connect.linkedin_connection_status()
+        if not status.get("connected") or not status.get("has_publish_scope") or status.get("member_urn") != payload.get("member_urn"):
+            raise HTTPException(status_code=409, detail="LinkedIn account or publish permission changed; request a new approval.")
+    if approvals.has_executed(ph) or approvals.has_uncertain_outcome(ph):
+        raise HTTPException(status_code=409, detail="This action already succeeded or has an uncertain outcome; review it before retrying")
 
+    exec_approval_id = None
     try:
+        exec_approval_id, approval_dict = approvals.begin_execution(action_type, payload, approval_id=approval_id)
+        if exec_approval_id != approval_id:
+            raise ApprovalError("Approval identity mismatch")
         if action_type == "gmail_send":
-            # Full execution lifecycle: begin -> execute -> complete
-            exec_approval_id, approval_dict = approvals.begin_execution(action_type, payload)
             result = gmail.send_approved(
                 payload["to"], payload["subject"], payload["body"], payload.get("thread_id")
             )
-            approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
+        elif action_type == "calendar_create":
+            result = calendar_service.create_approved_event(payload["draft_id"], approval_id=exec_approval_id)
         else:
-            raise HTTPException(status_code=400, detail=f"Unsupported action type: {action_type}")
+            result = social_connect.linkedin_create_post(payload["body"], payload["visibility"], expected_member_urn=payload["member_urn"], approval_id=exec_approval_id)
+            if not result.get("published"):
+                raise RuntimeError("LinkedIn provider did not confirm publishing")
+        approvals.complete_execution(exec_approval_id, action_type, ph, True, result)
         return {"executed": True, "result": result}
     except ApprovalError as e:
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error="ApprovalError")
         raise HTTPException(status_code=400, detail=str(e))
+    except calendar_service.CalendarApprovalRequired as e:
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error="CalendarApprovalRequired")
+        raise HTTPException(status_code=409, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        approvals.complete_execution(approval_id, action_type, ph, False, error=str(e))
-        raise HTTPException(status_code=502, detail=f"Execution failed: {e}")
+        if exec_approval_id:
+            approvals.complete_execution(exec_approval_id, action_type, ph, False, error=type(e).__name__, outcome_unknown=True)
+        raise HTTPException(status_code=502, detail="Execution failed. Review the action status before retrying.")
 
 
 @app.post("/api/calendar/drafts/{draft_id}/approve-create")
 def calendar_drafts_approve_create(draft_id: int, human_session: dict = Depends(_require_human_session)) -> dict[str, Any]:
     try:
-        return calendar_service.create_approved_event(draft_id)
+        if not calendar_service.calendar_writes_enabled():
+            raise calendar_service.CalendarWriteDisabled("Calendar writes are disabled.")
+        status = calendar_service.connection_status()
+        if not status.get("connected") or not status.get("can_write_events"):
+            raise calendar_service.CalendarNotAuthorized("Google Calendar write permission is required.")
+        account = status.get("account_email")
+        if not account or account != human_session.get("account_email"):
+            raise HTTPException(status_code=403, detail="Calendar and approval-session accounts must match.")
+        payload = calendar_service.calendar_approval_payload(draft_id)
+        approval = approvals.request_approval("calendar_create", payload, source="calendar", account_email=account, recipient=account)
+        return {"approval_id": approval["id"], "status": approval["status"], "created": False}
     except calendar_service.CalendarWriteDisabled as e:
         raise HTTPException(status_code=403, detail=str(e))
     except calendar_service.CalendarNotAuthorized as e:
@@ -788,6 +844,28 @@ class PublicFeedIn(BaseModel):
 def career_discover_public(req: PublicFeedIn | None = None) -> dict[str, Any]:
     """Scan permitted public JSON/RSS/Atom career feeds (no scraping)."""
     return career_discovery.discover_from_public_feeds(req.feeds if req else None)
+
+
+class GoogleXRayIn(BaseModel):
+    role: str
+    location: str | None = None
+    remote_only: bool = False
+    sites: list[str] | None = None
+    skills: list[str] | None = None
+    max_results_per_site: int = 10
+
+
+@app.post("/api/career/discover/google-xray")
+def career_discover_google_xray(req: GoogleXRayIn) -> dict[str, Any]:
+    """Build Google X-Ray search queries and optionally run them via official Google Custom Search JSON API."""
+    return career_discovery.discover_from_google_xray(
+        role=req.role,
+        location=req.location,
+        remote_only=req.remote_only,
+        sites=req.sites,
+        skills=req.skills,
+        max_results_per_site=req.max_results_per_site,
+    )
 
 
 class OpportunityIn(BaseModel):
@@ -1582,7 +1660,8 @@ def knowledge_grounded_query(req: KnowledgeQueryIn) -> dict[str, Any]:
 class MultiAgentMissionIn(BaseModel):
     objective: str
     agents: list[str] | None = None
-    use_model: bool = False
+    use_model: bool = True
+    execution_mode: str = "supervisor_multi_agent"
 
 
 @app.get("/api/agents")
@@ -1599,7 +1678,10 @@ def agents_list_missions(limit: int = 20) -> dict[str, Any]:
 def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
     try:
         return agent_coordinator.run_mission(
-            req.objective, requested_agents=req.agents, use_model=req.use_model
+            req.objective,
+            requested_agents=req.agents,
+            use_model=req.use_model,
+            execution_mode=req.execution_mode,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2008,6 +2090,16 @@ def forge_schedule(workflow_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@app.post("/api/forge/workflows/{workflow_id}/run-nexus")
+def forge_run_nexus(workflow_id: str) -> dict[str, Any]:
+    try:
+        return forge_builder.run_nexus_workflow(workflow_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ---------------------------------------------------------------------------
 # AEVRIT VAULT — Privacy & Scoped Memory Audit (Phase 28)
 # ---------------------------------------------------------------------------
@@ -2054,7 +2146,7 @@ def diagnostics_summary() -> dict[str, Any]:
             "linkedin_connected": bool(social_connect.linkedin_connection_status().get("connected")),
             "sends_enabled": SENDS_ENABLED,
             "publishes_enabled": PUBLISHES_ENABLED,
-            "calendar_writes_enabled": bool(getattr(calendar_auth, "CALENDAR_WRITES_ENABLED", False)),
+            "calendar_writes_enabled": calendar_service.calendar_writes_enabled(),
         },
         "scheduler": {"total_jobs": len(jobs), "enabled_jobs": sum(1 for j in jobs if j.enabled), "recent_failed_runs": failed_list},
         "database": db_health,
@@ -2707,15 +2799,11 @@ def connect_hub_summary() -> dict[str, Any]:
         sends_enabled=SENDS_ENABLED,
         publishes_enabled=PUBLISHES_ENABLED,
     )
-    wa_convos = social_connect.inbound_store.list_conversations(limit=50)
     with session_scope() as session:
-        wa_drafts = session.execute(select(ConnectDraft).where(ConnectDraft.platform == "whatsapp")).scalars().all()
         li_hist = session.execute(select(ConnectHistory).where(ConnectHistory.platform == "linkedin")).scalars().all()
     return {
         "capabilities": caps,
         "counts": {
-            "whatsapp_conversations": len(wa_convos),
-            "whatsapp_drafts": len(wa_drafts),
             "linkedin_history_items": len(li_hist),
         },
     }
@@ -2782,15 +2870,7 @@ def whatsapp_send(req: WhatsAppSendIn, request: Request) -> dict[str, Any]:
     Blocked by default: WhatsApp real sends require the same trustworthy human-approval
     boundary as Gmail sends (still unqualified; see SECURITY.md limitation #1).
     """
-    if not SENDS_ENABLED:
-        raise HTTPException(status_code=403, detail="WhatsApp sends disabled (SENDS_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.whatsapp_send_text(req.to, req.body)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"WhatsApp send failed: {social_connect._redact_secrets(e)}")
+    raise HTTPException(status_code=403, detail="WhatsApp sending is unavailable until Approval Centre execution is qualified.")
 
 
 @app.get("/api/connect/linkedin/auth/status")
@@ -2825,16 +2905,24 @@ def linkedin_auth_callback(req: SocialCallbackIn) -> dict[str, Any]:
 
 @app.post("/api/connect/linkedin/post")
 def linkedin_post(req: LinkedInPostIn, request: Request) -> dict[str, Any]:
-    """Create a LinkedIn member post — requires human session + PUBLISHES_ENABLED (disabled by default)."""
+    """Prepare an account-bound post for review; never publish from this route."""
     if not PUBLISHES_ENABLED:
-        raise HTTPException(status_code=403, detail="LinkedIn publishing disabled (PUBLISHES_ENABLED=False)")
-    session_token = request.cookies.get("aevrit_human_session")
-    if not session_token or session_token not in HUMAN_AUTH_SESSIONS:
-        raise HTTPException(status_code=401, detail="Human session required")
-    try:
-        return social_connect.linkedin_create_post(req.commentary, req.visibility)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"LinkedIn post failed: {e}")
+        raise HTTPException(status_code=403, detail="LinkedIn publishing is disabled.")
+    human_session = _verify_human_auth_session(request.cookies.get("human_session"))
+    if not human_session or not human_session.get("account_email"):
+        raise HTTPException(status_code=403, detail="Open Approval Centre and authenticate before preparing a post.")
+    commentary = req.commentary.strip()
+    if not commentary or len(commentary) > 3000 or req.visibility not in {"PUBLIC", "CONNECTIONS"} or req.approval_id:
+        raise HTTPException(status_code=400, detail="Provide post text up to 3000 characters and a supported audience.")
+    status = social_connect.linkedin_connection_status()
+    member = status.get("member_urn")
+    if not status.get("connected") or not status.get("has_publish_scope") or not member:
+        raise HTTPException(status_code=403, detail="Connect LinkedIn with posting permission first.")
+    name = str((status.get("account") or {}).get("name") or "LinkedIn account")[:120]
+    payload = {"subject": "LinkedIn post", "to": f"{name} ({member}) · {req.visibility}", "body": commentary,
+               "visibility": req.visibility, "member_urn": member}
+    record = approvals.request_approval("linkedin_post", payload, source="linkedin", account_email=human_session["account_email"], recipient=member)
+    return {"approval_id": record["id"], "status": record["status"], "published": False}
 
 
 @app.get("/api/agent/runtime")
@@ -2848,6 +2936,7 @@ def agent_runtime_status() -> dict[str, Any]:
 
 class SentinelOcrIn(BaseModel):
     image_base64: str
+
 
 class VoiceAudioIn(BaseModel):
     audio_base64: str = Field(max_length=1_400_000)
@@ -2883,7 +2972,6 @@ def voice_speak(req: VoiceSpeechIn) -> Response:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-
 
 
 class NexusToolTestIn(BaseModel):
@@ -3033,6 +3121,9 @@ def _mount_frontend_spa() -> None:
         return FileResponse(str(index_html))
 
 
+# Retire the integration endpoints without deleting their stored data or credentials.
+app.router.routes[:] = [route for route in app.router.routes
+                        if not getattr(route, "path", "").startswith("/api/connect/whatsapp/")]
 _mount_frontend_spa()
 
 

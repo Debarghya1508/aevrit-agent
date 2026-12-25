@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 
 from backend.core.configuration import get_settings
 from backend.database.models import Approval, ExternalAction
@@ -97,6 +97,7 @@ def request_approval(
             select(Approval).where(
                 Approval.action_type == action_type,
                 Approval.payload_hash == ph,
+                Approval.account_email == account_email,
                 Approval.status == "pending",
             )
         ).scalar_one_or_none()
@@ -145,7 +146,7 @@ def decide(approval_id: str, decision: str, requester_ip: Optional[str] = None) 
         return _to_dict(approval)
 
 
-def begin_execution(action_type: str, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def begin_execution(action_type: str, payload: dict[str, Any], *, approval_id: str | None = None) -> tuple[str, dict[str, Any]]:
     """Called by the executor immediately BEFORE performing the external action.
     
     Atomically transitions approved -> executing and returns (approval_id, approval_dict).
@@ -162,14 +163,27 @@ def begin_execution(action_type: str, payload: dict[str, Any]) -> tuple[str, dic
     now = datetime.now(timezone.utc)
     
     with session_scope() as session:
-        # First check if approval exists and is approved (with lock)
-        approval = session.execute(
-            select(Approval).where(
+        # SQLite does not implement SELECT FOR UPDATE. Serialize the admission
+        # decision with other processes before checking duplicate payloads.
+        session.execute(text("BEGIN IMMEDIATE"))
+        conflict = session.execute(select(Approval.id).where(
+            Approval.action_type == action_type,
+            Approval.payload_hash == ph,
+            Approval.status.in_(("executing", "succeeded", "outcome_unknown")),
+        ).limit(1)).first()
+        if conflict:
+            raise ApprovalError("Concurrent execution detected: this action is already executing, succeeded, or has an uncertain outcome")
+        statement = select(Approval).where(
                 Approval.action_type == action_type,
                 Approval.payload_hash == ph,
                 Approval.status == "approved",
-            ).with_for_update()  # Lock the row for update
-        ).scalar_one_or_none()
+            )
+        if approval_id is not None:
+            statement = statement.where(Approval.id == approval_id)
+        matches = session.execute(statement.with_for_update()).scalars().all()
+        if len(matches) > 1:
+            raise ApprovalError("Multiple approvals match; specify the exact approval")
+        approval = matches[0] if matches else None
         
         if approval is None:
             raise ApprovalError(
@@ -208,6 +222,7 @@ def complete_execution(
     success: bool,
     result: dict[str, Any] | None = None,
     error: str | None = None,
+    *, outcome_unknown: bool = False,
 ) -> dict[str, Any]:
     """Called by the executor AFTER the external action completes.
     
@@ -222,8 +237,12 @@ def complete_execution(
             raise ApprovalError(f"Approval not in executing state (status={approval.status})")
         if approval.payload_hash != payload_hash_value:
             raise ApprovalError("Payload hash mismatch on completion")
+        if approval.action_type != action_type:
+            raise ApprovalError("Action type mismatch on completion")
         
-        new_status = "succeeded" if success else "failed"
+        if success and outcome_unknown:
+            raise ApprovalError("Successful execution cannot have unknown outcome")
+        new_status = "succeeded" if success else "outcome_unknown" if outcome_unknown else "failed"
         _validate_transition(approval.status, new_status)
         approval.status = new_status
         approval.executed_at = datetime.now(timezone.utc)
@@ -254,7 +273,7 @@ def record_action(
 
 
 def has_executed(payload_hash_value: str) -> bool:
-    """Idempotency check — has this exact action already been performed successfully?"""
+    """Return whether this payload has a recorded successful execution."""
     with session_scope() as session:
         found = session.execute(
             select(ExternalAction).where(
@@ -263,6 +282,15 @@ def has_executed(payload_hash_value: str) -> bool:
             )
         ).scalar_one_or_none()
         return found is not None
+
+
+def has_uncertain_outcome(payload_hash_value: str) -> bool:
+    """Require review instead of repeating a possibly completed action."""
+    with session_scope() as session:
+        return session.execute(
+            select(Approval.id).where(Approval.payload_hash == payload_hash_value,
+                                      Approval.status == "outcome_unknown").limit(1)
+        ).first() is not None
 
 
 def list_approvals(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:

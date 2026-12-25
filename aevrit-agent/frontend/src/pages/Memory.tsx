@@ -499,7 +499,7 @@ export default function Memory() {
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge tone="indigo">{e.category}</StatusBadge>
+                    <StatusBadge tone="cool">{e.category}</StatusBadge>
                     <span className="font-mono-tech text-xs font-medium text-slate-100">
                       {e.key}
                     </span>
@@ -618,7 +618,7 @@ export default function Memory() {
           <PanelHeader
             title="Add Verified Profile Fact"
             subtitle="Used as ground truth for Career document tailoring."
-            icon={<Plus size={15} className="text-indigo-400" />}
+            icon={<Plus size={15} className="text-[var(--obs-cool)]" />}
           />
           <div className="space-y-3 p-5">
             <select

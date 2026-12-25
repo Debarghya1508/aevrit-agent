@@ -122,18 +122,18 @@ export default function Approvals() {
   const history = approvals.filter((a) => a.status !== 'pending')
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Approval Centre"
-        subtitle="Hash-bound, one-time human review for external actions. Nothing is sent or published without your explicit approval."
+        subtitle="Review each external action before execution. This local browser session does not independently verify human identity."
         meta={
           humanSession?.valid ? (
             <StatusBadge tone="ok" dot>
-              Human session verified ({humanSession.account_email || 'local'})
+              Local review session active ({humanSession.account_email || 'local'})
             </StatusBadge>
           ) : (
             <StatusBadge tone="warn" dot>
-              Browser authentication required
+              Review session required
             </StatusBadge>
           )
         }
@@ -165,21 +165,21 @@ export default function Approvals() {
       {/* Human Session Gate */}
       <Panel>
         <PanelHeader
-          title="Human Presence Verification"
-          icon={<Shield size={15} className="text-sky-400" />}
+          title="Local Review Session"
+          icon={<Shield size={15} className="text-[var(--obs-cyan)]" />}
           actions={
-            checkingSession ? <Loader2 size={14} className="animate-spin text-slate-400" /> : null
+            checkingSession ? <Loader2 size={14} className="animate-spin text-[var(--obs-text-muted)]" /> : null
           }
         />
         <div className="p-5">
           {humanSession?.valid ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-sm text-emerald-300">
+              <div className="flex items-center gap-2.5 text-sm text-[var(--obs-ok)]">
                 <UserCheck size={16} />
                 <span>
-                  Authenticated as{' '}
+                  Review session for{' '}
                   <strong className="font-medium">
-                    {humanSession.account_email || 'verified human'}
+                    {humanSession.account_email || 'local account'}
                   </strong>
                 </span>
               </div>
@@ -196,13 +196,13 @@ export default function Approvals() {
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-start gap-2.5 text-sm text-amber-200">
-                <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-400" />
+              <div className="flex items-start gap-2.5 text-sm text-[var(--obs-warn)]">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
                 <div>
-                  <div className="font-medium">Authentication required before approving actions</div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Click Authenticate in Browser to bind a temporary human-presence cookie for this
-                    session.
+                  <div className="font-medium">A local review session is required before approving actions</div>
+                  <p className="mt-1 text-xs text-[var(--obs-text-muted)]">
+                    Start a temporary local review session. Another process running as this user
+                    may also be able to create one; this is not independent identity verification.
                   </p>
                 </div>
               </div>
@@ -212,7 +212,7 @@ export default function Approvals() {
                 onClick={() => void initHumanSession()}
                 loading={checkingSession}
               >
-                <UserCheck size={14} /> Authenticate in Browser
+                <UserCheck size={14} /> Start review session
               </Button>
             </div>
           )}
@@ -226,14 +226,14 @@ export default function Approvals() {
           icon={
             <ShieldAlert
               size={15}
-              className={pending.length > 0 ? 'text-amber-400' : 'text-emerald-400'}
+              className={pending.length > 0 ? 'text-[var(--obs-warn)]' : 'text-[var(--obs-ok)]'}
             />
           }
         />
         <div className="p-5">
           {pending.length === 0 ? (
             <EmptyState
-              icon={<CheckCircle2 size={24} className="text-emerald-400" />}
+              icon={<CheckCircle2 size={24} className="text-[var(--obs-ok)]" />}
               title="No pending approvals"
               description="External actions proposed by AEVRIT or composed in Aevrit Mail will appear here for review."
             />
@@ -242,27 +242,27 @@ export default function Approvals() {
               {pending.map((a) => (
                 <li
                   key={a.id}
-                  className="space-y-3 rounded-xl border border-amber-500/25 bg-[#0b1019] p-4"
+                  className="space-y-3 rounded-xl border border-[var(--obs-warn)]/25 bg-[var(--obs-elevated)] p-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <StatusBadge tone="warn">{a.action_type}</StatusBadge>
-                        <span className="font-mono-tech text-[11px] text-slate-500">{a.id}</span>
+                        <span className="font-mono-tech text-[11px] text-[var(--obs-text-muted)]">{a.id}</span>
                       </div>
-                      <h3 className="mt-1.5 text-sm font-semibold text-slate-100">
+                      <h3 className="mt-1.5 text-sm font-semibold text-[var(--obs-text)]">
                         {a.payload.subject || '(No subject)'}
                       </h3>
-                      <div className="mt-0.5 text-xs text-slate-400">
-                        Recipient: <span className="text-slate-200">{a.payload.to}</span>
+                      <div className="mt-0.5 text-xs text-[var(--obs-text-muted)]">
+                        Recipient: <span className="text-[var(--obs-text-secondary)]">{a.payload.to}</span>
                       </div>
                     </div>
-                    <span className="text-xs text-slate-500 tabular-nums">
+                    <span className="text-xs text-[var(--obs-text-muted)] tabular-nums">
                       {new Date(a.created_at).toLocaleString()}
                     </span>
                   </div>
 
-                  <div className="whitespace-pre-wrap rounded-lg border border-slate-400/10 bg-[#101622] p-3 text-xs leading-relaxed text-slate-200 break-words">
+                  <div className="whitespace-pre-wrap rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-nav)] p-3 text-xs leading-relaxed text-[var(--obs-text-secondary)] break-words">
                     {a.payload.body}
                   </div>
 
@@ -303,15 +303,15 @@ export default function Approvals() {
       {history.length > 0 && (
         <Panel>
           <PanelHeader title={`Recent Decisions (${history.length})`} />
-          <div className="divide-y divide-slate-400/10 p-5">
+          <div className="divide-y divide-[var(--obs-line-subtle)] p-5">
             {history.slice(0, 15).map((a) => (
               <div
                 key={a.id}
                 className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0 text-xs"
               >
                 <div className="min-w-0">
-                  <span className="font-medium text-slate-200">{a.payload.subject}</span>
-                  <span className="ml-2 text-slate-400">to {a.payload.to}</span>
+                  <span className="font-medium text-[var(--obs-text)]">{a.payload.subject}</span>
+                  <span className="ml-2 text-[var(--obs-text-muted)]">to {a.payload.to}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <StatusBadge
@@ -325,7 +325,7 @@ export default function Approvals() {
                   >
                     {a.status}
                   </StatusBadge>
-                  <span className="text-slate-500 tabular-nums">
+                  <span className="text-[var(--obs-text-muted)] tabular-nums">
                     {new Date(a.decided_at || a.created_at).toLocaleDateString()}
                   </span>
                 </div>

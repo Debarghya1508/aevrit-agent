@@ -93,3 +93,7 @@ LinkedIn is the only one of the three that needs **no paid service, no public HT
 **What can be tested before any approval/review:** full account connection, live member-URN resolution, `Connected` status in Studio, and the gated post path (which stays 403 until `PUBLISHES_ENABLED=True` is set by you deliberately).
 
 **WhatsApp & Instagram follow after LinkedIn**, and each needs the pieces in their setup sections above (WhatsApp additionally needs a tunnel such as cloudflared/ngrok for webhook delivery — this exposes a public URL and must be a deliberate, explained step, not done silently).
+# Current status
+
+WhatsApp has been retired from the active product. Its routes and connection workflow are unavailable; existing local records and credentials are preserved. The WhatsApp setup material below is historical and must not be used to reactivate it. Gmail and Calendar connection and write status should be checked in the application. LinkedIn requires a connected, authorized account; publishing remains blocked until its approval path is qualified.
+

@@ -20,6 +20,7 @@ FORBIDDEN_WORKFLOW_TOOLS = {
 }
 
 ALLOWED_WORKFLOW_TOOLS = {
+    "nexus_knowledge_search",
     "gmail_summarize_inbox",
     "career_discover_opportunities",
     "career_rank_opportunities",
@@ -38,6 +39,7 @@ class WorkflowStepSpec(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     condition: str | None = None
     produces_artifact: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class WorkflowSpec(BaseModel):
@@ -61,6 +63,11 @@ def validate_workflow_spec(spec: WorkflowSpec) -> WorkflowSpec:
     for s in spec.steps:
         if s.tool_name in FORBIDDEN_WORKFLOW_TOOLS or s.tool_name not in ALLOWED_WORKFLOW_TOOLS:
             raise PermissionError(f"Tool '{s.tool_name}' is not permitted in Forge workflows")
+        if s.tool_name == "nexus_knowledge_search":
+            from backend.nexus.catalog import KnowledgeSearchInput
+            request = KnowledgeSearchInput.model_validate(s.arguments)
+            if not request.query.strip():
+                raise ValueError("Knowledge query must not be blank")
         for dep in s.depends_on:
             if dep not in by_key:
                 raise ValueError(f"Step '{s.step_key}' depends on unknown step '{dep}'")
@@ -91,6 +98,14 @@ def compile_natural_language(prompt: str, name: str | None = None) -> WorkflowSp
     if not clean:
         raise ValueError("Workflow description cannot be empty")
     low = clean.lower()
+
+    if low.startswith("search knowledge for "):
+        query = clean[len("search knowledge for "):].strip()
+        spec = WorkflowSpec(name=name or "Search local Knowledge", trigger_type="manual", steps=[
+            WorkflowStepSpec(step_key="search_knowledge", title="Search local Knowledge",
+                             tool_name="nexus_knowledge_search", arguments={"query": query, "limit": 3},
+                             produces_artifact="knowledge_sources")])
+        return validate_workflow_spec(spec)
 
     # Reject explicit attempts to bypass security
     if any(b in low for b in ("sends_enabled=true", "bypass approval", "auto send", "disable privacy")):
@@ -274,6 +289,8 @@ def register_in_scheduler(workflow_id: str) -> dict[str, Any]:
         if wf is None:
             raise ValueError("Workflow not found")
         spec = wf.spec_json
+        if any(step.get("tool_name") == "nexus_knowledge_search" for step in spec.get("steps", [])):
+            raise ValueError("Nexus Knowledge workflows support manual execution only")
         job_name = f"forge:{wf.id[:8]}:{wf.name[:40]}"
         existing = session.execute(select(ScheduledJob).where(ScheduledJob.name == job_name)).scalar_one_or_none()
         if existing is None:
@@ -295,6 +312,22 @@ def register_in_scheduler(workflow_id: str) -> dict[str, Any]:
         wf.status = "scheduled"
         session.flush()
         return {"workflow_id": wf.id, "scheduled_job_id": wf.scheduled_job_id, "status": wf.status}
+
+
+def run_nexus_workflow(workflow_id: str) -> dict[str, Any]:
+    """Run one supported saved read-only step, without changing scheduler behavior."""
+    from backend.nexus.catalog import forge_knowledge_search
+
+    with session_scope() as session:
+        wf = session.get(ForgeWorkflow, workflow_id)
+        if wf is None:
+            raise ValueError("Workflow not found")
+        spec = validate_workflow_spec(WorkflowSpec.model_validate(wf.spec_json))
+    if len(spec.steps) != 1 or spec.steps[0].tool_name != "nexus_knowledge_search" or spec.steps[0].depends_on:
+        raise ValueError("Manual execution is available only for a single Nexus Knowledge step")
+    result = forge_knowledge_search(spec.steps[0].arguments)
+    return {"workflow_id": workflow_id, "status": "succeeded", "step_key": spec.steps[0].step_key,
+            "result": result}
 
 
 def list_workflows() -> list[dict[str, Any]]:

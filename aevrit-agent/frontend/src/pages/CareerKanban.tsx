@@ -356,20 +356,24 @@ export default function CareerKanban() {
                           >
                             <CheckCircle size={11} /> Interested
                           </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => handleQuickFeedback(app, 'shortlisted')}
-                          >
-                            <Star size={11} /> Shortlist
-                          </Button>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => handleQuickFeedback(app, 'rejected')}
-                          >
-                            <Flag size={11} /> Reject
-                          </Button>
+                          {app.status !== 'shortlisted' && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleQuickFeedback(app, 'shortlisted')}
+                            >
+                              <Star size={11} /> Shortlist
+                            </Button>
+                          )}
+                          {app.status !== 'rejected' && (
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => handleQuickFeedback(app, 'rejected')}
+                            >
+                              <Flag size={11} /> Reject
+                            </Button>
+                          )}
                         </div>
                       </div>
                     ))}

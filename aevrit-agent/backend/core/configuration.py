@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Privacy controls
     allow_cloud_processing: bool = False  # Fail-closed: cloud processing disabled by default
 
+    calendar_writes_enabled: bool = False
+    linkedin_publishes_enabled: bool = False
+    calendar_write_policy_file: Path = BASE_DIR / "data" / "calendar_write_policy.json"
+
     # Generated documents, tokens & Hermes project skills directories
     documents_dir: Path = BASE_DIR / "data" / "documents"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"

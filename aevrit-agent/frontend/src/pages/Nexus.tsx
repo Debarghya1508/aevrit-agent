@@ -12,7 +12,7 @@ export default function Nexus() {
   const [result, setResult] = useState('')
   const [busy, setBusy] = useState(false)
   const [command, setCommand] = useState('Calculate 125 multiplied by 24')
-  const [echo, setEcho] = useState('Synthetic public test')
+  const [echo, setEcho] = useState('')
   const [knowledgeQuery, setKnowledgeQuery] = useState('')
 
   const loadActivity = () => api.get<{ activity: Activity[] }>('/nexus/activity').then((r) => setActivity(r.activity))
@@ -61,19 +61,19 @@ export default function Nexus() {
   return <div className="space-y-5">
     <PageHeader title="Nexus Tools" subtitle="Review fixed tools, search local Knowledge, and test the bundled MCP reference server." />
     <Panel className="space-y-2 p-5"><h2 className="text-sm font-semibold text-slate-100">Bundled MCP reference</h2><p className="text-xs text-slate-400">One-shot local stdio connection; closes after each probe or test. Only the bundled reviewed server can be registered.</p><Button variant="secondary" size="sm" disabled={busy} onClick={() => void registerReference()}>Probe and register reference server</Button></Panel>
-    <div className="grid gap-4 lg:grid-cols-2">{tools.map((tool) => <Panel key={tool.id} className="space-y-3 p-5">
+    <div className="grid gap-4 lg:grid-cols-2">{tools.map((tool) => <Panel key={tool.id} className="space-y-3 p-5 min-w-0 break-words">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-100">{tool.name}</h2><StatusBadge tone={tool.enabled ? 'ok' : 'neutral'}>{tool.enabled ? tool.availability : 'disabled'}</StatusBadge></div>
       <p className="text-xs text-slate-400">{tool.description}</p>
       <p className="text-xs text-slate-400">{tool.id} · {tool.provider} · v{tool.version} · {tool.side_effect} · {tool.sensitivity}</p>
       <p className="text-xs text-slate-400">Permissions: {tool.permissions.length ? tool.permissions.join(', ') : 'none'} · Approval: {tool.approval_required ? 'required' : 'not required'}</p>
       {tool.id === 'builtin.calculator' && <input aria-label="Arithmetic expression" className={inputClass} value={expression} onChange={(e) => setExpression(e.target.value)} />}
-      {tool.id === 'mcp.reference.echo' && <input aria-label="Public echo text" className={inputClass} value={echo} onChange={(e) => setEcho(e.target.value)} maxLength={500} />}
+      {tool.id === 'mcp.reference.echo' && <input aria-label="Public echo text" className={inputClass} value={echo} onChange={(e) => setEcho(e.target.value)} maxLength={500} placeholder="Enter public text" />}
       {tool.id === 'knowledge.search' && <input aria-label="Knowledge search query" className={inputClass} value={knowledgeQuery} onChange={(e) => setKnowledgeQuery(e.target.value)} maxLength={200} placeholder="Search local Knowledge" />}
       <details className="text-xs text-slate-400"><summary className="cursor-pointer">Input schema</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(tool.input_schema, null, 2)}</pre></details>
-      <div className="flex gap-2"><Button variant="secondary" size="sm" disabled={busy || !tool.enabled} onClick={() => void run(tool.id)}>Test {tool.name}</Button>
+      <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" disabled={busy || !tool.enabled || (tool.id === 'mcp.reference.echo' && !echo.trim())} onClick={() => void run(tool.id)}>Test {tool.name}</Button>
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => void toggle(tool)}>{tool.enabled ? 'Disable' : 'Enable'} {tool.name}</Button></div>
     </Panel>)}</div>
-    <Panel className="space-y-3 p-5"><h2 className="text-sm font-semibold text-slate-100">PRIME deterministic routine</h2><p className="text-xs text-slate-400">Supports “search knowledge for …”, multiplication, current time, or “echo public …”.</p><input aria-label="PRIME tool request" className={inputClass} value={command} onChange={(e) => setCommand(e.target.value)} /><Button variant="secondary" size="sm" disabled={busy} onClick={() => void runRoutine()}>Run PRIME routine</Button></Panel>
+    <Panel className="space-y-3 p-5 min-w-0 break-words"><h2 className="text-sm font-semibold text-slate-100">PRIME deterministic routine</h2><p className="text-xs text-slate-400">Supports “search knowledge for …”, multiplication, current time, or “echo public …”.</p><input aria-label="PRIME tool request" className={inputClass} value={command} onChange={(e) => setCommand(e.target.value)} /><Button variant="secondary" size="sm" disabled={busy} onClick={() => void runRoutine()}>Run PRIME routine</Button></Panel>
     <Panel className="space-y-2 p-5"><h2 className="text-sm font-semibold text-slate-100">Result</h2><pre className="whitespace-pre-wrap text-xs text-slate-300" aria-live="polite">{result || 'No test run yet.'}</pre></Panel>
     <Panel className="space-y-2 p-5"><h2 className="text-sm font-semibold text-slate-100">Recent tool activity</h2>{activity.length === 0 ? <p className="text-xs text-slate-400">No recorded activity.</p> : activity.map((row) => <p key={row.id} className="text-xs text-slate-400">{row.detail.tool_id ?? row.detail.server_id} · {row.detail.status ?? (row.detail.enabled ? 'enabled' : 'disabled')}{row.detail.duration_ms != null ? ` · ${row.detail.duration_ms} ms` : ''}</p>)}</Panel>
   </div>

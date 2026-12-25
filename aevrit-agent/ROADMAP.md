@@ -1,6 +1,6 @@
 # AEVRIT — Roadmap
 
-> Complete WhatsApp authorization, external Gmail-link verification, and the remaining populated desktop workflows.
+> Complete qualified Gmail, Calendar and LinkedIn workflows; WhatsApp is retired and existing records remain preserved.
 
 > Keep Calendar writes disabled and continue qualifying read-only events and local draft workflows.
 
@@ -220,4 +220,69 @@
 
 - Verify the enabled internship Calendar-draft job in production when an authorized live run is available; investigate disabled external write controls against the user's stated preferences.
 
+- Qualify the complete Calendar approval workflow against a user-approved real event when one is explicitly requested; keep automatic event creation gated.
+
+- Sentinel still needs a trusted native capture and context-access boundary. Nexus still needs cross-process state coordination and stronger component identity before broader private-tool expansion.
+# Sentinel and Nexus follow-up
+
+- Qualify temporary-context expiration in a real isolated browser and deploy the verified desktop bundle with rollback.
+- Design a trusted native capture and exclusion boundary before offering screen capture; do not treat a browser control or in-process flag as proof of human presence.
+- Add authenticated agent context grants, reviewed MCP lifecycle, safe additional service adapters and actual Forge execution only when their trust and policy boundaries can be enforced and tested.
+- Expand the new single-step manual Forge Knowledge execution only after defining durable execution, per-step policy, cancellation and scheduling semantics; the current implementation is not a general workflow runner.
+- Implement and qualify an independently trusted user-approval boundary and complete Approval Centre execution for supported Gmail, Calendar and LinkedIn actions before enabling writes.
+
+
+## Core Voice follow-up
+
+Qualify a real Windows microphone-to-speaker interaction, exercise the desktop brief and source navigation, and resolve the approval overview status. Establish a trustworthy approval boundary before enabling Gmail send, Calendar writes or LinkedIn publishing.
+
+## Voice accuracy
+
+Verify the improved local recognizer with additional voices and phrases, then qualify speaker output. Activate the tested backend change only with a restart that respects the user's production data instructions.
+
+## Voice Studio follow-up
+
+Qualify the updated panel in the normal desktop after preserving any draft; assess further voice-first features only with explicit privacy controls and live evidence.
+
+## Voice assistant follow-up
+
+Qualify additional real voice commands and unavailable-provider behavior, longer/noisy audio, session changes, voice selection, and optional local wake-word support without weakening approval or privacy controls.
+
+## Voice automation follow-up
+
+Live-test pause detection before deployment, then separately qualify a local wake-word pipeline and bounded desktop actions if pursued. Preserve existing privacy and approval boundaries.
+
+## Voice automation
+
+Extend real-microphone tests to quiet speech, longer pauses and noisy environments; separately qualify local wake-word detection and narrow desktop actions before claiming OpenUltron parity.
+
+- Qualify conversation lifecycle failure and cancellation paths with automated tests; implement optional wake word and scoped desktop assistance before claiming assistant parity.
+- Implement and qualify a local wake-word detector and session-scoped desktop actions with cancellation and external-action review.
+
+- Extend desktop assistance only after qualifying broader file, app, browser and agent permissions; a local wake-word detector remains unimplemented.
+
+- Qualify a trained or otherwise reliable local wake-word detector before exposing wake listening.
+
+- Improve speech recognition for natural Knowledge searches and qualify voice-driven mail, Calendar, drafts, and broader scoped desktop actions.
+
+- Qualify live voice transcription accuracy and expand supported read-only requests and draft preparation while retaining external-action approval gates.
+
+- Desktop assistance now offers a user-selected Windows file or folder chooser, with cancellation, session expiry, restricted file types and metadata-only activity. Native picker and cancellation were checked with synthetic items in an isolated desktop; spoken selection has automated coverage but awaits a real microphone check. Wake phrase work is deferred.
+
+
+- Voice Studio now presents a larger live-state core with direct conversation controls. Microphone device disconnection stops capture and reports the problem. OpenUltron-style unrestricted Pilot and voice identity remain unimplemented; wake phrase remains deferred.
+
+
+- Desktop assistance can summarize a user-selected UTF-8 text or Markdown file (up to 20 KB) with loopback Ollama; summaries are temporary, and activity records contain no file text. This is a scoped action, not general desktop Pilot. The same-user desktop bridge is not an independent identity boundary. General observation, interaction and consequential-action review remain outstanding.
+
+
+- Scoped Browser Pilot searches Bing in a separate temporary Edge profile and summarizes results with local Ollama. Arbitrary navigation and consequential browser actions remain blocked; see docs/BROWSER_PILOT_SCOPED_REPORT.md for evidence and limits.
+
+
+- Improve Browser Pilot source verification and summary accuracy; current summaries use search snippets without visiting source pages.
+
 - Continue connected-data and accessibility qualification of polished workspaces, including screen-reader and reduced-motion checks.
+
+- Qualify independent human authentication and live provider interoperability before treating local review as a strong approval boundary.
+
+- Continue agent qualification with real user-directed objectives and confirm provenance before deleting historical mission records.

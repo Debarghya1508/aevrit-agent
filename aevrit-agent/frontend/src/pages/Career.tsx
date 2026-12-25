@@ -5,17 +5,22 @@ import {
   Banner,
   Button,
   EmptyState,
+  Input,
   PageHeader,
   Panel,
   PanelHeader,
+  Select,
   StatusBadge,
-  inputClass,
+  Tabs,
+  Textarea,
 } from '../components/ui'
 import {
   AlertTriangle,
   Briefcase,
   Calendar,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileText,
@@ -33,11 +38,41 @@ import {
   XCircle,
 } from 'lucide-react'
 
-const SOURCE_TONE: Record<string, 'accent' | 'ok' | 'indigo' | 'warn'> = {
+const SOURCE_TONE: Record<string, 'accent' | 'ok' | 'cool' | 'warn'> = {
   gmail: 'accent',
   public_feed: 'ok',
-  manual: 'indigo',
+  google_xray: 'ok',
+  manual: 'cool',
   synthetic_fixture: 'warn',
+}
+
+const DEFAULT_XRAY_SITES = [
+  'linkedin.com/jobs',
+  'greenhouse.io',
+  'lever.co',
+  'ashbyhq.com',
+  'indeed.com',
+  'glassdoor.com',
+  'workday.com',
+]
+
+interface XRayQueryItem {
+  site: string
+  query: string
+  google_url: string
+}
+
+interface XRayResult {
+  ok: boolean
+  mode: 'query_builder' | 'google_cse_api'
+  cse_configured: boolean
+  note?: string
+  error?: string
+  queries: XRayQueryItem[]
+  discovered: number
+  stored: number
+  duplicates_skipped: number
+  errors: Array<{ site: string; error: string }>
 }
 
 const APP_STATUSES = [
@@ -77,6 +112,10 @@ function EligibilityBadge({ eligible }: { eligible?: boolean | null }) {
   )
 }
 
+function cleanTitle(s: string): string {
+  return s.replace(/[\u034F\u200B-\u200D\uFEFF]/g, '').trim()
+}
+
 export default function Career() {
   const [opps, setOpps] = useState<ScoredOpportunity[]>([])
   const [selected, setSelected] = useState<ScoredOpportunity | null>(null)
@@ -98,6 +137,15 @@ export default function Career() {
   // Weights viewer
   const [showWeights, setShowWeights] = useState(false)
   const [weights, setWeights] = useState<Record<string, number> | null>(null)
+
+  // Google X-Ray Search
+  const [showXRay, setShowXRay] = useState(false)
+  const [xrayRole, setXrayRole] = useState('AI Research Intern')
+  const [xrayLocation, setXrayLocation] = useState('')
+  const [xrayRemote, setXrayRemote] = useState(false)
+  const [xraySites, setXraySites] = useState<string[]>([...DEFAULT_XRAY_SITES])
+  const [xrayResult, setXrayResult] = useState<XRayResult | null>(null)
+  const [copiedSite, setCopiedSite] = useState<string | null>(null)
 
   // Document tailoring & version editor
   const [jd, setJd] = useState('')
@@ -233,6 +281,55 @@ export default function Career() {
     } finally {
       setBusy('')
     }
+  }
+
+  const runGoogleXRay = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!xrayRole.trim()) {
+      setErr('Enter a role title for Google X-Ray search.')
+      return
+    }
+    if (xraySites.length === 0) {
+      setErr('Select at least one site to search.')
+      return
+    }
+    setBusy('discover_xray')
+    setErr('')
+    setNotice('')
+    try {
+      const r = await api.post<XRayResult>('/career/discover/google-xray', {
+        role: xrayRole.trim(),
+        location: xrayLocation.trim() || null,
+        remote_only: xrayRemote,
+        sites: xraySites,
+      })
+      if (!r.ok) {
+        setErr(r.error || 'Google X-Ray query failed.')
+      } else {
+        setXrayResult(r)
+        if (r.mode === 'google_cse_api') {
+          setNotice(`Google CSE API: discovered ${r.discovered}, stored ${r.stored}, skipped ${r.duplicates_skipped} duplicates.`)
+          await loadOpps()
+        } else {
+          setNotice(`Generated ${r.queries.length} Google X-Ray queries. Click Open in Google or Copy to run them.`)
+        }
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const toggleXRaySite = (site: string) => {
+    setXraySites((prev) => (prev.includes(site) ? prev.filter((s) => s !== site) : [...prev, site]))
+  }
+
+  const copyXRayQuery = (site: string, query: string) => {
+    void navigator.clipboard.writeText(query).then(() => {
+      setCopiedSite(site)
+      setTimeout(() => setCopiedSite((cur) => (cur === site ? null : cur)), 1800)
+    })
   }
 
   const addManual = async (e: React.FormEvent) => {
@@ -407,7 +504,7 @@ export default function Career() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Career Hub"
         subtitle="Discover → Evaluate → Shortlist → Prepare → Track. Eligibility-gated ranking with verified-facts document tailoring."
@@ -415,6 +512,13 @@ export default function Career() {
           <>
             <Button variant="secondary" size="sm" onClick={() => setShowAdd((v) => !v)}>
               <Plus size={14} /> Add / Paste JD
+            </Button>
+            <Button
+              variant={showXRay ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setShowXRay((v) => !v)}
+            >
+              <Search size={14} /> X-Ray Search
             </Button>
             <Button
               variant="secondary"
@@ -456,6 +560,110 @@ export default function Career() {
         </Banner>
       )}
 
+      {/* Google X-Ray Search Panel */}
+      {showXRay && (
+        <Panel>
+          <PanelHeader
+            title="Google X-Ray Job Search"
+            icon={<Search size={13} className="text-[var(--obs-cyan)]" />}
+            actions={
+              <StatusBadge tone={xrayResult?.cse_configured ? 'ok' : 'accent'}>
+                {xrayResult?.cse_configured ? 'Google CSE API' : 'Query Builder (ToS-safe)'}
+              </StatusBadge>
+            }
+          />
+          <form onSubmit={(e) => void runGoogleXRay(e)} className="space-y-3 p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--obs-text-secondary)]">Role / Title</span>
+                <Input
+                  placeholder="e.g. AI Research Intern"
+                  value={xrayRole}
+                  onChange={(e) => setXrayRole(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--obs-text-secondary)]">Location (optional)</span>
+                <Input
+                  placeholder="e.g. India, Bangalore"
+                  value={xrayLocation}
+                  onChange={(e) => setXrayLocation(e.target.value)}
+                />
+              </label>
+              <div className="flex items-end gap-3 pb-1">
+                <label className="flex items-center gap-2 text-xs text-[var(--obs-text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={xrayRemote}
+                    onChange={(e) => setXrayRemote(e.target.checked)}
+                    className="accent-[var(--obs-cyan)]"
+                  />
+                  Remote only
+                </label>
+                <Button type="submit" variant="primary" size="sm" loading={busy === 'discover_xray'} disabled={busy !== ''}>
+                  <Search size={13} /> Generate Queries
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {DEFAULT_XRAY_SITES.map((site) => {
+                const active = xraySites.includes(site)
+                return (
+                  <button
+                    key={site}
+                    type="button"
+                    onClick={() => toggleXRaySite(site)}
+                    className={`rounded border px-2 py-1 font-mono-tech text-[11px] transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--obs-cyan)]/50 bg-[var(--obs-cyan)]/10 text-[var(--obs-cyan)]'
+                        : 'border-[var(--obs-line)] text-[var(--obs-text-muted)] hover:text-[var(--obs-text-secondary)]'
+                    }`}
+                  >
+                    {site}
+                  </button>
+                )
+              })}
+            </div>
+            {xrayResult?.note && (
+              <p className="text-[11px] text-[var(--obs-text-muted)]">{xrayResult.note}</p>
+            )}
+            {xrayResult && xrayResult.queries.length > 0 && (
+              <div className="divide-y divide-[var(--obs-line-subtle)] rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)]">
+                {xrayResult.queries.map((item) => (
+                  <div key={item.site} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono-tech text-[11px] font-medium text-[var(--obs-cyan)]">{item.site}</div>
+                      <div className="truncate font-mono-tech text-[11px] text-[var(--obs-text-secondary)]" title={item.query}>
+                        {item.query}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => copyXRayQuery(item.site, item.query)}
+                      >
+                        {copiedSite === item.site ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedSite === item.site ? 'Copied' : 'Copy'}
+                      </Button>
+                      <a
+                        href={item.google_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--obs-line)] bg-[var(--obs-interactive)] px-2.5 py-1 text-xs text-[var(--obs-text)] hover:border-[var(--obs-cyan)]/40 hover:text-[var(--obs-cyan)] transition-colors"
+                      >
+                        Open <ExternalLink size={11} />
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+        </Panel>
+      )}
+
       {/* Transparent Weights Panel */}
       {showWeights && weights && (
         <Panel>
@@ -478,9 +686,9 @@ export default function Career() {
           />
           <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-6">
             {Object.entries(weights).map(([k, v]) => (
-              <div key={k} className="rounded-lg border border-slate-400/10 bg-[#0b1019] p-3">
-                <div className="text-[11px] capitalize text-slate-400">{k.replace(/_/g, ' ')}</div>
-                <div className="mt-1 font-mono-tech text-sm font-medium text-sky-300 tabular-nums">
+              <div key={k} className="rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-3">
+                <div className="text-[11px] capitalize text-[var(--obs-text-muted)]">{k.replace(/_/g, ' ')}</div>
+                <div className="mt-1 font-mono-tech text-sm font-medium text-[var(--obs-cyan)] tabular-nums">
                   {(v * 100).toFixed(1)}%
                 </div>
               </div>
@@ -502,76 +710,70 @@ export default function Career() {
           />
           <form onSubmit={addManual} className="space-y-3 p-5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <input
+              <Input
                 required
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
                 placeholder="Role Title *"
                 aria-label="Role Title"
-                className={inputClass}
               />
-              <input
+              <Input
                 value={formCompany}
                 onChange={(e) => setFormCompany(e.target.value)}
                 placeholder="Organization / Company"
                 aria-label="Company"
-                className={inputClass}
               />
-              <input
+              <Input
                 value={formLocation}
                 onChange={(e) => setFormLocation(e.target.value)}
                 placeholder="Location (or Remote)"
                 aria-label="Location"
-                className={inputClass}
               />
-              <input
+              <Input
                 value={formUrl}
                 onChange={(e) => setFormUrl(e.target.value)}
                 placeholder="Application URL"
                 aria-label="Application URL"
-                className={inputClass}
               />
-              <input
+              <Input
                 type="date"
                 value={formDeadline}
                 onChange={(e) => setFormDeadline(e.target.value)}
                 aria-label="Deadline"
-                className={inputClass}
               />
-              <select
+              <Select
                 value={formSource}
                 onChange={(e) => setFormSource(e.target.value as 'manual' | 'synthetic_fixture')}
                 aria-label="Opportunity source"
-                className={inputClass}
               >
                 <option value="manual">Source: Manual / User JD</option>
                 <option value="synthetic_fixture">Source: Synthetic Fixture</option>
-              </select>
+              </Select>
             </div>
             <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-              <input
+              <Input
                 value={formEligibility}
                 onChange={(e) => setFormEligibility(e.target.value)}
                 placeholder="Stated eligibility (e.g. B.Tech 2027 AI/ML students)"
                 aria-label="Stated eligibility"
-                className={`${inputClass} flex-1`}
+                className="flex-1"
               />
-              <label className="flex items-center gap-2 text-xs text-slate-300 whitespace-nowrap cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-[var(--obs-text-secondary)] whitespace-nowrap cursor-pointer">
                 <input
                   type="checkbox"
                   checked={formEligConfirmed}
                   onChange={(e) => setFormEligConfirmed(e.target.checked)}
+                  className="rounded border-[var(--obs-line)] bg-[var(--obs-canvas)] text-[var(--obs-cyan)] focus:ring-[var(--obs-cyan)]"
                 />
                 Eligibility explicitly confirmed
               </label>
             </div>
-            <textarea
+            <Textarea
               rows={3}
               value={formDesc}
               onChange={(e) => setFormDesc(e.target.value)}
               placeholder="Paste full job description (skills like Python, PyTorch, LLMs, RAG are extracted automatically)"
               aria-label="Job description"
-              className={inputClass}
             />
             <div className="flex justify-end">
               <Button type="submit" variant="primary" size="sm" disabled={busy !== ''} loading={busy === 'add_manual'}>
@@ -584,38 +786,29 @@ export default function Career() {
 
       {/* Source & Status Filters */}
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-400/15 bg-[#0b1019] p-1">
-          {(['all', 'gmail', 'public_feed', 'manual', 'synthetic_fixture'] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setSourceFilter(s)}
-              className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
-                sourceFilter === s
-                  ? 'bg-sky-500/15 text-sky-300 font-medium'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {s === 'all' ? 'All Sources' : s}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-400/15 bg-[#0b1019] p-1">
-          {(['all', 'discovered', 'shortlisted', 'applied', 'rejected'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`rounded-md px-2.5 py-1 capitalize transition-colors cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-sky-500/15 text-sky-300 font-medium'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {st === 'all' ? 'All Statuses' : st}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          tabs={[
+            { id: 'all', label: 'All Sources' },
+            { id: 'gmail', label: 'Gmail' },
+            { id: 'public_feed', label: 'Public Feed' },
+            { id: 'google_xray', label: 'X-Ray' },
+            { id: 'manual', label: 'Manual' },
+            { id: 'synthetic_fixture', label: 'Synthetic Fixture' },
+          ]}
+          activeTab={sourceFilter}
+          onChange={setSourceFilter}
+        />
+        <Tabs
+          tabs={[
+            { id: 'all', label: 'All Statuses' },
+            { id: 'discovered', label: 'Discovered' },
+            { id: 'shortlisted', label: 'Shortlisted' },
+            { id: 'applied', label: 'Applied' },
+            { id: 'rejected', label: 'Rejected' },
+          ]}
+          activeTab={statusFilter}
+          onChange={setStatusFilter}
+        />
       </div>
 
       {/* Split Workspace */}
@@ -629,7 +822,7 @@ export default function Career() {
               description="Use Add / Paste JD, Scan Public Feeds, or Discover from Gmail to populate your ranked list."
             />
           ) : (
-            <ul className="max-h-[75vh] divide-y divide-slate-200/8 overflow-y-auto rounded-md border border-slate-200/10 bg-[#080b10]">
+            <ul className="max-h-[75vh] divide-y divide-[var(--obs-line-subtle)] overflow-y-auto rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">
               {opps.map((o) => {
                 const isSelected = selected?.id === o.id
                 return (
@@ -646,22 +839,22 @@ export default function Career() {
                       }}
                       className={`relative p-4 transition-colors cursor-pointer ${
                         isSelected
-                          ? 'bg-[#0e141d]'
-                          : 'hover:bg-slate-200/4'
+                          ? 'bg-[var(--obs-interactive)]'
+                          : 'hover:bg-[var(--obs-line-subtle)]'
                       }`}
                     >
                       {isSelected && (
                         <span
-                          className="absolute left-0 top-2 bottom-2 w-[2px] bg-sky-400"
+                          className="absolute left-0 top-2 bottom-2 w-[2px] bg-[var(--obs-cyan)]"
                           aria-hidden="true"
                         />
                       )}
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-sm font-medium text-slate-100">
-                            {o.title.replace(/[\u034F\u200B-\u200D\uFEFF]/g, '').trim()}
+                          <div className="text-sm font-medium text-[var(--obs-text)]">
+                            {cleanTitle(o.title)}
                           </div>
-                          <div className="mt-0.5 text-xs text-slate-400">
+                          <div className="mt-0.5 text-xs text-[var(--obs-text-muted)]">
                             {o.company || 'Organization unknown'} ·{' '}
                             {o.location || (o.remote ? 'Remote' : 'Location unknown')}
                           </div>
@@ -683,35 +876,19 @@ export default function Career() {
                       </div>
 
                       <div
-                        className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-400/10 pt-2.5"
+                        className="mt-3 flex flex-wrap gap-1.5 border-t border-[var(--obs-line-subtle)] pt-2.5"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => void handleFeedback(o, 'shortlisted')}
-                        >
+                        <Button variant="secondary" size="sm" onClick={() => void handleFeedback(o, 'shortlisted')}>
                           <Star size={11} /> Shortlist
                         </Button>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => void handleFeedback(o, 'rejected')}
-                        >
+                        <Button variant="danger" size="sm" onClick={() => void handleFeedback(o, 'rejected')}>
                           <XCircle size={11} /> Reject
                         </Button>
-                        <Button
-                          variant="success"
-                          size="sm"
-                          onClick={() => void handleFeedback(o, 'interested')}
-                        >
+                        <Button variant="success" size="sm" onClick={() => void handleFeedback(o, 'interested')}>
                           <ThumbsUp size={11} /> +Boost
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleFeedback(o, 'not_interested')}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => void handleFeedback(o, 'not_interested')}>
                           <ThumbsDown size={11} /> -Downrank
                         </Button>
                       </div>
@@ -737,10 +914,10 @@ export default function Career() {
               <Panel className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-base font-semibold text-slate-100">{selected.title}</h2>
-                    <p className="mt-0.5 text-xs text-slate-400">
+                    <h2 className="text-base font-semibold text-[var(--obs-text)]">{selected.title}</h2>
+                    <p className="mt-0.5 text-xs text-[var(--obs-text-muted)]">
                       {selected.company || 'Organization unknown'} · Source:{' '}
-                      <span className="font-medium text-slate-200">{selected.source}</span>
+                      <span className="font-medium text-[var(--obs-text-secondary)]">{selected.source}</span>
                       {selected.application_url && (
                         <>
                           {' '}
@@ -749,7 +926,7 @@ export default function Career() {
                             href={selected.application_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-sky-400 hover:underline"
+                            className="inline-flex items-center gap-1 text-[var(--obs-cyan)] hover:underline"
                           >
                             Posting link <ExternalLink size={11} />
                           </a>
@@ -761,69 +938,72 @@ export default function Career() {
                 </div>
 
                 {selected.description && (
-                  <p className="whitespace-pre-wrap rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs leading-relaxed text-slate-300">
+                  <p className="whitespace-pre-wrap rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-3 text-xs leading-relaxed text-[var(--obs-text-secondary)]">
                     {selected.description}
                   </p>
                 )}
 
-                {selected.score ? <div className="grid gap-3 text-xs sm:grid-cols-2">
-                  <div className="space-y-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
-                    <div className="font-medium text-emerald-300">Matching Skills & Reasons</div>
-                    {selected.score.matching_skills.length > 0 && (
-                      <div className="text-slate-200">
-                        Skills: {selected.score.matching_skills.join(', ')}
-                      </div>
-                    )}
-                    {selected.score.reasons.map((r, i) => (
-                      <div key={i} className="text-emerald-200/85">
-                        + {r}
-                      </div>
-                    ))}
-                    {selected.score.reasons.length === 0 && (
-                      <div className="text-slate-500">No strong profile matches detected yet.</div>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
-                    <div className="flex items-center gap-1.5 font-medium text-amber-300">
-                      <AlertTriangle size={12} /> Gaps, Blockers & Uncertainties
+                {selected.score ? (
+                  <div className="grid gap-3 text-xs sm:grid-cols-2">
+                    <div className="space-y-1.5 rounded-lg border border-[var(--obs-ok)]/20 bg-[var(--obs-ok-soft)] p-3">
+                      <div className="font-medium text-[var(--obs-ok)]">Matching Skills & Reasons</div>
+                      {selected.score.matching_skills.length > 0 && (
+                        <div className="text-[var(--obs-text)]">
+                          Skills: {selected.score.matching_skills.join(', ')}
+                        </div>
+                      )}
+                      {selected.score.reasons.map((r, i) => (
+                        <div key={i} className="text-[var(--obs-ok)]/85">
+                          + {r}
+                        </div>
+                      ))}
+                      {selected.score.reasons.length === 0 && (
+                        <div className="text-[var(--obs-text-muted)]">No strong profile matches detected yet.</div>
+                      )}
                     </div>
-                    {selected.score.missing_skills.length > 0 && (
-                      <div className="text-amber-200">
-                        Skill gaps: {selected.score.missing_skills.join(', ')}
+
+                    <div className="space-y-1.5 rounded-lg border border-[var(--obs-warn)]/20 bg-[var(--obs-warn-soft)] p-3">
+                      <div className="flex items-center gap-1.5 font-medium text-[var(--obs-warn)]">
+                        <AlertTriangle size={12} /> Gaps, Blockers & Uncertainties
                       </div>
-                    )}
-                    {selected.score.eligibility_blockers?.map((b, i) => (
-                      <div key={`b${i}`} className="text-rose-300">
-                        Blocker: {b}
-                      </div>
-                    ))}
-                    {selected.score.uncertainties?.map((u, i) => (
-                      <div key={`u${i}`} className="text-amber-200/90">
-                        ? {u}
-                      </div>
-                    ))}
-                    {selected.score.missing_fields?.map((m, i) => (
-                      <div key={`m${i}`} className="text-slate-400">
-                        Missing: {m}
-                      </div>
-                    ))}
+                      {selected.score.missing_skills.length > 0 && (
+                        <div className="text-[var(--obs-warn)]">
+                          Skill gaps: {selected.score.missing_skills.join(', ')}
+                        </div>
+                      )}
+                      {selected.score.eligibility_blockers?.map((b, i) => (
+                        <div key={`b${i}`} className="text-[var(--obs-critical)]">
+                          Blocker: {b}
+                        </div>
+                      ))}
+                      {selected.score.uncertainties?.map((u, i) => (
+                        <div key={`u${i}`} className="text-[var(--obs-warn)]/90">
+                          ? {u}
+                        </div>
+                      ))}
+                      {selected.score.missing_fields?.map((m, i) => (
+                        <div key={`m${i}`} className="text-[var(--obs-text-muted)]">
+                          Missing: {m}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div> : <p className="text-xs text-slate-400">Synthetic fixture — excluded from ranking.</p>}
+                ) : (
+                  <p className="text-xs text-[var(--obs-text-muted)]">Synthetic fixture — excluded from ranking.</p>
+                )}
               </Panel>
 
               {/* Document Tailoring & Versions */}
               <Panel className="p-5 space-y-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                  <Sparkles size={15} className="text-sky-400" /> Verified-Facts Document Tailoring
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--obs-text)]">
+                  <Sparkles size={15} className="text-[var(--obs-cyan)]" /> Verified-Facts Document Tailoring
                 </h3>
-                <textarea
+                <Textarea
                   value={jd}
                   onChange={(e) => setJd(e.target.value)}
                   rows={3}
                   placeholder="Optional JD override (defaults to listing description)"
                   aria-label="Job description override for tailoring"
-                  className={inputClass}
                 />
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -847,9 +1027,9 @@ export default function Career() {
                 </div>
 
                 {activeDoc && (
-                  <div className="space-y-2.5 border-t border-slate-400/10 pt-3">
+                  <div className="space-y-2.5 border-t border-[var(--obs-line-subtle)] pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-sky-300">
+                      <span className="text-xs font-semibold text-[var(--obs-cyan)]">
                         Preview & Edit — {activeDoc.title} (v{activeDoc.version})
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
@@ -864,30 +1044,30 @@ export default function Career() {
                         </Button>
                         <a
                           href={`/api/documents/${activeDoc.id}/download?format=docx`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-400/15 bg-[#0b1019] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1.5 text-xs text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]"
                         >
                           <Download size={12} /> .docx
                         </a>
                         <a
                           href={`/api/documents/${activeDoc.id}/download?format=md`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-400/15 bg-[#0b1019] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] px-2.5 py-1.5 text-xs text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]"
                         >
                           <Download size={12} /> .md
                         </a>
                       </div>
                     </div>
-                    <textarea
+                    <Textarea
                       rows={9}
                       value={editedContent}
                       onChange={(e) => setEditedContent(e.target.value)}
                       aria-label="Editable generated document content"
-                      className={`${inputClass} font-mono-tech text-xs`}
+                      className="font-mono-tech text-xs"
                     />
                     <details>
-                      <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-200">
+                      <summary className="cursor-pointer text-xs text-[var(--obs-text-muted)] hover:text-[var(--obs-text-secondary)]">
                         Provenance (verified profile facts used)
                       </summary>
-                      <pre className="mt-1 overflow-x-auto rounded-lg bg-[#0b1019] p-2.5 font-mono-tech text-[11px] text-slate-400">
+                      <pre className="mt-1 overflow-x-auto rounded-lg bg-[var(--obs-canvas)] p-2.5 font-mono-tech text-[11px] text-[var(--obs-text-muted)]">
                         {JSON.stringify(activeDoc.provenance, null, 2)}
                       </pre>
                     </details>
@@ -895,8 +1075,8 @@ export default function Career() {
                 )}
 
                 {versions.length > 0 && (
-                  <div className="border-t border-slate-400/10 pt-3">
-                    <div className="mb-2 text-xs font-medium text-slate-400">
+                  <div className="border-t border-[var(--obs-line-subtle)] pt-3">
+                    <div className="mb-2 text-xs font-medium text-[var(--obs-text-muted)]">
                       Saved Versions ({versions.length})
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -910,8 +1090,8 @@ export default function Career() {
                           }}
                           className={`rounded-md border px-2.5 py-1 text-xs transition-colors cursor-pointer ${
                             activeDoc?.id === v.id
-                              ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
-                              : 'border-slate-400/15 bg-[#0b1019] text-slate-300 hover:border-slate-400/30'
+                              ? 'border-[var(--obs-cyan)]/50 bg-[var(--obs-cyan-soft)] text-[var(--obs-cyan)]'
+                              : 'border-[var(--obs-line)] bg-[var(--obs-canvas)] text-[var(--obs-text-secondary)] hover:border-[var(--obs-line-strong)]'
                           }`}
                         >
                           {v.doc_type} v{v.version}
@@ -924,41 +1104,40 @@ export default function Career() {
 
               {/* Application Tracker & Local Follow-Up Draft */}
               <Panel className="p-5 space-y-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                  <Calendar size={15} className="text-indigo-400" /> Application Tracker & Follow-Up Draft
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--obs-text)]">
+                  <Calendar size={15} className="text-[var(--obs-cool)]" /> Application Tracker & Follow-Up Draft
                 </h3>
                 <div className="grid gap-3 text-xs sm:grid-cols-2">
-                  <label className="text-slate-400">
+                  <label className="text-[var(--obs-text-muted)]">
                     Status
-                    <select
+                    <Select
                       value={trackStatus}
                       onChange={(e) => setTrackStatus(e.target.value)}
-                      className={`${inputClass} mt-1`}
+                      className="mt-1"
                     >
                       {APP_STATUSES.map((s) => (
                         <option key={s} value={s}>
                           {s}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
-                  <label className="text-slate-400">
+                  <label className="text-[var(--obs-text-muted)]">
                     Follow-up reminder date
-                    <input
+                    <Input
                       type="date"
                       value={trackFollowUp}
                       onChange={(e) => setTrackFollowUp(e.target.value)}
-                      className={`${inputClass} mt-1`}
+                      className="mt-1"
                     />
                   </label>
                 </div>
-                <textarea
+                <Textarea
                   rows={2}
                   value={trackNotes}
                   onChange={(e) => setTrackNotes(e.target.value)}
                   placeholder="Application notes…"
                   aria-label="Application notes"
-                  className={inputClass}
                 />
                 <div className="flex justify-end">
                   <Button
@@ -972,25 +1151,23 @@ export default function Career() {
                   </Button>
                 </div>
 
-                <div className="space-y-2.5 border-t border-slate-400/10 pt-3">
-                  <div className="text-xs text-slate-400">
+                <div className="space-y-2.5 border-t border-[var(--obs-line-subtle)] pt-3">
+                  <div className="text-xs text-[var(--obs-text-muted)]">
                     Prepare follow-up message as a{' '}
-                    <span className="font-medium text-slate-200">Local Draft (SQLite only, never auto-sent)</span>:
+                    <span className="font-medium text-[var(--obs-text-secondary)]">Local Draft (SQLite only, never auto-sent)</span>:
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <input
+                    <Input
                       value={followupRecipient}
                       onChange={(e) => setFollowupRecipient(e.target.value)}
                       placeholder="Recipient email (optional)"
                       aria-label="Follow-up recipient email"
-                      className={inputClass}
                     />
-                    <input
+                    <Input
                       value={followupNote}
                       onChange={(e) => setFollowupNote(e.target.value)}
                       placeholder="Optional custom note"
                       aria-label="Follow-up custom note"
-                      className={inputClass}
                     />
                   </div>
                   <Button

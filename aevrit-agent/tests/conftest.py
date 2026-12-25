@@ -20,6 +20,7 @@ os.environ["AEVRIT_HERMES_HOME"] = str(Path(_TMP_DIR) / "hermes_home")
 # policy settings so ordinary tests cannot inherit live credentials or gates.
 os.environ["AEVRIT_ALLOW_CLOUD_PROCESSING"] = "false"
 os.environ["AEVRIT_CALENDAR_WRITES_ENABLED"] = "false"
+os.environ["AEVRIT_LINKEDIN_PUBLISHES_ENABLED"] = "false"
 os.environ["AEVRIT_CALENDAR_WRITE_POLICY_FILE"] = str(Path(_TMP_DIR) / "calendar_policy.json")
 for _name in ("GMAIL_CLIENT_SECRET_FILE", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_ACCESS_TOKEN",
               "WHATSAPP_VERIFY_TOKEN", "WHATSAPP_APP_SECRET", "LINKEDIN_CLIENT_ID",

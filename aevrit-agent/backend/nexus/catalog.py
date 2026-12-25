@@ -198,7 +198,7 @@ def _knowledge_dispatch(arguments: dict, component: str) -> dict:
     from backend.agents.registry import is_tool_permitted
     from backend.knowledge.retriever import hybrid_search
 
-    allowed = {"studio": None, "prime": "prime", "mission": "knowledge"}
+    allowed = {"studio": None, "prime": "prime", "mission": "knowledge", "forge": "knowledge"}
     start = time.perf_counter()
     status = "denied"
     try:
@@ -234,7 +234,7 @@ def _knowledge_dispatch(arguments: dict, component: str) -> dict:
     finally:
         with session_scope() as session:
             session.add(ActivityLog(module="nexus", event="knowledge_search", detail={
-                "tool_id": "knowledge.search", "component": component if component in {"studio", "prime", "mission"} else "unknown",
+                "tool_id": "knowledge.search", "component": component if component in {"studio", "prime", "mission", "forge"} else "unknown",
                 "status": status, "duration_ms": round((time.perf_counter() - start) * 1000, 2)}))
 
 
@@ -248,6 +248,10 @@ def prime_knowledge_search(arguments: dict) -> dict:
 
 def mission_knowledge_search(arguments: dict) -> dict:
     return _knowledge_dispatch(arguments, "mission")
+
+
+def forge_knowledge_search(arguments: dict) -> dict:
+    return _knowledge_dispatch(arguments, "forge")
 
 
 def _execute_enabled(tool_id: str, arguments: dict) -> dict:

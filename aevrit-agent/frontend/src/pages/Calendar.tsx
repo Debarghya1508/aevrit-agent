@@ -9,7 +9,9 @@ import {
   Panel,
   PanelHeader,
   StatusBadge,
-  inputClass,
+  Input,
+  Textarea,
+  Select,
 } from '../components/ui'
 import {
   Calendar as CalIcon,
@@ -30,6 +32,7 @@ interface CalendarStatus {
   default_timezone?: string
   scopes?: string[]
   writes_enabled: boolean
+  can_write_events?: boolean
   reason?: string
 }
 
@@ -67,7 +70,7 @@ interface EventDraft {
 
 const TIMEZONES = ['Asia/Kolkata', 'UTC', 'America/New_York', 'America/Los_Angeles', 'Europe/London']
 
-export default function Calendar() {
+export default function Calendar({ onOpenApprovals }: { onOpenApprovals?: () => void }) {
   const [status, setStatus] = useState<CalendarStatus | null>(null)
   const [timezone, setTimezone] = useState('Asia/Kolkata')
   const [events, setEvents] = useState<CalendarEvent[]>([])
@@ -215,13 +218,14 @@ export default function Calendar() {
     setNotice(null)
     try {
       await api.post(`/calendar/drafts/${id}/approve-create`)
+      setNotice("Approval requested. Open Approval Centre to review the event.")
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-slide-up">
       <PageHeader
         title="Calendar & Reminders"
         subtitle="Minimum-scope Google Calendar viewer, Career deadline reminders, editable local event drafts, and .ics export."
@@ -238,18 +242,18 @@ export default function Calendar() {
         }
         actions={
           <>
-            <select
+            <Select
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               aria-label="Timezone"
-              className={`${inputClass} w-auto text-xs`}
+              className="w-auto text-xs"
             >
               {TIMEZONES.map((tz) => (
                 <option key={tz} value={tz}>
                   TZ: {tz}
                 </option>
               ))}
-            </select>
+            </Select>
             {status?.connected ? (
               <Button variant="danger" size="sm" onClick={() => void handleDisconnect()}>
                 <Unplug size={13} /> Disconnect
@@ -270,10 +274,13 @@ export default function Calendar() {
               ? `Scopes: ${(status.scopes || []).join(', ')}`
               : 'Google Calendar is disconnected. Career deadline reminders and local event drafts remain active.'}
           </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--obs-warn)]">
             <ShieldAlert size={13} />
             Live Calendar writes: {status ? (status.writes_enabled ? 'enabled' : 'disabled') : 'status unavailable'}
           </span>
+          {status?.writes_enabled && onOpenApprovals && (
+            <Button variant="secondary" size="sm" onClick={onOpenApprovals}>Open Approval Centre</Button>
+          )}
         </div>
       </Banner>
 
@@ -294,27 +301,27 @@ export default function Calendar() {
           <Panel>
             <PanelHeader
               title={`Interview & Application Reminders (${reminders.length})`}
-              icon={<Clock size={15} className="text-amber-400" />}
+              icon={<Clock size={15} className="text-[var(--obs-warn)]" />}
             />
             <div className="max-h-72 space-y-2 overflow-y-auto p-4">
               {reminders.map((r, i) => (
                 <div
                   key={i}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-medium text-slate-100">{r.title}</div>
-                    <div className="mt-0.5 text-slate-400">
+                    <div className="truncate font-medium text-[var(--obs-text)]">{r.title}</div>
+                    <div className="mt-0.5 text-[var(--obs-text-muted)]">
                       {r.when} ({r.timezone}) · {r.source}
                     </div>
                   </div>
-                  <StatusBadge tone="indigo" className="shrink-0">
+                  <StatusBadge tone="cool" className="shrink-0">
                     {r.kind}
                   </StatusBadge>
                 </div>
               ))}
               {reminders.length === 0 && (
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[var(--obs-text-muted)]">
                   No upcoming deadlines or interview reminders in the next 30 days.
                 </p>
               )}
@@ -324,7 +331,7 @@ export default function Calendar() {
           <Panel>
             <PanelHeader
               title={`Upcoming Google Calendar Events (${events.length})`}
-              icon={<CalIcon size={15} className="text-sky-400" />}
+              icon={<CalIcon size={15} className="text-[var(--obs-cyan)]" />}
             />
             <div className="max-h-72 space-y-2 overflow-y-auto p-4">
               {!status?.connected ? (
@@ -334,15 +341,15 @@ export default function Calendar() {
                   description="Connect Google Calendar above (read-only scope) to view upcoming events."
                 />
               ) : events.length === 0 ? (
-                <p className="text-xs text-slate-400">No events in the next 14 days.</p>
+                <p className="text-xs text-[var(--obs-text-muted)]">No events in the next 14 days.</p>
               ) : (
                 events.map((ev) => (
                   <div
                     key={ev.id}
-                    className="space-y-0.5 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                    className="space-y-0.5 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 text-xs"
                   >
-                    <div className="font-medium text-slate-100">{ev.summary}</div>
-                    <div className="font-mono-tech text-[11px] text-slate-400 tabular-nums">
+                    <div className="font-medium text-[var(--obs-text)]">{ev.summary}</div>
+                    <div className="font-mono-tech text-[11px] text-[var(--obs-text-muted)] tabular-nums">
                       {ev.start} → {ev.end} ({ev.timezone})
                     </div>
                   </div>
@@ -357,60 +364,55 @@ export default function Calendar() {
           <Panel>
             <PanelHeader
               title={`New Event Draft (${timezone})`}
-              icon={<Plus size={15} className="text-sky-400" />}
+              icon={<Plus size={15} className="text-[var(--obs-cyan)]" />}
             />
             <form onSubmit={handleCreateDraft} className="space-y-3 p-4">
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-400/10 bg-[#0b1019] p-2.5">
-                <span className="text-xs text-slate-400">Prefill from Career:</span>
-                <input
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-2.5">
+                <span className="text-xs text-[var(--obs-text-muted)]">Prefill from Career:</span>
+                <Input
                   value={suggestOppId}
                   onChange={(e) => setSuggestOppId(e.target.value)}
                   placeholder="Opp ID"
                   aria-label="Opportunity ID for suggestion"
-                  className={`${inputClass} w-24 py-1 text-xs`}
+                  className="w-24 py-1 text-xs"
                 />
                 <Button variant="secondary" size="sm" onClick={() => void handleSuggestOpp()}>
                   Suggest from Opp
                 </Button>
               </div>
-              <input
+              <Input
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Event title (e.g. AI Research Intern Interview)"
                 aria-label="Event draft title"
-                className={inputClass}
               />
               <div className="grid grid-cols-3 gap-2">
-                <input
+                <Input
                   type="date"
                   value={eventDate}
                   onChange={(e) => setEventDate(e.target.value)}
                   aria-label="Event date"
-                  className={inputClass}
                 />
-                <input
+                <Input
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                   aria-label="Start time"
-                  className={inputClass}
                 />
-                <input
+                <Input
                   type="time"
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                   aria-label="End time"
-                  className={inputClass}
                 />
               </div>
-              <textarea
+              <Textarea
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Preparation notes or meeting link…"
                 aria-label="Event draft notes"
-                className={inputClass}
               />
               <Button type="submit" variant="primary" size="sm">
                 Save Event Draft
@@ -424,45 +426,40 @@ export default function Calendar() {
               {drafts.map((d) => (
                 <div
                   key={d.id}
-                  className="space-y-2 rounded-lg border border-slate-400/10 bg-[#0b1019] p-3 text-xs"
+                  className="space-y-2 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 text-xs"
                 >
                   {editingId === d.id ? (
                     <div className="space-y-2">
-                      <input
+                      <Input
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
                         aria-label="Edit draft title"
-                        className={inputClass}
                       />
                       <div className="grid grid-cols-3 gap-2">
-                        <input
+                        <Input
                           type="date"
                           value={editDate}
                           onChange={(e) => setEditDate(e.target.value)}
                           aria-label="Edit draft date"
-                          className={inputClass}
                         />
-                        <input
+                        <Input
                           type="time"
                           value={editStart}
                           onChange={(e) => setEditStart(e.target.value)}
                           aria-label="Edit draft start time"
-                          className={inputClass}
                         />
-                        <input
+                        <Input
                           type="time"
                           value={editEnd}
                           onChange={(e) => setEditEnd(e.target.value)}
                           aria-label="Edit draft end time"
-                          className={inputClass}
                         />
                       </div>
-                      <textarea
+                      <Textarea
                         rows={2}
                         value={editNotes}
                         onChange={(e) => setEditNotes(e.target.value)}
                         aria-label="Edit draft notes"
-                        className={inputClass}
                       />
                       <div className="flex gap-2">
                         <Button variant="success" size="sm" onClick={() => void handleSaveEdit(d.id)}>
@@ -477,8 +474,8 @@ export default function Calendar() {
                     <>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-100">{d.title}</div>
-                          <div className="mt-0.5 text-slate-400">
+                          <div className="font-semibold text-[var(--obs-text)]">{d.title}</div>
+                          <div className="mt-0.5 text-[var(--obs-text-muted)]">
                             {d.event_date} · {d.start_time}–{d.end_time} ({d.timezone}) ·{' '}
                             {d.source_type}
                           </div>
@@ -486,7 +483,7 @@ export default function Calendar() {
                         <StatusBadge tone="warn">{d.status}</StatusBadge>
                       </div>
                       {d.notes && (
-                        <p className="whitespace-pre-wrap text-slate-300">{d.notes}</p>
+                        <p className="whitespace-pre-wrap text-[var(--obs-text-secondary)]">{d.notes}</p>
                       )}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button
@@ -505,7 +502,7 @@ export default function Calendar() {
                         </Button>
                         <a
                           href={`/api/calendar/drafts/${d.id}/ics`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-400/15 bg-[#101622] px-2.5 py-1.5 text-xs text-sky-300 hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-nav)] px-2.5 py-1.5 text-xs text-[var(--obs-cyan)] hover:bg-[var(--obs-interactive)]"
                         >
                           <Download size={11} /> Export .ics
                         </a>
@@ -513,16 +510,16 @@ export default function Calendar() {
                           variant="ghost"
                           size="sm"
                           onClick={() => void handleTryWrite(d.id)}
-                          disabled={!status?.writes_enabled}
+                          disabled={!status?.writes_enabled || !status?.can_write_events}
                           title={status?.writes_enabled ? undefined : 'Calendar writes are disabled. Export the draft as an .ics file instead.'}
-                          className="text-amber-300"
+                          className="text-[var(--obs-warn)]"
                         >
-                          Approve & Write
+                          Request Approval
                         </Button>
                         <button
                           type="button"
                           onClick={() => void handleDeleteDraft(d.id)}
-                          className="ml-auto rounded p-1 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                          className="ml-auto rounded p-1 text-[var(--obs-critical)] hover:bg-[var(--obs-critical-soft)] cursor-pointer"
                           aria-label={`Delete event draft ${d.title}`}
                         >
                           <Trash2 size={13} />
@@ -533,7 +530,7 @@ export default function Calendar() {
                 </div>
               ))}
               {drafts.length === 0 && (
-                <p className="text-xs text-slate-400">No saved event drafts yet.</p>
+                <p className="text-xs text-[var(--obs-text-muted)]">No saved event drafts yet.</p>
               )}
             </div>
           </Panel>

@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { IntelligenceCoreEmblem } from '../components/IntelligenceCore'
 import VoiceControls from '../components/VoiceControls'
-import { Banner, Button, ConfirmDialog, StatusBadge, inputClass } from '../components/ui'
+import { Banner, Button, ConfirmDialog, StatusBadge, Panel, PanelHeader, inputClass } from '../components/ui'
 import {
   AlertCircle,
   Check,
@@ -133,8 +133,8 @@ const STARTER_PROMPTS = [
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="my-3 overflow-hidden rounded border border-slate-200/12 bg-[#050609]">
-      <div className="flex items-center justify-between border-b border-slate-200/8 px-3 py-1.5 text-[10px] font-mono-tech uppercase text-[#647182]">
+    <div className="my-3 overflow-hidden rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)]">
+      <div className="flex items-center justify-between border-b border-[var(--obs-line-subtle)] px-3 py-1.5 text-[10px] font-mono-tech uppercase text-[var(--obs-text-muted)]">
         <span>{lang || 'code'}</span>
         <button
           type="button"
@@ -143,13 +143,13 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
             setCopied(true)
             setTimeout(() => setCopied(false), 1500)
           }}
-          className="inline-flex items-center gap-1 text-[#A0AAB8] hover:text-[#71DFFF] cursor-pointer"
+          className="inline-flex items-center gap-1 text-[var(--obs-text-secondary)] hover:text-[var(--obs-cyan)] cursor-pointer"
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono-tech text-xs leading-relaxed text-[#F0F4F8]">
+      <pre className="overflow-x-auto p-3 font-mono-tech text-xs leading-relaxed text-[var(--obs-text)]">
         <code>{code}</code>
       </pre>
     </div>
@@ -159,7 +159,6 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
 const SECTION_LABELS: Record<string, string> = {
   mail: 'MAIL',
   linkedin: 'LINKEDIN',
-  whatsapp: 'WHATSAPP',
   calendar: 'CALENDAR',
   deadlines: 'DEADLINES',
   approvals: 'APPROVALS',
@@ -169,6 +168,14 @@ function SectionStateBadge({ s }: { s: BriefSection }) {
   if (s.status === 'ok') return <StatusBadge tone="ok">available</StatusBadge>
   if (s.status === 'empty') return <StatusBadge tone="neutral">empty</StatusBadge>
   if (s.status === 'disconnected') return <StatusBadge tone="warn">not connected</StatusBadge>
+  const detail = String(s.error || '').toLowerCase()
+  if (
+    detail.includes('approval centre') ||
+    detail.includes('authorization required') ||
+    detail.includes('401')
+  ) {
+    return <StatusBadge tone="warn">auth required</StatusBadge>
+  }
   return <StatusBadge tone="danger">error</StatusBadge>
 }
 
@@ -177,23 +184,22 @@ function BriefCard({ brief, onNavigate, onRefresh, refreshing }: { brief: BriefD
   const deepLink: Record<string, string> = {
     mail: 'inbox',
     linkedin: 'connect',
-    whatsapp: 'connect',
     calendar: 'calendar',
     deadlines: 'career',
     approvals: 'approvals',
   }
   return (
-    <div className="my-2 overflow-hidden rounded border border-slate-200/12 bg-[#080B10]">
-      <div className="flex items-center justify-between border-b border-slate-200/8 px-3 py-2">
-        <span className="aevrit-label text-[#71DFFF]">Command Centre Brief</span>
+    <div className="my-2 overflow-hidden rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">
+      <div className="flex items-center justify-between border-b border-[var(--obs-line-subtle)] px-3 py-2">
+        <span className="aevrit-label text-[var(--obs-cyan)]">Command Centre Brief</span>
         <div className="flex items-center gap-3">
-          <span className="font-mono-tech text-[10px] text-[#94A3B8] tabular-nums">
+          <span className="font-mono-tech text-[10px] text-[var(--obs-text-muted)] tabular-nums">
             generated {new Date(brief.generated_at).toLocaleTimeString()}
           </span>
-          {onRefresh && <button type="button" disabled={refreshing} onClick={onRefresh} className="text-xs text-[#71DFFF] hover:underline disabled:opacity-50">Refresh brief</button>}
+          {onRefresh && <button type="button" disabled={refreshing} onClick={onRefresh} className="text-xs text-[var(--obs-cyan)] hover:underline disabled:opacity-50">Refresh brief</button>}
         </div>
       </div>
-      <div className="divide-y divide-slate-200/6">
+      <div className="divide-y divide-[var(--obs-line-subtle)]">
         {Object.entries(sections).map(([key, s]) => (
           <div key={key} className="px-3 py-2.5">
             <div className="mb-1 flex items-center justify-between gap-2">
@@ -205,54 +211,54 @@ function BriefCard({ brief, onNavigate, onRefresh, refreshing }: { brief: BriefD
                 <button
                   type="button"
                   onClick={() => onNavigate?.(deepLink[key])}
-                  className="text-[10px] text-[#71DFFF] hover:underline cursor-pointer"
+                  className="text-[10px] text-[var(--obs-cyan)] hover:underline cursor-pointer"
                 >
                   Open →
                 </button>
               )}
             </div>
             {s.status === 'ok' && (
-              <ul className="space-y-1 text-xs text-[#F0F4F8]/90">
+              <ul className="space-y-1 text-xs text-[var(--obs-text)]/90">
                 {(s.top || s.recent || s.events || s.items || []).slice(0, 5).map((it, i) => (
                   <li key={i} className="flex gap-1.5">
-                    <span className="text-[#647182]">•</span>
+                    <span className="text-[var(--obs-text-muted)]">•</span>
                     <span className="min-w-0 truncate">
-                      {it.category ? <span className="text-[#9CB8FF]">[{String(it.category)}] </span> : null}
-                      {it.kind ? <span className="text-[#9CB8FF]">[{it.kind}] </span> : null}
-                      <span>{String(it.sender || it.from || it.company || "")}</span>
-                      <span>{it.sender || it.from || it.company ? ': ' : ''}{String(it.subject || it.title || it.summary || it.preview || it.action_type || "")}</span>
-                      {it.timestamp ? <span className="text-[#94A3B8]"> · {String(it.timestamp).slice(0, 16).replace('T', ' ')}</span> : null}
-                      {it.received_at ? <span className="text-[#94A3B8]"> · {String(it.received_at).slice(0, 16).replace('T', ' ')}</span> : null}
-                      {it.deadline ? <span className="text-[#FFB86B]"> · {String(it.deadline).slice(0, 10)}</span> : null}
-                      {it.start ? <span className="text-[#647182]"> · {String(it.start).slice(0, 16).replace("T", " ")}</span> : null}
+                      {it.category ? <span className="text-[var(--obs-cool)]">[{String(it.category)}] </span> : null}
+                      {it.kind ? <span className="text-[var(--obs-cool)]">[{it.kind}] </span> : null}
+                      <span>{String(it.sender || it.from || it.company || '')}</span>
+                      <span>{it.sender || it.from || it.company ? ': ' : ''}{String(it.subject || it.title || it.summary || it.preview || it.action_type || '')}</span>
+                      {it.timestamp ? <span className="text-[var(--obs-text-muted)]"> · {String(it.timestamp).slice(0, 16).replace('T', ' ')}</span> : null}
+                      {it.received_at ? <span className="text-[var(--obs-text-muted)]"> · {String(it.received_at).slice(0, 16).replace('T', ' ')}</span> : null}
+                      {it.deadline ? <span className="text-[var(--obs-warn)]"> · {String(it.deadline).slice(0, 10)}</span> : null}
+                      {it.start ? <span className="text-[var(--obs-text-muted)]"> · {String(it.start).slice(0, 16).replace('T', ' ')}</span> : null}
                       {key === 'mail' && it.thread_id && (
-                        <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(it.thread_id)}`} target="_blank" rel="noreferrer" className="ml-2 text-[#71DFFF] hover:underline">Open Gmail thread</a>
+                        <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(it.thread_id)}`} target="_blank" rel="noreferrer" className="ml-2 text-[var(--obs-cyan)] hover:underline">Open Gmail thread</a>
                       )}
                       {key === 'calendar' && typeof it.source_url === 'string' && /^https:\/\/calendar\.google\.com(?:[/:?#]|$)/i.test(it.source_url) && (
-                        <a href={it.source_url} target="_blank" rel="noreferrer" className="ml-2 text-[#71DFFF] hover:underline">Open Calendar event</a>
+                        <a href={it.source_url} target="_blank" rel="noreferrer" className="ml-2 text-[var(--obs-cyan)] hover:underline">Open Calendar event</a>
                       )}
                     </span>
                   </li>
                 ))}
                 {s.count != null && (s.top || s.events || s.items || []).length === 0 && (
-                  <li className="text-[#647182]">{s.count} tracked · details in workspace</li>
+                  <li className="text-[var(--obs-text-muted)]">{s.count} tracked · details in workspace</li>
                 )}
               </ul>
             )}
             {s.status === 'empty' && (
-              <p className="text-xs text-[#647182]">{s.note || 'Nothing here yet.'}</p>
+              <p className="text-xs text-[var(--obs-text-muted)]">{s.note || 'Nothing here yet.'}</p>
             )}
             {s.status === 'disconnected' && (
-              <p className="text-xs text-[#FFB86B]/90">{s.blocker || 'Not connected. Connect from Social Connections.'}</p>
+              <p className="text-xs text-[var(--obs-warn)]/90">{s.blocker || 'Not connected. Connect from Social Connections.'}</p>
             )}
             {s.status === 'error' && (
-              <p className="text-xs text-[#FF646E]">{s.error || 'Source unavailable.'}</p>
+              <p className="text-xs text-[var(--obs-critical)]">{s.error || 'Source unavailable.'}</p>
             )}
             {s.status === 'ok' && s.note && (
-              <p className="mt-1 text-[10px] text-[#94A3B8]">{s.note}</p>
+              <p className="mt-1 text-[10px] text-[var(--obs-text-muted)]">{s.note}</p>
             )}
             {key === 'linkedin' && s.status === 'ok' && s.api_limits && (
-              <p className="mt-1 text-[10px] text-[#647182]">{s.api_limits}</p>
+              <p className="mt-1 text-[10px] text-[var(--obs-text-muted)]">{s.api_limits}</p>
             )}
           </div>
         ))}
@@ -274,7 +280,7 @@ function FormattedResponse({ content }: { content: string }) {
       nodes.push(
         <div
           key={`t-${i}`}
-          className="whitespace-pre-wrap break-words text-[15px] leading-[1.7] text-[#F0F4F8]/95"
+          className="whitespace-pre-wrap break-words text-[15px] leading-[1.7] text-[var(--obs-text)]/95"
         >
           {textPart}
         </div>
@@ -285,6 +291,12 @@ function FormattedResponse({ content }: { content: string }) {
     }
   }
   return <>{nodes}</>
+}
+
+function formatDate(d: string | null | undefined): string {
+  if (!d) return ''
+  const dt = new Date(d)
+  return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString()
 }
 
 export default function AgentChat({
@@ -318,7 +330,7 @@ export default function AgentChat({
   const [lastPrompt, setLastPrompt] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showSessionsMobile, setShowSessionsMobile] = useState(false)
-  const [showInspector, setShowInspector] = useState(true)
+  const [showInspector, setShowInspector] = useState(false)
   const [briefData, setBriefData] = useState<BriefData | null>(null)
   const [memoryRefs, setMemoryRefs] = useState<MemoryRef[]>([])
   const [skills, setSkills] = useState<SkillRef[]>([])
@@ -453,7 +465,6 @@ export default function AgentChat({
       ].forEach((t) => es.addEventListener(t, handleEvent))
 
       es.onerror = () => {
-        // EventSource automatically reconnects unless closed; if run finished, close cleanly
         void api
           .get<AgentRun>(`/agent/runs/${runId}`)
           .then((r) => {
@@ -630,18 +641,18 @@ export default function AgentChat({
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
 
   const sessionIndex = (
-    <div className="flex h-full flex-col bg-[#080B10]">
-      <div className="flex items-center justify-between border-b border-slate-200/8 px-3 py-2.5">
+    <div className="flex h-full flex-col bg-[var(--obs-canvas-2)]">
+      <div className="flex items-center justify-between border-b border-[var(--obs-line-subtle)] px-3 py-2.5">
         <span className="aevrit-label">Sessions</span>
         <Button variant="secondary" size="sm" onClick={newSession} loading={creating}>
           <Plus size={12} /> New
         </Button>
       </div>
-      <div className="border-b border-slate-200/8 p-2">
+      <div className="border-b border-[var(--obs-line-subtle)] p-2">
         <div className="relative">
           <Search
             size={12}
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#647182]"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--obs-text-muted)]"
           />
           <input
             value={sessionSearch}
@@ -652,7 +663,7 @@ export default function AgentChat({
           />
         </div>
       </div>
-      <div className="flex-1 divide-y divide-slate-200/6 overflow-y-auto">
+      <div className="flex-1 divide-y divide-[var(--obs-line-subtle)] overflow-y-auto">
         {filteredSessions.map((s) => {
           const isActive = activeId === s.id
           return (
@@ -660,13 +671,13 @@ export default function AgentChat({
               key={s.id}
               className={`group relative flex items-center gap-1.5 px-3 py-2.5 transition-colors ${
                 isActive
-                  ? 'bg-[#10151D] text-[#F0F4F8]'
-                  : 'text-[#A0AAB8] hover:bg-[#10151D]/50 hover:text-[#F0F4F8]'
+                  ? 'bg-[var(--obs-interactive)] text-[var(--obs-text)]'
+                  : 'text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]/50 hover:text-[var(--obs-text)]'
               }`}
             >
               {isActive && (
                 <span
-                  className="absolute left-0 top-2 bottom-2 w-[2px] bg-[#00BFFF]"
+                  className="absolute left-0 top-2 bottom-2 w-[2px] bg-[var(--obs-cyan-active)]"
                   aria-hidden="true"
                 />
               )}
@@ -679,15 +690,15 @@ export default function AgentChat({
                 className="min-w-0 flex-1 text-left cursor-pointer"
               >
                 <div className="truncate text-xs font-medium">{s.title || 'Untitled session'}</div>
-                <div className="mt-0.5 flex items-center gap-2 font-mono-tech text-[10px] text-[#647182] tabular-nums">
-                  <span>{new Date(s.updated_at).toLocaleDateString()}</span>
+                <div className="mt-0.5 flex items-center gap-2 font-mono-tech text-[10px] text-[var(--obs-text-muted)] tabular-nums">
+                  <span>{formatDate(s.updated_at)}</span>
                   {s.last_status && <span>{s.last_status}</span>}
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteId(s.id)}
-                className="shrink-0 rounded p-1 text-[#647182] opacity-75 hover:bg-[#FF646E]/15 hover:text-[#FF646E] hover:opacity-100 cursor-pointer"
+                className="shrink-0 rounded p-1 text-[var(--obs-text-muted)] opacity-75 hover:bg-[var(--obs-critical-soft)] hover:text-[var(--obs-critical)] hover:opacity-100 cursor-pointer"
                 aria-label={`Delete conversation ${s.title}`}
                 title="Delete conversation"
               >
@@ -697,7 +708,7 @@ export default function AgentChat({
           )
         })}
         {filteredSessions.length === 0 && (
-          <p className="px-3 py-6 text-center text-xs text-[#647182]">No matching sessions.</p>
+          <p className="px-3 py-6 text-center text-xs text-[var(--obs-text-muted)]">No matching sessions.</p>
         )}
       </div>
     </div>
@@ -706,9 +717,9 @@ export default function AgentChat({
   return (
     <div className="obs-agent-workspace flex h-[calc(100vh-8.5rem)] flex-col lg:h-[calc(100vh-8.25rem)]">
       {/* Workspace Header */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/8 pb-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--obs-line-subtle)] pb-3">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="font-display text-xl font-medium tracking-tight text-[#F0F4F8]">
+          <h1 className="font-display text-xl font-medium tracking-tight text-[var(--obs-text)]">
             Agent Workspace
           </h1>
           {sending ? (
@@ -746,34 +757,33 @@ export default function AgentChat({
       </div>
 
       {/* 3-Region Workspace */}
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-slate-200/10 bg-[#080B10]">
+      <div className="obs-chat-shell flex min-h-0 flex-1 overflow-hidden border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">
         {/* Left: Session Navigator */}
-        <aside className="hidden w-58 shrink-0 border-r border-slate-200/8 md:block">
+        <aside className="hidden w-58 shrink-0 border-r border-[var(--obs-line-subtle)] md:block">
           {sessionIndex}
         </aside>
 
         {showSessionsMobile && (
           <div className="fixed inset-0 z-40 flex md:hidden">
             <div className="fixed inset-0 bg-black/75" onClick={() => setShowSessionsMobile(false)} />
-            <aside className="relative z-10 h-full w-64 border-r border-slate-200/12">
+            <aside className="relative z-10 h-full w-64 border-r border-[var(--obs-line)]">
               {sessionIndex}
             </aside>
           </div>
         )}
 
         {/* Center: Conversation & Composer */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[#050609]">
+        <div className="obs-conversation flex min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
             <div className="mx-auto max-w-3xl space-y-6">
               {messages.length === 0 && !sending && (
                 <div className="py-10">
                   <div className="aevrit-label mb-2">Ready</div>
-                  <h2 className="font-display text-xl font-normal text-[#F0F4F8]">
+                  <h2 className="font-display text-xl font-normal text-[var(--obs-text)]">
                     {activeId ? 'What should AEVRIT work on?' : 'Start a new session'}
                   </h2>
-                  <p className="mt-1.5 text-sm text-[#A0AAB8]">
-                    Runs stream over Server-Sent Events from the local Hermes runtime with Gmail,
-                    Career, Memory, and Flow tools.
+                  <p className="mt-1.5 text-sm text-[var(--obs-text-secondary)]">
+                    Ask a question or begin a task. Available models and tools depend on your connections and settings.
                   </p>
                   <div className="mt-5 flex flex-col gap-2">
                     {STARTER_PROMPTS.map((prompt) => (
@@ -781,7 +791,7 @@ export default function AgentChat({
                         key={prompt}
                         type="button"
                         onClick={() => void send(prompt)}
-                        className="rounded border border-slate-200/10 bg-[#080B10] px-3.5 py-2.5 text-left text-xs text-[#A0AAB8] transition-colors hover:border-[#71DFFF]/40 hover:text-[#F0F4F8] cursor-pointer"
+                        className="rounded border border-[var(--obs-line)] bg-[var(--obs-canvas-2)] px-3.5 py-2.5 text-left text-xs text-[var(--obs-text-secondary)] transition-colors hover:border-[var(--obs-cyan)]/40 hover:text-[var(--obs-text)] cursor-pointer"
                       >
                         {prompt}
                       </button>
@@ -795,10 +805,10 @@ export default function AgentChat({
                   return (
                     <div
                       key={m.id}
-                      className="rounded-r border-l-2 border-[#00BFFF] bg-[#080B10] px-4 py-3"
+                      className="obs-message-user px-4 py-3"
                     >
-                      <div className="aevrit-label mb-1 text-[#71DFFF]">You</div>
-                      <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#F0F4F8]">
+                      <div className="aevrit-label mb-1 text-[var(--obs-cyan)]">You</div>
+                      <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--obs-text)]">
                         {m.content}
                       </div>
                     </div>
@@ -806,14 +816,14 @@ export default function AgentChat({
                 }
 
                 return (
-                  <div key={m.id} className="space-y-2 border-b border-slate-200/6 pb-5">
+                  <div key={m.id} className="obs-message-response space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="aevrit-label flex items-center gap-2 text-[#A0AAB8]">
+                      <span className="aevrit-label flex items-center gap-2 text-[var(--obs-text-secondary)]">
                         <IntelligenceCoreEmblem size={14} state={m.error ? 'error' : 'standby'} />
                         AEVRIT
                       </span>
                       {m.duration_ms != null && (
-                        <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[#647182] tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[var(--obs-text-muted)] tabular-nums">
                           <Clock size={10} />
                           {(m.duration_ms / 1000).toFixed(1)}s
                         </span>
@@ -830,7 +840,7 @@ export default function AgentChat({
                       </>
                     )}
                     {m.error && (
-                      <div className="mt-2 flex items-start gap-2 rounded border border-[#FF646E]/25 bg-[#FF646E]/8 px-3 py-2 text-xs text-[#FF646E]">
+                      <div className="mt-2 flex items-start gap-2 rounded border border-[var(--obs-critical)]/25 bg-[var(--obs-critical-soft)] px-3 py-2 text-xs text-[var(--obs-critical)]">
                         <AlertCircle size={13} className="mt-0.5 shrink-0" />
                         <span>{m.error}</span>
                       </div>
@@ -840,14 +850,14 @@ export default function AgentChat({
               })}
 
               {sending && (
-                <div className="space-y-2 border-b border-slate-200/6 pb-5">
+                <div className="obs-message-response space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="aevrit-label flex items-center gap-2 text-[#71DFFF]">
+                    <span className="aevrit-label flex items-center gap-2 text-[var(--obs-cyan)]">
                       <Loader2 size={12} className="animate-spin" />
                       AEVRIT · LIVE RUN
                     </span>
                     {runEvents.some((e) => e.event_type === 'tool_started') && (
-                      <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[#9CB8FF]">
+                      <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] text-[var(--obs-cool)]">
                         <Wrench size={10} />
                         {String(
                           [...runEvents]
@@ -861,7 +871,7 @@ export default function AgentChat({
                   {streamText ? (
                     <FormattedResponse content={streamText} />
                   ) : (
-                    <p className="text-sm text-[#A0AAB8]">
+                    <p className="text-sm text-[var(--obs-text-secondary)]">
                       Hermes runtime executing… streaming events as available.
                     </p>
                   )}
@@ -887,9 +897,9 @@ export default function AgentChat({
           )}
 
           {/* Command Composer */}
-          <div className="obs-chat-composer border-t border-slate-200/8 bg-[#080B10] px-4 py-3 sm:px-8">
+          <div className="obs-chat-composer border-t border-[var(--obs-line-subtle)] bg-[var(--obs-canvas-2)] px-4 py-3 sm:px-8">
             <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 text-[11px]">
-              <div className="flex items-center gap-1 rounded border border-slate-200/10 bg-[#050609] p-0.5 font-mono-tech">
+              <div className="flex items-center gap-1 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-0.5 font-mono-tech">
                 {(['auto', 'local', 'hermes'] as const).map((m) => (
                   <button
                     key={m}
@@ -897,17 +907,17 @@ export default function AgentChat({
                     onClick={() => setChatMode(m)}
                     className={`rounded px-2 py-0.5 uppercase tracking-wider transition-colors ${
                       chatMode === m
-                        ? 'bg-sky-500/20 text-sky-300'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-[var(--obs-cyan)]/20 text-[var(--obs-cyan)]'
+                        : 'text-[var(--obs-text-muted)] hover:text-[var(--obs-text-secondary)]'
                     }`}
                   >
                     {m === 'local' ? 'Fast Local' : m === 'hermes' ? 'Hermes Tools' : 'Auto'}
                   </button>
                 ))}
               </div>
-              <span className="font-mono-tech text-slate-400">
+              <span className="font-mono-tech text-[var(--obs-text-muted)]">
                 {localModel
-                  ? `Local GPU ready: ${localModel}`
+                  ? `Local model available: ${localModel}`
                   : 'Local Ollama offline — local mode is blocked'}
               </span>
             </div>
@@ -957,19 +967,19 @@ export default function AgentChat({
 
         {/* Right: Collapsible Context & Execution Inspector */}
         {showInspector && (
-          <aside className="hidden w-64 shrink-0 border-l border-slate-200/8 bg-[#080B10] p-4 xl:flex xl:flex-col xl:gap-5 overflow-y-auto">
-            <div>
-              <div className="aevrit-label mb-2">Execution Telemetry</div>
+          <aside className="hidden w-64 shrink-0 border-l border-[var(--obs-line-subtle)] bg-[var(--obs-canvas-2)] p-4 xl:flex xl:flex-col xl:gap-5 overflow-y-auto">
+            <Panel>
+              <PanelHeader title="Execution details" />
               <dl className="space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#647182]">Run Status</dt>
-                  <dd className="font-mono-tech text-[#71DFFF]">
+                  <dt className="text-[var(--obs-text-muted)]">Run Status</dt>
+                  <dd className="font-mono-tech text-[var(--obs-cyan)]">
                     {sending ? 'running' : latestRun?.status || 'idle'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#647182]">Last Duration</dt>
-                  <dd className="font-mono-tech text-[#F0F4F8] tabular-nums">
+                  <dt className="text-[var(--obs-text-muted)]">Last Duration</dt>
+                  <dd className="font-mono-tech text-[var(--obs-text)] tabular-nums">
                     {lastAssistant?.duration_ms != null
                       ? `${(lastAssistant.duration_ms / 1000).toFixed(1)}s`
                       : latestRun?.duration_ms != null
@@ -978,55 +988,53 @@ export default function AgentChat({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#647182]">Tokens</dt>
-                  <dd className="font-mono-tech text-[#F0F4F8] tabular-nums">
+                  <dt className="text-[var(--obs-text-muted)]">Tokens</dt>
+                  <dd className="font-mono-tech text-[var(--obs-text)] tabular-nums">
                     {latestRun?.tokens?.total ?? '—'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#647182]">Hermes ID</dt>
-                  <dd className="truncate font-mono-tech text-[11px] text-[#A0AAB8]">
+                  <dt className="text-[var(--obs-text-muted)]">Hermes ID</dt>
+                  <dd className="truncate font-mono-tech text-[11px] text-[var(--obs-text-muted)]">
                     {activeSession?.hermes_session_id
                       ? activeSession.hermes_session_id.slice(0, 10)
                       : 'unbound'}
                   </dd>
                 </div>
               </dl>
-            </div>
+            </Panel>
 
             {runEvents.length > 0 && (
-              <div className="border-t border-slate-200/8 pt-4">
-                <div className="aevrit-label mb-2">Live Event Stream ({runEvents.length})</div>
-                <ul className="max-h-36 space-y-1 overflow-y-auto font-mono-tech text-[10px] text-[#A0AAB8]">
+              <Panel>
+                <PanelHeader title={`Live Event Stream (${runEvents.length})`} />
+                <ul className="max-h-36 space-y-1 overflow-y-auto font-mono-tech text-[10px] text-[var(--obs-text-secondary)]">
                   {runEvents.slice(-10).map((ev) => (
                     <li key={ev.seq} className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[#71DFFF]">{ev.event_type}</span>
-                      <span className="text-[#647182]">#{ev.seq}</span>
+                      <span className="truncate text-[var(--obs-cyan)]">{ev.event_type}</span>
+                      <span className="text-[var(--obs-text-muted)]">#{ev.seq}</span>
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Panel>
             )}
 
-            <div className="border-t border-slate-200/8 pt-4">
-              <div className="aevrit-label mb-2">Approved Memory ({memoryRefs.length})</div>
+            <Panel>
+              <PanelHeader title={`Approved Memory (${memoryRefs.length})`} />
               {memoryRefs.length > 0 ? (
                 <ul className="space-y-1.5 text-xs">
                   {memoryRefs.map((m) => (
-                    <li key={m.id} className="truncate text-[#A0AAB8]">
-                      <span className="font-mono-tech text-[#71DFFF]">{m.key}:</span> {m.value}
+                    <li key={m.id} className="truncate text-[var(--obs-text-secondary)]">
+                      <span className="font-mono-tech text-[var(--obs-cyan)]">{m.key}:</span> {m.value}
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-[#647182]">No approved preferences loaded.</p>
+                <p className="text-xs text-[var(--obs-text-muted)]">No approved preferences loaded.</p>
               )}
-            </div>
+            </Panel>
 
-            <div className="border-t border-slate-200/8 pt-4">
-              <div className="aevrit-label mb-2">
-                Active Skills ({skills.filter((s) => s.status === 'active').length})
-              </div>
+            <Panel>
+              <PanelHeader title={`Active Skills (${skills.filter((s) => s.status === 'active').length})`} />
               <div className="flex flex-wrap gap-1.5">
                 {skills
                   .filter((s) => s.status === 'active')
@@ -1037,7 +1045,7 @@ export default function AgentChat({
                     </StatusBadge>
                   ))}
               </div>
-            </div>
+            </Panel>
           </aside>
         )}
       </div>

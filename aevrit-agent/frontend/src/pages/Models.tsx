@@ -108,7 +108,7 @@ export default function Models() {
         subtitle="Deterministic-first, privacy-guarded routing across local RTX 3050 6GB qualification and authorized cloud providers."
         actions={
           status ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone="accent">
                 {status.hardware.gpu} ({status.hardware.vram_gb}GB / {status.hardware.safe_budget_gb}GB safe)
               </StatusBadge>
@@ -232,7 +232,7 @@ export default function Models() {
               {logs.map((l) => (
                 <div key={l.id} className="p-3 flex items-start justify-between gap-3 text-xs">
                   <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-[var(--text-primary)]">{l.task_label}</span>
                       <StatusBadge tone="neutral">{l.complexity}</StatusBadge>
                       <StatusBadge tone={l.sensitivity === 'public' ? 'neutral' : 'warn'}>{l.sensitivity}</StatusBadge>
@@ -260,7 +260,7 @@ export default function Models() {
           subtitle="Tool support, structured JSON, context limits, and live Ollama availability probe"
           icon={<Cpu className="w-4 h-4 text-[var(--accent-cyan)]" />}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Local benchmark model"
                 className={inputClass + ' text-xs'}

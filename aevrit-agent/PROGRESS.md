@@ -212,4 +212,74 @@ Only platform needing **no paid service, no public HTTPS endpoint, and no app re
 
 - Restored missing internship Calendar-draft workflow and scheduler registration; 266 isolated tests passed. Live brief and refresh rendered. Immediate production workflow run blocked by automatic review; live job completion remains unverified.
 
+- Restored Calendar event creation through account-bound Approval Centre review and the existing authorized local write policy. Google Calendar reports write scope and writes enabled. Isolated backend tests: 273 passed, 2 live-Hermes deselected; frontend build and lint passed with warnings.
+
+- Sentinel now discards analysis for edited context; Nexus Knowledge filters sensitivities before the FTS candidate cap. Isolated full suite: 274 passed, 2 deselected. See Sentinel and Nexus qualification reports.
+# Sentinel and Nexus follow-up (working tree)
+
+WhatsApp is retired from active product routes, Connect, the brief and communication overview; historical records remain untouched. The tested build is installed, and external writes for Gmail, Calendar and LinkedIn remain blocked pending approval qualification.
+
+- Added shared-SQLite admission coordination for the fixed Nexus dispatch paths and an isolated cross-process test. In-flight operations are not cancelled by disable.
+- Extended Sentinel temporary-context expiration to text entered without an image and rejected empty image files. Native capture and authenticated agent context remain unavailable.
+- Test configuration now overrides live cloud, Calendar policy, account credential and Calendar scope settings in addition to isolating databases and files. Qualification and deployment status are recorded separately.
+- Added the Studio Nexus `career.opportunities` local saved-record adapter, with bounded output and metadata-only activity; no account writes or model calls.
+- Forge can save and manually run one local Nexus Knowledge search, displaying actual sources and respecting tool disable and the existing fixed Knowledge permission. It cannot schedule this new step.
+- Hardened approval matching across accounts and explicit approval IDs, recorded uncertain provider outcomes, and blocked WhatsApp/LinkedIn routes that bypassed Approval Centre decisions. These changes are not yet deployed to the running backend.
+
+
+## Core integration and Voice checkpoint
+
+Installed the reviewed Agent Workspace local push-to-talk and optional Windows speech output in the desktop bundle. Final isolated backend regression: 281 passed, 2 deselected; frontend build and lint passed. Gmail, Calendar and LinkedIn read connectivity was checked; external writes remain disabled. Real microphone-to-speaker qualification and the desktop brief interaction remain outstanding. See AEVRIT_CORE_VOICE_QUALIFICATION.md.
+
+## Voice accuracy follow-up
+
+A real microphone test exposed poor accuracy in Windows dictation. A local Faster Whisper small.en path correctly transcribed the user's test phrase in a separate isolated desktop. The safe backend suite passed 282 tests, 2 deselected. See AEVRIT_VOICE_ACCURACY_REPORT.md for activation and verification limits.
+
+## Voice Studio interface
+
+Added a collapsible status-aware Voice Studio and a Command Centre entry point, inspired by OpenUltron while retaining explicit microphone activation and existing routing. Frontend build/lint and 41 targeted tests passed. See AEVRIT_OPENULTRON_INSPIRATION_REPORT.md.
+
+## Voice assistant qualification
+
+Installed Voice Studio with configured-engine status and opt-in spoken replies. The user confirmed recognition, audible response and stop in an isolated Windows desktop. Final backend suite: 289 passed, 2 deselected. See AEVRIT_VOICE_ASSISTANT_QUALIFICATION.md for privacy and limitations.
+
+## Voice automation development
+
+Built automatic recognition submission, spoken replies, exact workspace navigation and an end-of-speech pause detector. Earlier automatic submission and Calendar navigation were confirmed by the user in an isolated desktop; the final pause-detection build awaits a live check. See AEVRIT_VOICE_AUTOMATION_CHECKPOINT.md.
+
+## Voice automation verified
+
+The user confirmed pause-to-stop and automatic response in an isolated Windows desktop. The release frontend was installed with a rollback copy, and the normal desktop shows the new controls. Wake word and broad desktop control remain future work. See AEVRIT_VOICE_AUTOMATION_CHECKPOINT.md.
+
+## Voice conversation checkpoint
+
+Optional conversation mode resumes listening after local speech and stops when hidden or cancelled. The user verified two spoken turns in an isolated Windows window. Broader desktop assistance and wake word remain unimplemented; stopping voice does not cancel an already submitted agent request.
+Voice: exact spoken stop commands were verified in an isolated real-microphone session; the desktop bundle was updated. A wake-word detector and scoped desktop assistance remain outstanding.
+
+Desktop assistance: a five-minute native session can open LinkedIn or search Google by direct voice command; real microphone/browser search was verified in isolation.
+
+Desktop assistance now supports Calculator and Notepad; Calculator was verified by voice in isolation. The transcription-based wake phrase failed live recognition and remains uninstalled.
+
+Agent Workspace: explicit Knowledge search requests use the local Nexus Knowledge dispatcher and show bounded, untrusted source excerpts. Synthetic UI search succeeded; the spoken test misrecognized its query.
+
+Agent Workspace: explicit recent internship email requests now search Gmail read-only for the past 90 days and show bounded metadata and Gmail thread links. Verified with mocked Gmail; no message was sent.
+
+- Desktop assistance now offers a user-selected Windows file or folder chooser, with cancellation, session expiry, restricted file types and metadata-only activity. Native picker and cancellation were checked with synthetic items in an isolated desktop; spoken selection has automated coverage but awaits a real microphone check. Wake phrase work is deferred.
+
+
+- Voice Studio now presents a larger live-state core with direct conversation controls. Microphone device disconnection stops capture and reports the problem. OpenUltron-style unrestricted Pilot and voice identity remain unimplemented; wake phrase remains deferred.
+
+
+- Desktop assistance can summarize a user-selected UTF-8 text or Markdown file (up to 20 KB) with loopback Ollama; summaries are temporary, and activity records contain no file text. This is a scoped action, not general desktop Pilot. The same-user desktop bridge is not an independent identity boundary. General observation, interaction and consequential-action review remain outstanding.
+
+
+- Scoped Browser Pilot searches Bing in a separate temporary Edge profile and summarizes results with local Ollama. Arbitrary navigation and consequential browser actions remain blocked; see docs/BROWSER_PILOT_SCOPED_REPORT.md for evidence and limits.
+
+
+- Browser Pilot now summarizes bounded result snippets and displays evidence; a live typed desktop search and 17 focused tests passed. Source accuracy remains unverified.
+
 - Refined OBSIDIAN shell, command, conversation, voice and priority workspace surfaces; isolated responsive preview checked at four sizes. Desktop build installed; live-window verification depends on reopening the minimized app.
+
+- Calendar writing was explicitly enabled; LinkedIn post preparation and account-bound local review were added and activated. Provider execution was tested only with mocks. Local review sessions do not independently authenticate a human.
+
+- Agents now exclude demo-labelled opportunities, distinguish suggestions from created drafts, report partial failures, count verified skills correctly, and use local AI synthesis when cloud processing is disabled. Existing mission records remain preserved pending explicit classification.

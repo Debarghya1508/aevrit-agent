@@ -338,10 +338,10 @@ export default function SkillsLibrary() {
     }
   }
 
-  const originTone: Record<string, 'accent' | 'ok' | 'indigo'> = {
+  const originTone: Record<string, 'accent' | 'ok' | 'cool'> = {
     authored: 'accent',
     learned: 'ok',
-    bundled: 'indigo',
+    bundled: 'cool',
   }
 
   const statusTone: Record<string, 'ok' | 'warn' | 'neutral'> = {
@@ -426,7 +426,7 @@ export default function SkillsLibrary() {
           description="Create a SKILL.md skill or propose candidates from completed task outcomes."
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {skills.map((skill) => (
             <Panel key={skill.id} className="flex flex-col justify-between gap-3 p-4">
               <div className="space-y-2.5">
