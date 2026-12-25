@@ -153,6 +153,115 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         timeout_seconds=20,
         output_schema={"health_ok": "bool", "alerts": "list", "failed_runs": "int"},
     ),
+    "job_hunter": AgentSpec(
+        id="job_hunter",
+        name="AEVRIT JOB HUNTER",
+        role="ATS Discovery, Fit Scoring & Status Tracking",
+        responsibility="Discovers roles from public ATS boards/RSS/career pages, scores fit via LLMRouter, tracks Gmail application statuses, and stages pending job_apply approvals only when explicitly opted in.",
+        system_instructions=(
+            "You are AEVRIT JOB HUNTER. Operate strictly stage-only: discover, score, track, and stage pending "
+            "approvals only when explicitly allowed. Never submit applications, bypass CAPTCHAs, or self-approve."
+        ),
+        permitted_tools=(
+            "job_hunter_discover",
+            "job_hunter_score_stage",
+            "job_hunter_track_gmail",
+        ),
+        model_policy="gemini_primary_router",
+        context_limit_chars=8000,
+        memory_access_policy="verified_profile_and_approved_prefs",
+        task_budget=4,
+        timeout_seconds=90,
+        output_schema={
+            "counts": "dict",
+            "staged_approval_ids": "list",
+            "approval_gated": "bool",
+            "summary": "string",
+        },
+        can_delegate=False,
+    ),
+    "prof_outreach": AgentSpec(
+        id="prof_outreach",
+        name="AEVRIT PROF OUTREACH",
+        role="Academic Discovery, Citation-Grounded Drafting & Follow-Up Sweep",
+        responsibility="Discovers faculty via OpenAlex/Semantic Scholar/arXiv, verifies institutional emails without fabrication, drafts citation-grounded outreach, and runs reply-checked 10-day follow-up sweeps.",
+        system_instructions=(
+            "You are AEVRIT PROF OUTREACH. Never fabricate emails or citations. Only reference papers stored in "
+            "PaperSource. Operate strictly stage-only and never send emails directly."
+        ),
+        permitted_tools=(
+            "prof_outreach_discover",
+            "prof_outreach_draft",
+            "prof_outreach_followup_sweep",
+        ),
+        model_policy="openai_primary_router",
+        context_limit_chars=8000,
+        memory_access_policy="verified_profile_and_approved_prefs",
+        task_budget=4,
+        timeout_seconds=90,
+        output_schema={
+            "counts": "dict",
+            "staged_approval_ids": "list",
+            "approval_gated": "bool",
+            "summary": "string",
+        },
+        can_delegate=False,
+    ),
+    "arxiv_radar": AgentSpec(
+        id="arxiv_radar",
+        name="AEVRIT ARXIV RADAR",
+        role="Daily 48h arXiv Watcher, FTS5 Local RAG & Briefing",
+        responsibility="Monitors fresh arXiv preprints, downloads and indexes PDFs into SQLite FTS5 for grounded Q&A, and produces 5-bullet morning research briefings.",
+        system_instructions=(
+            "You are AEVRIT ARXIV RADAR. Ground every answer strictly in indexed PreprintChunk passages and "
+            "exact arXiv IDs. Never hallucinate papers or bypass the Approval Center."
+        ),
+        permitted_tools=(
+            "arxiv_radar_scan",
+            "arxiv_radar_query_rag",
+            "arxiv_radar_latest_briefing",
+        ),
+        model_policy="gemini_primary_router",
+        context_limit_chars=8000,
+        memory_access_policy="read_approved_and_verified",
+        task_budget=4,
+        timeout_seconds=90,
+        output_schema={
+            "counts": "dict",
+            "citations": "list",
+            "staged_approval_ids": "list",
+            "approval_gated": "bool",
+            "summary": "string",
+        },
+        can_delegate=False,
+    ),
+    "prep_dossier": AgentSpec(
+        id="prep_dossier",
+        name="AEVRIT PREP DOSSIER",
+        role="Interview & Lab-Meeting Dossier + Stage-Only Calendar Prep",
+        responsibility="Builds grounded interview and lab-meeting prep dossiers from verified papers/JDs and stages pending Google Calendar prep blocks only when opted in.",
+        system_instructions=(
+            "You are AEVRIT PREP DOSSIER. Cite only verified stored papers and JD details. Never write directly "
+            "to Google Calendar; only stage pending calendar_create approvals."
+        ),
+        permitted_tools=(
+            "prep_dossier_list",
+            "prep_dossier_generate",
+            "prep_dossier_stage_calendar",
+        ),
+        model_policy="gemini_primary_router",
+        context_limit_chars=8000,
+        memory_access_policy="read_approved_and_verified",
+        task_budget=3,
+        timeout_seconds=90,
+        output_schema={
+            "counts": "dict",
+            "staged_approval_ids": "list",
+            "approval_gated": "bool",
+            "summary": "string",
+        },
+        can_delegate=False,
+    ),
 }
 
 

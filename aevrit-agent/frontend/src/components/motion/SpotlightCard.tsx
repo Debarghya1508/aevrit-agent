@@ -40,8 +40,8 @@ export function SpotlightCard({
     <motion.div
       onMouseMove={handleMouseMove}
       onClick={onClick}
-      whileHover={onClick ? { y: -1.5 } : undefined}
-      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      whileHover={onClick ? { y: -2, scale: 1.006 } : undefined}
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
       className={`obs-spotlight ${elevated ? 'aevrit-panel-elevated' : 'aevrit-panel'} ${glowClass} ${paddingClass} ${onClick ? 'cursor-pointer' : ''} ${className}`}
       {...rest}
     >

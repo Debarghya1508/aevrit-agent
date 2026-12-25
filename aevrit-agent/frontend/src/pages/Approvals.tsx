@@ -613,7 +613,12 @@ export default function Approvals() {
                             {label}
                           </span>
                           {idx < STEPPER_STAGES.length - 1 && (
-                            <span className="text-[var(--obs-text-muted)]/60">→</span>
+                            <span
+                              className={`inline-block h-[1.5px] w-4 rounded-full transition-colors duration-300 ${
+                                idx < activeIdx ? 'bg-[var(--obs-ok)]/70' : 'bg-[var(--obs-line)]'
+                              }`}
+                              aria-hidden="true"
+                            />
                           )}
                         </div>
                       )

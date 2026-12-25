@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { IntelligenceCoreEmblem } from '../components/IntelligenceCore'
-import JarvisVoiceBar from '../components/JarvisVoiceBar'
+import { useToast } from '../components/motion'
+import AevritVoiceBar from '../components/AevritVoiceBar'
 import VoiceControls from '../components/VoiceControls'
 import { Banner, Button, ConfirmDialog, StatusBadge, Panel, PanelHeader, inputClass } from '../components/ui'
 import {
@@ -314,6 +315,7 @@ export default function AgentChat({
   onNavigate?: (page: string) => void
 }) {
   const { setCoreStatus } = useUI()
+  const { pushToast } = useToast()
 
   const [sessions, setSessions] = useState<Session[]>([])
   const [sessionSearch, setSessionSearch] = useState('')
@@ -362,6 +364,26 @@ export default function AgentChat({
     setRouterStatus({ dry_run: dryRun, allow_cloud: allowCloud, primary })
   }, [])
 
+  const [lastMission, setLastMission] = useState<{
+    id: string
+    objective: string
+    status: string
+    execution_mode_used?: string
+    allow_stage_approvals?: boolean
+    staged_approval_ids?: string[]
+    duration_ms?: number | null
+    final_summary?: string | null
+    delegations?: Array<{
+      id: number
+      agent_id: string
+      status: string
+      duration_ms: number | null
+      permitted_tools_used: string[]
+      error: string | null
+    }>
+  } | null>(null)
+  const [allowStageApprovals, setAllowStageApprovals] = useState(false)
+
   const runQuickAction = useCallback(
     async (key: string, label: string, endpoint: string, body: Record<string, unknown> = {}) => {
       setQuickBusy(key)
@@ -378,6 +400,43 @@ export default function AgentChat({
     },
     [refreshConsoleTelemetry]
   )
+
+  const runMultiAgentMission = useCallback(async () => {
+    const objective =
+      input.trim() ||
+      'Review latest arXiv preprints, professor outreach readiness, job hunter status, and prep dossiers'
+    setQuickBusy('mission')
+    setQuickNotice({
+      tone: 'info',
+      text: `Running PRIME mission (${allowStageApprovals ? 'Stage-Only' : 'Read-Only'})…`,
+    })
+    try {
+      const res = await api.post<NonNullable<typeof lastMission>>('/agents/missions', {
+        objective,
+        use_model: false,
+        allow_stage_approvals: allowStageApprovals,
+      })
+      setLastMission(res)
+      setShowInspector(true)
+      const stagedCount = res.staged_approval_ids?.length ?? 0
+      setQuickNotice({
+        tone: res.status === 'failed' ? 'error' : 'success',
+        text: `PRIME mission ${res.status} (${res.delegations?.length ?? 0} specialist(s)${stagedCount ? `, ${stagedCount} staged` : ''}).`,
+      })
+      pushToast({
+        title: `Multi-Agent Mission: ${res.status}`,
+        description: `${res.execution_mode_used || 'coordinated'} · ${res.delegations?.length ?? 0} specialist(s)${stagedCount ? ` · ${stagedCount} pending approval(s)` : ' · Read-only'}`,
+        tone: res.status === 'failed' ? 'error' : 'success',
+      })
+      await refreshConsoleTelemetry()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setQuickNotice({ tone: 'error', text: `Mission failed: ${msg}` })
+      pushToast({ title: 'Multi-Agent Mission Failed', description: msg, tone: 'error' })
+    } finally {
+      setQuickBusy(null)
+    }
+  }, [allowStageApprovals, input, pushToast, refreshConsoleTelemetry])
 
   useEffect(() => {
     if (initialDraft) {
@@ -758,7 +817,7 @@ export default function AgentChat({
   )
 
   return (
-    <div className="obs-agent-workspace flex h-[calc(100vh-8.5rem)] flex-col lg:h-[calc(100vh-8.25rem)]">
+    <div className="obs-agent-workspace flex min-h-[calc(100dvh-8.5rem)] flex-col">
       {/* Workspace Header */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--obs-line-subtle)] pb-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -854,6 +913,28 @@ export default function AgentChat({
         >
           Sync Gmail
         </Button>
+        <div className="mx-1 h-4 w-px bg-[var(--obs-line)] hidden sm:block" aria-hidden="true" />
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--obs-text-secondary)] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={allowStageApprovals}
+            onChange={(e) => setAllowStageApprovals(e.target.checked)}
+            className="accent-sky-400"
+          />
+          <span>Stage pending approvals</span>
+        </label>
+        <StatusBadge tone={allowStageApprovals ? 'warn' : 'ok'}>
+          {allowStageApprovals ? 'Stage-Only' : 'Read-Only'}
+        </StatusBadge>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={quickBusy === 'mission'}
+          disabled={quickBusy !== null}
+          onClick={() => void runMultiAgentMission()}
+        >
+          Run Multi-Agent
+        </Button>
         {quickNotice && (
           <span
             className={`ml-auto text-xs ${
@@ -869,11 +950,11 @@ export default function AgentChat({
         )}
       </div>
 
-      {/* Phase 6C Hands-Free Voice HUD (separate from desktop VoiceControls below) */}
-      <JarvisVoiceBar onNavigate={onNavigate} />
+      {/* Phase 6C/7B Hands-Free Voice HUD (separate from desktop VoiceControls below) */}
+      <AevritVoiceBar onNavigate={onNavigate} conversationEmpty={messages.length === 0} />
 
       {/* 3-Region Workspace */}
-      <div className="obs-chat-shell flex min-h-0 flex-1 overflow-hidden border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">
+      <div className="obs-chat-shell flex min-h-[460px] h-[calc(100dvh-16rem)] flex-1 overflow-hidden border border-[var(--obs-line)] bg-[var(--obs-canvas-2)]">
         {/* Left: Session Navigator */}
         <aside className="hidden w-58 shrink-0 border-r border-[var(--obs-line-subtle)] md:block">
           {sessionIndex}
@@ -1119,6 +1200,75 @@ export default function AgentChat({
                 </div>
               </dl>
             </Panel>
+
+            {lastMission && (
+              <Panel>
+                <PanelHeader
+                  title="Multi-Agent Delegation Trace"
+                  actions={
+                    <StatusBadge tone={lastMission.allow_stage_approvals ? 'warn' : 'ok'}>
+                      {lastMission.allow_stage_approvals ? 'Stage-Only' : 'Read-Only'}
+                    </StatusBadge>
+                  }
+                />
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-mono-tech text-[10px] text-[var(--obs-text-muted)]">
+                    <span className="truncate">{lastMission.execution_mode_used || 'coordinated'}</span>
+                    <span className="tabular-nums">{lastMission.duration_ms ?? 0}ms</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(lastMission.delegations || []).map((d) => (
+                      <div
+                        key={d.id}
+                        className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)]/70 p-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-mono-tech text-[11px] font-medium text-[var(--obs-cyan)]">
+                            {d.agent_id}
+                          </span>
+                          <StatusBadge
+                            tone={
+                              d.status === 'completed'
+                                ? 'ok'
+                                : d.status === 'failed'
+                                  ? 'danger'
+                                  : 'cool'
+                            }
+                          >
+                            {d.status}
+                          </StatusBadge>
+                        </div>
+                        <div className="flex flex-wrap gap-1 font-mono-tech text-[9px] text-[var(--obs-text-muted)]">
+                          {(d.permitted_tools_used || []).map((t) => (
+                            <span
+                              key={t}
+                              className="rounded border border-[var(--obs-line-subtle)] px-1 py-0.5"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                          {d.duration_ms != null && (
+                            <span className="ml-auto tabular-nums">{d.duration_ms}ms</span>
+                          )}
+                        </div>
+                        {d.error && (
+                          <p className="text-[10px] text-[var(--obs-critical)]">{d.error}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {(lastMission.staged_approval_ids?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate?.('approvals')}
+                      className="text-[11px] font-medium text-[var(--obs-cyan)] hover:underline cursor-pointer"
+                    >
+                      Open Approval Centre ({lastMission.staged_approval_ids!.length} staged) →
+                    </button>
+                  )}
+                </div>
+              </Panel>
+            )}
 
             {runEvents.length > 0 && (
               <Panel>

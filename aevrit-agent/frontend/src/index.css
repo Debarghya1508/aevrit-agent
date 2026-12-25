@@ -159,17 +159,85 @@ body {
   overflow: hidden;
 }
 
-/* === Spatial Background Canvas (GPU-light radial nebula + dot-grid + noise) === */
+/* === Spatial Background Canvas (GPU-light radial nebula + aurora drift + dot-grid + noise) === */
 .bg-canvas {
   position: fixed;
-  inset: 0;
+  inset: -6%;
   z-index: -1;
   pointer-events: none;
   background-color: var(--obs-canvas);
   background-image:
-    radial-gradient(ellipse 70% 45% at 50% -8%, rgba(56, 189, 248, 0.085) 0%, transparent 65%),
-    radial-gradient(ellipse 48% 42% at 96% 18%, rgba(99, 102, 241, 0.075) 0%, transparent 62%),
-    radial-gradient(ellipse 52% 48% at 4% 92%, rgba(16, 185, 129, 0.045) 0%, transparent 60%);
+    radial-gradient(ellipse 68% 46% at 50% -4%, rgba(56, 189, 248, 0.095) 0%, transparent 65%),
+    radial-gradient(ellipse 48% 44% at 92% 20%, rgba(99, 102, 241, 0.085) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 48% at 8% 88%, rgba(16, 185, 129, 0.05) 0%, transparent 60%);
+  will-change: transform;
+  animation: aurora-drift 28s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(1.6%, -1.2%, 0) scale(1.03); }
+  100% { transform: translate3d(-1.4%, 1.1%, 0) scale(1.015); }
+}
+
+/* === Border Beam (rotating conic-gradient 1px highlight) === */
+@property --obs-beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes obs-beam-spin {
+  to { --obs-beam-angle: 360deg; }
+}
+
+.obs-border-beam {
+  position: relative;
+  border-radius: 16px;
+  padding: 1px;
+  background: var(--obs-line);
+  transition: background 240ms var(--obs-ease);
+}
+
+.obs-border-beam-inner {
+  border-radius: inherit;
+  background: var(--obs-canvas-2);
+  width: 100%;
+  height: 100%;
+}
+
+.obs-border-beam-active {
+  --beam-c1: rgba(56, 189, 248, 0.85);
+  --beam-c2: rgba(99, 102, 241, 0.55);
+  background: conic-gradient(
+    from var(--obs-beam-angle),
+    rgba(255, 255, 255, 0.06) 0deg,
+    rgba(255, 255, 255, 0.06) 240deg,
+    var(--beam-c2) 295deg,
+    var(--beam-c1) 338deg,
+    rgba(255, 255, 255, 0.06) 360deg
+  );
+  animation: obs-beam-spin 7.5s linear infinite;
+}
+
+.obs-border-beam-emerald {
+  --beam-c1: rgba(52, 211, 153, 0.88);
+  --beam-c2: rgba(34, 211, 238, 0.55);
+}
+
+.obs-border-beam-indigo {
+  --beam-c1: rgba(168, 85, 247, 0.85);
+  --beam-c2: rgba(129, 140, 248, 0.6);
+}
+
+.obs-border-beam-amber {
+  --beam-c1: rgba(245, 158, 11, 0.85);
+  --beam-c2: rgba(251, 191, 36, 0.45);
+}
+
+.obs-border-beam-crimson {
+  --beam-c1: rgba(244, 63, 94, 0.9);
+  --beam-c2: rgba(251, 113, 133, 0.5);
 }
 
 .bg-canvas::before {
@@ -738,7 +806,7 @@ body {
 }
 
 @media (max-width: 767px) {
-  .obs-agent-workspace { height: calc(100dvh - 8rem); min-height: 360px; }
+  .obs-agent-workspace { min-height: calc(100dvh - 8rem); }
   .obs-chat-composer { max-height: 58%; overflow-y: auto; overscroll-behavior: contain; }
   .obs-voice-studio { padding: 1rem; }
   .obs-command-hero { gap: 16px; }

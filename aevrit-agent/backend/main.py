@@ -2751,6 +2751,7 @@ class MultiAgentMissionIn(BaseModel):
     agents: list[str] | None = None
     use_model: bool = True
     execution_mode: str = "supervisor_multi_agent"
+    allow_stage_approvals: bool = False
 
 
 @app.get("/api/agents")
@@ -2763,6 +2764,15 @@ def agents_list_missions(limit: int = 20) -> dict[str, Any]:
     return {"missions": agent_coordinator.list_missions(limit=limit)}
 
 
+@app.post("/api/agents/missions/preview")
+def agents_preview_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
+    return agent_coordinator.select_execution_mode(
+        req.objective,
+        allow_model=req.use_model,
+        allow_stage_approvals=req.allow_stage_approvals,
+    )
+
+
 @app.post("/api/agents/missions")
 def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
     try:
@@ -2771,6 +2781,7 @@ def agents_run_mission(req: MultiAgentMissionIn) -> dict[str, Any]:
             requested_agents=req.agents,
             use_model=req.use_model,
             execution_mode=req.execution_mode,
+            allow_stage_approvals=req.allow_stage_approvals,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

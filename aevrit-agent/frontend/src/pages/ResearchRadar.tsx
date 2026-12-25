@@ -6,7 +6,7 @@ import {
   type ResearchBriefingItem,
   type StageOutreachResponse,
 } from '../lib/api'
-import { RadialScoreGauge, SpotlightCard, useToast } from '../components/motion'
+import { BorderBeam, RadialScoreGauge, SpotlightCard, useToast } from '../components/motion'
 import {
   BookOpen,
   CheckCircle2,
@@ -238,7 +238,8 @@ export default function ResearchRadar({
       )}
 
       {/* Morning Research Briefing */}
-      <SpotlightCard glowTone="cyan" className="p-5">
+      <BorderBeam active={Boolean(briefing)} tone="cyan" className="rounded-2xl">
+        <SpotlightCard glowTone="cyan" className="border-0 p-5 rounded-[15px]">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles size={16} className="text-amber-300" />
@@ -290,6 +291,7 @@ export default function ResearchRadar({
           </p>
         )}
       </SpotlightCard>
+      </BorderBeam>
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--obs-border)] bg-[var(--obs-surface)] px-4 py-3 text-xs">

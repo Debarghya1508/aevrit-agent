@@ -288,6 +288,25 @@ export default function ProfessorCRM() {
                           Cooldown until {prof.cooldown_until?.slice(0, 10)}
                         </StatusBadge>
                       )}
+                      {prof.cooldown_active && prof.cooldown_until && (() => {
+                        const msLeft = Math.max(0, new Date(prof.cooldown_until).getTime() - Date.now())
+                        const daysLeft = Math.ceil(msLeft / 86_400_000)
+                        const pct = Math.min(100, Math.max(4, ((30 - Math.min(30, daysLeft)) / 30) * 100))
+                        return (
+                          <div className="mt-2 w-full space-y-1">
+                            <div className="flex items-center justify-between font-mono-tech text-[10px] text-[var(--obs-text-muted)]">
+                              <span>30-day cooldown</span>
+                              <span className="tabular-nums">{daysLeft}d remaining</span>
+                            </div>
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--obs-interactive)]">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-[var(--obs-cyan)] to-[var(--obs-indigo)] transition-all duration-500"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })()}
                       {prof.followup_due && (
                         <StatusBadge tone="ok">Follow-up Due</StatusBadge>
                       )}

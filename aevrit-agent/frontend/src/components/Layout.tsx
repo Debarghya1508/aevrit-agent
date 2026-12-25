@@ -4,6 +4,7 @@ import { api, type FlowJob, type GmailStatus } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { AevritMark, Kbd, Tooltip } from './ui'
 import { IntelligenceCoreEmblem } from './IntelligenceCore'
+import { AmbientField } from './motion'
 import {
   Bell,
   BookOpen,
@@ -388,6 +389,7 @@ export default function Layout({
     >
       {/* Animated Background Canvas */}
       <div className="bg-canvas fixed inset-0 -z-10" aria-hidden="true" />
+      <AmbientField disabled={lowPowerCore} />
       {/* Desktop collapsible rail */}
       {!focusMode && (
         <aside

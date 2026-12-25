@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api,
   type Approval,
@@ -7,11 +7,11 @@ import {
   type GmailStatus,
   type InboxSummary,
   type ScoredOpportunity,
+  type VoiceCommandResponse,
 } from '../lib/api'
 import { type PageId } from '../components/Layout'
 import { useUI } from '../lib/uiStore'
-import { IntelligenceCore } from '../components/IntelligenceCore'
-import { AnimatedNumber, SpotlightCard, StaggerGrid, StaggerItem } from '../components/motion'
+import { AevritSphere, type AevritSphereState, AnimatedNumber, BorderBeam, SpotlightCard, StaggerGrid, StaggerItem } from '../components/motion'
 import { Banner, Button, LoadingState, StatusBadge, Panel, PanelHeader, ProgressBar, EmptyState } from '../components/ui'
 import {
   ArrowRight,
@@ -24,6 +24,7 @@ import {
   Mail,
   MessageSquare,
   ShieldAlert,
+  Square,
   Workflow,
   Zap,
 } from 'lucide-react'
@@ -98,6 +99,111 @@ export default function Overview({
   const [commandInput, setCommandInput] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [dryRunMode, setDryRunMode] = useState<boolean>(true)
+  const [sphereState, setSphereState] = useState<AevritSphereState>('idle')
+  const [briefingText, setBriefingText] = useState<string | null>(null)
+
+  const ttsCtxRef = useRef<AudioContext | null>(null)
+  const ttsSourceRef = useRef<AudioBufferSourceNode | null>(null)
+  const outputAnalyserRef = useRef<AnalyserNode | null>(null)
+  const speechPulseRef = useRef<number>(0)
+
+  const stopBriefingAudio = useCallback(() => {
+    if (ttsSourceRef.current) {
+      try {
+        ttsSourceRef.current.onended = null
+        ttsSourceRef.current.stop()
+        ttsSourceRef.current.disconnect()
+      } catch {
+        // already stopped
+      }
+      ttsSourceRef.current = null
+    }
+    outputAnalyserRef.current = null
+    if (ttsCtxRef.current) {
+      void ttsCtxRef.current.close().catch(() => {})
+      ttsCtxRef.current = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    speechPulseRef.current = 0
+    setSphereState((prev) => (prev === 'speaking' ? 'idle' : prev))
+  }, [])
+
+  useEffect(() => {
+    void api
+      .get<{ dry_run: boolean }>('/config/runtime')
+      .then((res) => setDryRunMode(Boolean(res.dry_run)))
+      .catch(() => {})
+    return () => stopBriefingAudio()
+  }, [stopBriefingAudio])
+
+  const playMorningBriefing = useCallback(async () => {
+    stopBriefingAudio()
+    setSphereState('thinking')
+    setBriefingText(null)
+    try {
+      const res = await api.post<VoiceCommandResponse>('/voice/command', {
+        transcript: 'Give me my morning briefing',
+      })
+      const text = res.reply_text || 'Your morning briefing is ready.'
+      setBriefingText(text)
+      if (res.tts_available) {
+        const resp = await fetch('/api/voice/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text.slice(0, 1500) }),
+        })
+        if (resp.ok) {
+          const AudioCtor =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          if (AudioCtor) {
+            const buf = await resp.arrayBuffer()
+            const ctx = new AudioCtor()
+            ttsCtxRef.current = ctx
+            if (ctx.state === 'suspended') await ctx.resume()
+            const decoded = await ctx.decodeAudioData(buf.slice(0))
+            const analyser = ctx.createAnalyser()
+            analyser.fftSize = 256
+            analyser.smoothingTimeConstant = 0.72
+            outputAnalyserRef.current = analyser
+            const source = ctx.createBufferSource()
+            source.buffer = decoded
+            source.connect(analyser)
+            analyser.connect(ctx.destination)
+            ttsSourceRef.current = source
+            setSphereState('speaking')
+            source.onended = () => {
+              if (ttsSourceRef.current === source) stopBriefingAudio()
+            }
+            source.start(0)
+            return
+          }
+        }
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
+        const utter = new SpeechSynthesisUtterance(text.slice(0, 1500))
+        utter.onstart = () => {
+          speechPulseRef.current = 0.8
+        }
+        utter.onboundary = () => {
+          speechPulseRef.current = 0.95
+        }
+        utter.onend = () => stopBriefingAudio()
+        utter.onerror = () => stopBriefingAudio()
+        setSphereState('speaking')
+        window.speechSynthesis.speak(utter)
+      } else {
+        setSphereState('idle')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setSphereState('alert')
+    }
+  }, [stopBriefingAudio])
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -218,33 +324,58 @@ export default function Overview({
         </Banner>
       )}
 
-      <section className="obs-command-hero" aria-labelledby="command-title">
-        <div className="obs-command-content">
-          <p className="obs-command-date">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
-          <h1 id="command-title">Your intelligence.<br /><span>In focus.</span></h1>
-          <p className="obs-command-description">One place to ask, plan, and act on the work that matters.</p>
-          <form onSubmit={submitCommand} className="obs-command-composer">
-            <textarea rows={2} value={commandInput} onChange={e => setCommandInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }}
-              placeholder="What would you like to work on?" aria-label="Send instruction to AEVRIT" />
-            <div className="obs-composer-actions">
-              <span>Shift + Enter for a new line</span>
-              <Button type="submit" variant="primary" disabled={!commandInput.trim()}>Ask AEVRIT <ArrowRight size={17} /></Button>
+      <BorderBeam active tone={sphereState === 'alert' ? 'crimson' : dryRunMode ? 'amber' : 'cyan'} className="rounded-[21px]">
+        <section className="obs-command-hero rounded-[20px] border-0" aria-labelledby="command-title">
+          <div className="obs-command-content">
+            <p className="obs-command-date">{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+            <h1 id="command-title">Your intelligence.<br /><span>In focus.</span></h1>
+            <p className="obs-command-description">One place to ask, plan, and act on the work that matters.</p>
+            <form onSubmit={submitCommand} className="obs-command-composer">
+              <textarea rows={2} value={commandInput} onChange={e => setCommandInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }}
+                placeholder="What would you like to work on?" aria-label="Send instruction to AEVRIT" />
+              <div className="obs-composer-actions">
+                <span>Shift + Enter for a new line</span>
+                <Button type="submit" variant="primary" disabled={!commandInput.trim()}>Ask AEVRIT <ArrowRight size={17} /></Button>
+              </div>
+            </form>
+            <div className="obs-command-shortcuts">
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('chat')}><AudioLines size={14} /> Speak to AEVRIT</Button>
+              {sphereState === 'speaking' ? (
+                <Button variant="danger" size="sm" onClick={stopBriefingAudio}><Square size={12} /> Stop Briefing</Button>
+              ) : (
+                <Button variant="secondary" size="sm" loading={sphereState === 'thinking'} onClick={() => void playMorningBriefing()}><Zap size={14} /> Play Morning Briefing</Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('inbox')}><Mail size={14} /> Check important emails</Button>
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('calendar')}><CalendarClock size={14} /> My schedule</Button>
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('career')}><Briefcase size={14} /> Find opportunities</Button>
             </div>
-          </form>
-          <div className="obs-command-shortcuts">
-            <Button variant="secondary" size="sm" onClick={() => onNavigate('chat')}><AudioLines size={14} /> Open voice workspace</Button>
-            <Button variant="secondary" size="sm" onClick={() => onLaunchPrompt('Give me my brief')}> <Zap size={14} /> Give me my brief</Button>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('inbox')}><Mail size={14} /> Check important emails</Button>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('calendar')}><CalendarClock size={14} /> My schedule</Button>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('career')}><Briefcase size={14} /> Find opportunities</Button>
+            {briefingText && (
+              <p className="mt-3 max-w-xl rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)]/70 px-3 py-2 text-xs text-[var(--obs-text-secondary)]">
+                {briefingText}
+              </p>
+            )}
           </div>
-        </div>
-        <div className="obs-command-core">
-          <IntelligenceCore state={coreState} detail={coreDetail} lowPower={lowPowerCore} size={240} />
-          <Button variant="ghost" size="sm" onClick={probeHermes} loading={checkingRuntime}><Cpu size={13} /> {runtime?.available ? `Hermes: ${runtime.default_model}` : 'Check AI runtime'}</Button>
-        </div>
-      </section>
+          <div className="obs-command-core">
+            <AevritSphere
+              state={coreState === 'error' ? 'alert' : coreState === 'processing' && sphereState === 'idle' ? 'thinking' : sphereState}
+              outputAnalyserRef={outputAnalyserRef}
+              speechPulseRef={speechPulseRef}
+              size={188}
+              lowPower={lowPowerCore}
+              modeRing={dryRunMode ? 'dry_run' : 'live'}
+              onClick={() => onNavigate('chat')}
+            />
+            <div className="flex flex-col items-center gap-1">
+              <span className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[var(--obs-text-muted)]">
+                AEVRIT Neural Core · {dryRunMode ? 'DRY_RUN' : 'LIVE'}
+              </span>
+              {coreDetail && <span className="text-[11px] text-[var(--obs-text-secondary)]">{coreDetail}</span>}
+            </div>
+            <Button variant="ghost" size="sm" onClick={probeHermes} loading={checkingRuntime}><Cpu size={13} /> {runtime?.available ? `Hermes: ${runtime.default_model}` : 'Check AI runtime'}</Button>
+          </div>
+        </section>
+      </BorderBeam>
       {/* Cinematic KPI Strip */}
       <StaggerGrid className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StaggerItem>

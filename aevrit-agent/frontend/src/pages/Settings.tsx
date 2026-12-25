@@ -12,6 +12,8 @@ import {
   type SkillEvolutionMetricsResponse,
   type UserProfileYamlData,
 } from '../lib/api'
+import { motion } from 'framer-motion'
+import { AnimatedNumber } from '../components/motion'
 import {
   Banner,
   Button,
@@ -633,25 +635,45 @@ export default function Settings() {
                 ) : null
               }
             />
-            <div className="flex flex-wrap items-center gap-2 p-5">
-              {(['auto', 'docker_required', 'local'] as const).map((mode) => {
-                const active = (runtimeCfg?.playwright_sandbox_mode || 'auto') === mode
-                return (
-                  <Button
-                    key={mode}
-                    size="sm"
-                    variant={active ? 'primary' : 'secondary'}
-                    loading={saving}
-                    onClick={async () => {
-                      await saveRuntimeConfig({ playwright_sandbox_mode: mode })
-                      const st = await getSandboxStatus().catch(() => null)
-                      if (st) setSandboxStatus(st)
-                    }}
-                  >
-                    {mode}
-                  </Button>
-                )
-              })}
+            <div className="p-5">
+              <div
+                role="tablist"
+                aria-label="Playwright sandbox mode"
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--obs-line)] bg-[var(--obs-canvas)]/70 p-1"
+              >
+                {(['auto', 'docker_required', 'local'] as const).map((mode) => {
+                  const active = (runtimeCfg?.playwright_sandbox_mode || 'auto') === mode
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      disabled={saving}
+                      onClick={async () => {
+                        await saveRuntimeConfig({ playwright_sandbox_mode: mode })
+                        const st = await getSandboxStatus().catch(() => null)
+                        if (st) setSandboxStatus(st)
+                      }}
+                      className={`relative rounded-lg px-3.5 py-1.5 font-mono-tech text-xs transition-colors cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? 'text-[var(--obs-text)] font-medium'
+                          : 'text-[var(--obs-text-muted)] hover:text-[var(--obs-text)]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sandbox-mode-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-lg border border-[var(--obs-cyan)]/35 bg-[var(--obs-cyan-soft)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="relative z-10">{mode}</span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </Panel>
 
@@ -699,29 +721,58 @@ export default function Settings() {
             <div className="space-y-4 p-5 text-xs">
               {skillMetrics && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 space-y-1">
+                  <div className="rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3.5 space-y-2">
                     <div className="font-semibold text-[var(--obs-cyan)]">Professor Outreach Telemetry</div>
-                    <div>
-                      Contacted: {skillMetrics.telemetry.professor_outreach.contacted_count} · Replied:{' '}
-                      {skillMetrics.telemetry.professor_outreach.replied_count} (
-                      {(skillMetrics.telemetry.professor_outreach.reply_rate * 100).toFixed(1)}%)
+                    <div className="grid grid-cols-3 gap-2 tabular-nums">
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Contacted</div>
+                        <AnimatedNumber
+                          value={skillMetrics.telemetry.professor_outreach.contacted_count}
+                          className="font-display text-base font-semibold text-[var(--obs-text)]"
+                        />
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Reply Rate</div>
+                        <div className="font-display text-base font-semibold text-[var(--obs-ok)]">
+                          {(skillMetrics.telemetry.professor_outreach.reply_rate * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Edit Rate</div>
+                        <div className="font-display text-base font-semibold text-[var(--obs-text)]">
+                          {(skillMetrics.telemetry.professor_outreach.edit_rate * 100).toFixed(1)}%
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      Edit Rate: {(skillMetrics.telemetry.professor_outreach.edit_rate * 100).toFixed(1)}% · Avg
-                      Edit Distance: {skillMetrics.telemetry.professor_outreach.avg_edit_distance}
+                    <div className="text-[11px] text-[var(--obs-text-muted)] font-mono-tech">
+                      Avg Edit Distance: {skillMetrics.telemetry.professor_outreach.avg_edit_distance}
                     </div>
                   </div>
-                  <div className="rounded border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 space-y-1">
+                  <div className="rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3.5 space-y-2">
                     <div className="font-semibold text-[var(--obs-cyan)]">Job Hunter Telemetry</div>
-                    <div>
-                      Staged: {skillMetrics.telemetry.job_hunter.staged_count} · Handoff:{' '}
-                      {(skillMetrics.telemetry.job_hunter.needs_human_handoff_rate * 100).toFixed(1)}% ·
-                      Interview Conv:{' '}
-                      {(skillMetrics.telemetry.job_hunter.interview_conversion_rate * 100).toFixed(1)}%
+                    <div className="grid grid-cols-3 gap-2 tabular-nums">
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Staged</div>
+                        <AnimatedNumber
+                          value={skillMetrics.telemetry.job_hunter.staged_count}
+                          className="font-display text-base font-semibold text-[var(--obs-text)]"
+                        />
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Handoff</div>
+                        <div className="font-display text-base font-semibold text-[var(--obs-warn)]">
+                          {(skillMetrics.telemetry.job_hunter.needs_human_handoff_rate * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-[var(--obs-text-muted)]">Interview</div>
+                        <div className="font-display text-base font-semibold text-[var(--obs-ok)]">
+                          {(skillMetrics.telemetry.job_hunter.interview_conversion_rate * 100).toFixed(1)}%
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      Edit Rate: {(skillMetrics.telemetry.job_hunter.edit_rate * 100).toFixed(1)}% · Avg Edit
-                      Distance: {skillMetrics.telemetry.job_hunter.avg_edit_distance}
+                    <div className="text-[11px] text-[var(--obs-text-muted)] font-mono-tech">
+                      Avg Edit Distance: {skillMetrics.telemetry.job_hunter.avg_edit_distance}
                     </div>
                   </div>
                 </div>

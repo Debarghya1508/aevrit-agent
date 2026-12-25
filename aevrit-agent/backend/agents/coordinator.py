@@ -1,4 +1,5 @@
 """Supervisor-worker multi-agent coordinator with bounded parallel execution & safety guards."""
+import asyncio
 import threading
 import re
 import time
@@ -17,10 +18,16 @@ from backend.core.configuration import get_settings
 from backend.database.models import (
     AgentDelegation,
     AgentRun,
+    Approval,
+    ArxivPreprint,
+    JobApplicationRun,
     JobRun,
     LocalDraft,
     MultiAgentMission,
     Opportunity,
+    PrepDossier,
+    ProfessorContact,
+    ResearchBriefing,
     ScheduledJob,
 )
 from backend.database.session import session_scope
@@ -30,6 +37,39 @@ from backend.memory import store as memory_store
 
 MAX_DELEGATION_DEPTH = 1
 MAX_WORKERS_PER_MISSION = 4
+STAGING_SPECIALISTS = frozenset({"job_hunter", "prof_outreach", "arxiv_radar", "prep_dossier"})
+
+
+def _run_async_sync(coro: Any, timeout_seconds: int = 90) -> Any:
+    """Safely run an async coroutine from sync worker threads with a strict timeout."""
+    async def _bounded() -> Any:
+        return await asyncio.wait_for(coro, timeout=float(timeout_seconds))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_bounded())
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(_bounded())).result(timeout=float(timeout_seconds) + 5.0)
+
+
+def _filter_pending_approval_ids(approval_ids: list[str]) -> list[str]:
+    """Guarantee every reported staged approval ID exists and is strictly pending."""
+    if not approval_ids:
+        return []
+    pending: list[str] = []
+    seen: set[str] = set()
+    with session_scope() as session:
+        for raw_id in approval_ids:
+            aid = str(raw_id or "").strip()
+            if not aid or aid in seen:
+                continue
+            seen.add(aid)
+            row = session.get(Approval, aid)
+            if row is not None and row.status == "pending":
+                pending.append(aid)
+    return pending
 
 
 def _genuine_opportunity_source():
@@ -68,6 +108,15 @@ def select_specialists(objective: str) -> list[str]:
     q = (objective or "").lower()
     selected: list[str] = []
 
+    if any(k in q for k in ("arxiv", "preprint", "radar", "morning briefing", "research briefing")):
+        selected.append("arxiv_radar")
+    if any(k in q for k in ("professor", "faculty", "cold email", "lab outreach", "follow-up sweep", "followup sweep")):
+        selected.append("prof_outreach")
+    if any(k in q for k in ("ats", "greenhouse", "lever", "ashby", "job hunter", "auto-apply", "auto apply")):
+        selected.append("job_hunter")
+    if any(k in q for k in ("dossier", "lab meeting", "lab-meeting", "interview prep")):
+        selected.append("prep_dossier")
+
     if any(k in q for k in ("career", "intern", "job", "role", "shortlist", "resume", "cover letter", "application", "ai/ml", "ml")):
         selected.append("career")
     if any(k in q for k in ("knowledge", "document", "pdf", "notes", "kb", "cite", "citation")):
@@ -103,10 +152,12 @@ def select_execution_mode(
     objective: str,
     allow_model: bool = True,
     max_budget_ms: int | None = None,
+    allow_stage_approvals: bool = False,
 ) -> dict[str, Any]:
     """Select the simplest execution mode that reliably satisfies the objective."""
     q = (objective or "").lower()
     specialists = select_specialists(objective)
+    staging_count = sum(1 for a in specialists if a in STAGING_SPECIALISTS)
     is_routine = any(k in q for k in ("list ", "status", "health", "check ", "show ")) and len(specialists) == 1
     has_dependency = any(k in q for k in ("then ", "after ", "based on ", "prepare ", "draft ", "follow-up"))
 
@@ -114,6 +165,10 @@ def select_execution_mode(
         mode = "deterministic"
         use_model = False
         reason = "Routine single-domain lookup or tight budget/privacy constraint; deterministic handler sufficient."
+    elif allow_stage_approvals and staging_count >= 2:
+        mode = "sequential_specialists"
+        use_model = True
+        reason = "Sequential execution enforced while staging approvals across multiple specialists to avoid SQLite write-lock contention."
     elif len(specialists) == 1:
         mode = "single_agent"
         use_model = True
@@ -169,6 +224,7 @@ def _execute_specialist(
     use_model: bool = False,
     shared_cache: dict[str, Any] | None = None,
     cache_lock: Any = None,
+    allow_stage_approvals: bool = False,
 ) -> dict[str, Any]:
     """Execute one specialist's bounded real-data workflow, optionally with Hermes model synthesis."""
     if depth > MAX_DELEGATION_DEPTH:
@@ -297,6 +353,126 @@ def _execute_specialist(
                     ],
                 }
 
+        elif agent_id == "job_hunter":
+            staged_ids: list[str] = []
+            counts: dict[str, Any] = {}
+            if allow_stage_approvals:
+                from backend.agents.job_hunter import discovery as jh_disc, scorer as jh_scorer
+
+                _run_tool_guarded(agent_id, "job_hunter_discover", tools_used)
+                disc_res = _run_async_sync(jh_disc.discover_jobs(), timeout_seconds=spec.timeout_seconds)
+                counts["discovered"] = int(disc_res.get("discovered", 0)) if isinstance(disc_res, dict) else 0
+                counts["stored"] = int(disc_res.get("stored", 0)) if isinstance(disc_res, dict) else 0
+
+                _run_tool_guarded(agent_id, "job_hunter_score_stage", tools_used)
+                score_res = _run_async_sync(jh_scorer.score_and_stage_opportunities(), timeout_seconds=spec.timeout_seconds)
+                raw_staged = score_res.get("staged_approval_ids") or [] if isinstance(score_res, dict) else []
+                staged_ids = _filter_pending_approval_ids(raw_staged)
+                counts["staged"] = len(staged_ids)
+                summary = f"Job Hunter discovered {counts['discovered']} role(s), staged {len(staged_ids)} pending approval(s)."
+            else:
+                _run_tool_guarded(agent_id, "job_hunter_discover", tools_used)
+                with session_scope() as session:
+                    opp_count = session.query(Opportunity).filter(_genuine_opportunity_source()).count()
+                    run_count = session.query(JobApplicationRun).count()
+                counts = {"opportunities": opp_count, "application_runs": run_count, "staged": 0}
+                summary = f"Read-only readiness: {opp_count} opportunity(s) and {run_count} application run(s) tracked."
+            output = {
+                "counts": counts,
+                "staged_approval_ids": staged_ids,
+                "approval_gated": True,
+                "mode": "stage_only" if allow_stage_approvals else "read_only",
+                "summary": summary,
+            }
+
+        elif agent_id == "prof_outreach":
+            staged_ids = []
+            counts = {}
+            if allow_stage_approvals:
+                from backend.agents.prof_outreach import discovery as po_disc
+                from backend.automation.workflows import run_professor_followup_sweep_async
+
+                _run_tool_guarded(agent_id, "prof_outreach_discover", tools_used)
+                disc_res = _run_async_sync(po_disc.discover_professors(per_source_limit=5), timeout_seconds=spec.timeout_seconds)
+                counts["discovered_professors"] = int(disc_res.get("discovered_professors", 0)) if isinstance(disc_res, dict) else 0
+                counts["new_papers"] = int(disc_res.get("new_papers", 0)) if isinstance(disc_res, dict) else 0
+
+                _run_tool_guarded(agent_id, "prof_outreach_followup_sweep", tools_used)
+                sweep_res = _run_async_sync(run_professor_followup_sweep_async(), timeout_seconds=spec.timeout_seconds)
+                raw_staged = sweep_res.get("staged_approval_ids") or [] if isinstance(sweep_res, dict) else []
+                staged_ids = _filter_pending_approval_ids(raw_staged)
+                counts["staged"] = len(staged_ids)
+                summary = f"Professor Outreach discovered {counts['discovered_professors']} faculty, staged {len(staged_ids)} pending follow-up(s)."
+            else:
+                _run_tool_guarded(agent_id, "prof_outreach_discover", tools_used)
+                with session_scope() as session:
+                    prof_count = session.query(ProfessorContact).count()
+                    contacted = session.query(ProfessorContact).filter(ProfessorContact.status == "contacted").count()
+                    replied = session.query(ProfessorContact).filter(ProfessorContact.status == "replied").count()
+                counts = {"professors": prof_count, "contacted": contacted, "replied": replied, "staged": 0}
+                summary = f"Read-only readiness: {prof_count} faculty tracked ({contacted} contacted, {replied} replied)."
+            output = {
+                "counts": counts,
+                "staged_approval_ids": staged_ids,
+                "approval_gated": True,
+                "mode": "stage_only" if allow_stage_approvals else "read_only",
+                "summary": summary,
+            }
+
+        elif agent_id == "arxiv_radar":
+            citations: list[dict[str, Any]] = []
+            counts = {}
+            if allow_stage_approvals:
+                from backend.automation.workflows import run_daily_arxiv_preprint_radar_async
+
+                _run_tool_guarded(agent_id, "arxiv_radar_scan", tools_used)
+                scan_res = _run_async_sync(run_daily_arxiv_preprint_radar_async(push_telegram=False), timeout_seconds=spec.timeout_seconds)
+                counts["indexed"] = len(scan_res.get("indexed_ids") or []) if isinstance(scan_res, dict) else 0
+                counts["within_lookback"] = int((scan_res.get("fetch") or {}).get("within_lookback", 0)) if isinstance(scan_res, dict) else 0
+                summary = f"arXiv Radar processed {counts['within_lookback']} fresh preprint(s) and indexed {counts['indexed']} PDF(s)."
+            else:
+                _run_tool_guarded(agent_id, "arxiv_radar_latest_briefing", tools_used)
+                with session_scope() as session:
+                    preprint_count = session.query(ArxivPreprint).count()
+                    latest = (
+                        session.execute(
+                            select(ResearchBriefing).order_by(ResearchBriefing.created_at.desc(), ResearchBriefing.id.desc()).limit(1)
+                        )
+                        .scalars()
+                        .first()
+                    )
+                    if latest:
+                        citations = [
+                            {"arxiv_id": b.get("arxiv_id"), "title": b.get("title")}
+                            for b in (latest.bullets or [])[:5]
+                            if isinstance(b, dict) and b.get("arxiv_id")
+                        ]
+                        summary = f"Latest briefing ({latest.briefing_date}): {latest.headline or 'Ready'} ({preprint_count} preprints cached)."
+                    else:
+                        summary = f"Read-only readiness: {preprint_count} preprints cached; no briefing generated yet."
+                counts = {"preprints": preprint_count, "briefing_bullets": len(citations)}
+            output = {
+                "counts": counts,
+                "citations": citations,
+                "staged_approval_ids": [],
+                "approval_gated": True,
+                "mode": "stage_only" if allow_stage_approvals else "read_only",
+                "summary": summary,
+            }
+
+        elif agent_id == "prep_dossier":
+            _run_tool_guarded(agent_id, "prep_dossier_list", tools_used)
+            with session_scope() as session:
+                total_dossiers = session.query(PrepDossier).count()
+                ready_dossiers = session.query(PrepDossier).filter(PrepDossier.status == "ready").count()
+            output = {
+                "counts": {"total": total_dossiers, "ready": ready_dossiers, "staged": 0},
+                "staged_approval_ids": [],
+                "approval_gated": True,
+                "mode": "stage_only" if allow_stage_approvals else "read_only",
+                "summary": f"Prep Dossier tracks {total_dossiers} dossier(s) ({ready_dossiers} ready; Calendar prep blocks are stage-only).",
+            }
+
         elif agent_id == "watch":
             _run_tool_guarded("watch", "agent_list_runs", tools_used)
             _run_tool_guarded("watch", "automation_list_runs", tools_used)
@@ -409,8 +585,9 @@ def run_mission(
     requested_agents: list[str] | None = None,
     use_model: bool = False,
     execution_mode: str = "parallel_specialists",
+    allow_stage_approvals: bool = False,
 ) -> dict[str, Any]:
-    """Run a supervisor-coordinated multi-agent mission with bounded parallel delegation."""
+    """Run a supervisor-coordinated multi-agent mission with bounded parallel/sequential delegation."""
     clean_obj = (objective or "").strip()
     if not clean_obj:
         raise ValueError("Mission objective cannot be empty")
@@ -423,6 +600,12 @@ def run_mission(
             selected = select_specialists(clean_obj)
     else:
         selected = select_specialists(clean_obj)
+
+    # Refinement #2: avoid SQLite write-lock contention when staging across 2+ Phase 3-6E specialists
+    staging_count = sum(1 for a in selected if a in STAGING_SPECIALISTS)
+    effective_mode = execution_mode
+    if allow_stage_approvals and staging_count >= 2:
+        effective_mode = "sequential_specialists"
 
     delegation_ids: dict[str, int] = {}
     with session_scope() as session:
@@ -449,22 +632,60 @@ def run_mission(
             session.flush()
             delegation_ids[aid] = d.id
 
+    def _invoke(aid: str) -> dict[str, Any]:
+        # Preserve backwards-compatible positional call for legacy monkeypatches when allow_stage_approvals=False
+        if allow_stage_approvals:
+            return _execute_specialist(
+                aid, clean_obj, 1, use_model, shared_cache, cache_lock, allow_stage_approvals=True
+            )
+        return _execute_specialist(aid, clean_obj, 1, use_model, shared_cache, cache_lock)
+
     # Execute specialists with shared evidence cache (eliminating duplicate KB/memory/profile lookups)
     shared_cache: dict[str, Any] = {}
     cache_lock = threading.Lock()
     results_by_agent: dict[str, dict[str, Any]] = {}
-    if execution_mode == "sequential_specialists" or len(selected) <= 1:
+    if effective_mode == "sequential_specialists" or len(selected) <= 1:
         for aid in selected:
-            results_by_agent[aid] = _execute_specialist(aid, clean_obj, 1, use_model, shared_cache, cache_lock)
+            try:
+                results_by_agent[aid] = _invoke(aid)
+            except Exception as exc:
+                results_by_agent[aid] = {
+                    "status": "failed",
+                    "error": str(exc)[:400],
+                    "tools_used": [],
+                    "output": {"staged_approval_ids": [], "approval_gated": True},
+                    "duration_ms": 0,
+                }
     else:
         with ThreadPoolExecutor(max_workers=max(1, min(3, len(selected)))) as pool:
-            future_map = {
-                pool.submit(_execute_specialist, aid, clean_obj, 1, use_model, shared_cache, cache_lock): aid
-                for aid in selected
-            }
+            future_map = {pool.submit(_invoke, aid): aid for aid in selected}
             for fut in as_completed(future_map):
                 aid = future_map[fut]
-                results_by_agent[aid] = fut.result()
+                try:
+                    results_by_agent[aid] = fut.result()
+                except Exception as exc:
+                    results_by_agent[aid] = {
+                        "status": "failed",
+                        "error": str(exc)[:400],
+                        "tools_used": [],
+                        "output": {"staged_approval_ids": [], "approval_gated": True},
+                        "duration_ms": 0,
+                    }
+
+    # Aggregate verified staged approval IDs (strictly [] in read-only mode)
+    all_staged_ids: list[str] = []
+    if allow_stage_approvals:
+        for aid in selected:
+            out = results_by_agent[aid].get("output") or {}
+            raw = out.get("staged_approval_ids") or []
+            if isinstance(raw, list):
+                all_staged_ids.extend(str(x) for x in raw if x)
+        all_staged_ids = _filter_pending_approval_ids(all_staged_ids)
+    else:
+        for aid in selected:
+            out = results_by_agent[aid].get("output")
+            if isinstance(out, dict) and "staged_approval_ids" in out:
+                out["staged_approval_ids"] = []
 
     # Conflict resolution & synthesis
     conflicts: list[str] = []
@@ -508,6 +729,8 @@ def run_mission(
             cites = len(out.get("citations") or [])
             ans = str(out.get("summary") or "").strip()
             detail = ans[:220] if ans else f"{cites} citation(s) found."
+        elif aid in STAGING_SPECIALISTS:
+            detail = str(out.get("summary") or f"{r['status']} ({r['duration_ms']} ms)")[:240]
         else:
             detail = f"{r['status']} ({r['duration_ms']} ms)"
         summary_lines.append(f"• {AGENT_REGISTRY[aid].name} ({r['duration_ms']} ms): {detail}")
@@ -582,7 +805,11 @@ def run_mission(
         dels = session.execute(
             select(AgentDelegation).where(AgentDelegation.mission_id == mission_id).order_by(AgentDelegation.id.asc())
         ).scalars().all()
-        return _serialize_mission(mission, dels)
+        payload = _serialize_mission(mission, dels)
+        payload["execution_mode_used"] = effective_mode
+        payload["allow_stage_approvals"] = allow_stage_approvals
+        payload["staged_approval_ids"] = all_staged_ids
+        return payload
 
 
 def list_missions(limit: int = 20) -> list[dict[str, Any]]:

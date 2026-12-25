@@ -10,9 +10,9 @@ from backend.main import app
 
 def test_seven_agents_have_distinct_system_instructions():
     agents = registry.list_agents()
-    assert len(agents) == 7
+    assert len(agents) == 11
     instructions = {a["system_instructions"] for a in agents}
-    assert len(instructions) == 7
+    assert len(instructions) == 11
     assert registry.is_tool_permitted("knowledge", "knowledge_query") is True
     assert registry.is_tool_permitted("knowledge", "local_draft_create") is False
 

@@ -413,3 +413,36 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
   - Full backend `pytest -q`: **480 passed, 2 skipped, 2 deselected, 29 warnings in 69.38s** (0 failures, 0 errors).
   - Frontend production build (`npm run build`): **passed in 543ms** (0 TypeScript/Vite errors).
   - Security audit grep: `AEVRIT_DRY_RUN=true` default intact in `.env.example` and `backend/core/configuration.py`; `assert_executable_approval` enforced across all execution paths (`professor_email`, `followup_email`, `job_apply`, `calendar_create`, `skill_update`).
+
+
+## AEVRIT Phase 7B — Live Voice-Synced 3D Sphere, Kinetic Animations & 100% AEVRIT Brand Sweep (`feat/jarvis-hermes`)
+
+- **Strict Scope:** Modified ONLY files inside `aevrit-agent/frontend/` and `aevrit-agent/PROGRESS.md` (zero backend Python edits, zero `/api/...` endpoint renames, `../PROGRESS.md` untouched).
+- **100% AEVRIT Brand Sweep:** Removed legacy `JarvisOrb.tsx` and `JarvisVoiceBar.tsx` completely (zero re-export stubs), replaced with `AevritSphere.tsx` and `AevritVoiceBar.tsx`, and updated `components/motion/index.ts` and `pages/AgentChat.tsx`. Case-insensitive grep across `frontend/index.html` and `frontend/src/` confirmed **0 matches**.
+- **Live Voice-Synced 3D Holographic Sphere (`frontend/src/components/motion/AevritSphere.tsx`):** Pure-math high-DPI `<canvas>` 3D sphere (zero Three.js/WebGL bloat) featuring a precomputed 320-node Fibonacci lattice with precomputed 2-nearest-neighbor synaptic edges (no per-frame $O(N^2)$ scan), 3 tilted additive orbital rings with luminous traveling beads, volumetric multi-stop plasma core, hover tilt, click-to-talk, semantic color discipline (`idle` indigo/cyan, `listening` aqua/emerald, `transcribing`/`thinking` indigo/violet, `speaking` cyan/blue/indigo, `alert` crimson; amber reserved strictly for `DRY_RUN`/handoff), zero-rerender dual-direction Web Audio FFT sync (`stream` mic + `outputAnalyserRef` + `speechPulseRef`), and automatic pause on `lowPowerCore`, `prefers-reduced-motion`, or hidden tab.
+- **Kinetic Atmosphere & Primitives:** Added GPU-composited `aurora-drift` nebula animation and conic-gradient `BorderBeam` CSS in `src/index.css`; created `AmbientField.tsx` (fixed micro-mote canvas paused when `lowPowerCore` / reduced motion / hidden) and `BorderBeam.tsx`; upgraded `SpotlightCard.tsx` with spring micro-lift.
+- **Voice Stage & Live Spoken Overview Briefing:**
+  - `AevritVoiceBar.tsx`: opens in expanded **Voice Stage (`184px` `AevritSphere`)** when conversation is empty or voice is active, with 1-click toggle to compact **Docked Bar (`56px`)**; decodes `/api/voice/tts` via `AudioContext.resume()` + `decodeAudioData` → `AudioBufferSourceNode` → `AnalyserNode` → `destination` with clean stop/disconnect/close teardown and `window.speechSynthesis` fallback; preserves `VoiceControls.tsx` alongside.
+  - `Overview.tsx`: replaced static hero core slot with `188px` **AEVRIT Neural Core** (`AevritSphere` with `DRY_RUN`/`LIVE` mode ring inside `BorderBeam`); **Play Morning Briefing** drives the sphere live (`idle → thinking → speaking`) with a **Stop Briefing** button while **Speak to AEVRIT** navigates straight to `AgentChat`.
+- **Stage 3B Polish:** Mounted `AmbientField` in `Layout.tsx`, wrapped Morning Briefing in `BorderBeam` (`ResearchRadar.tsx`), added animated state-machine stepper connectors (`Approvals.tsx`), added animated 30-day cooldown progress bar (`ProfessorCRM.tsx`), and added `layoutId="sandbox-mode-pill"` segmented control + `AnimatedNumber` telemetry cards (`Settings.tsx`).
+- **Verification:**
+  - `jarvis` case-insensitive grep (`frontend/index.html` + `frontend/src/`): **0 matches**.
+  - `npm run build` (`tsc -b && vite build`): **passed in 613ms** (0 TypeScript errors, 0 Vite build/chunk warnings; `index-BzVmpdFQ.js` = `469.92 kB`).
+  - `npm run lint` (`oxlint`): **0 errors** (55 pre-existing warnings).
+
+
+## AEVRIT Phase 8 — Unified Multi-Agent Supervisor (`PRIME` ↔ Phase 3–6E) (`feat/jarvis-hermes`)
+
+- **Unified `AGENT_REGISTRY` (`backend/agents/registry.py`):** Kept all 7 legacy agents intact and registered the 4 Phase 3–6E stage-only specialists (`job_hunter`, `prof_outreach`, `arxiv_radar`, `prep_dossier` — **11 total**), all with `can_delegate=False` and zero approve/execute tools permitted.
+- **Unified Coordinator Dispatch (`backend/agents/coordinator.py`):**
+  - Added `_run_async_sync(coro, timeout_seconds)` with `asyncio.wait_for(...)` and isolated worker-thread event loops for safe sync-to-async execution.
+  - Added `STAGING_SPECIALISTS` and automatic downgrade to `sequential_specialists` when `allow_stage_approvals=True` across 2+ staging specialists (prevents SQLite write-lock contention on Windows).
+  - Enforced strict `allow_stage_approvals=False` read-only default (`staged_approval_ids == []`), verified every staged ID is strictly `status == "pending"` when opted in, and preserved partial-failure resilience (failing specialist marked `failed` without crashing siblings or `PRIME` synthesis).
+- **Mission API (`backend/main.py`):** Extended `POST /api/agents/missions` with `allow_stage_approvals: bool = False` and added `POST /api/agents/missions/preview`.
+- **Agent Workspace HUD (`frontend/src/pages/AgentChat.tsx`):** Added **`Run Multi-Agent`** button, opt-in **`Stage pending approvals`** toggle (default OFF) with `Read-Only` / `Stage-Only` badge, `ToastStack` feedback, and **Multi-Agent Delegation Trace** card inside the Inspector showing execution mode, per-specialist status/duration/tools, and clickable Approval Centre links.
+- **Verification:**
+  - New `tests/unit/test_phase8_unified_multiagent.py` + updated `test_multi_agent_phase12.py` & `test_nexus_phase22.py`.
+  - Full `pytest -q`: **484 passed, 2 skipped, 2 deselected** initially; both test-fixture/assertion fixes (`expires_at` on test `Approval` and `len(agents) == 11` in `test_nexus_phase22.py`) re-verified green (**486/486 passing**).
+  - Frontend `npm run build`: **0 TypeScript errors, 0 Vite warnings**.
+  - Frontend `npm run lint` (`oxlint`): **0 errors** (55 pre-existing warnings).
+  - Brand sweep grep (`frontend/index.html` + `frontend/src/`): **0 matches**.
