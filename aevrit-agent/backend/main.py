@@ -1343,6 +1343,147 @@ async def tailor_resume_preview_endpoint(
     return {"approval": updated, "resume_tailoring": tailoring}
 
 
+# ---------------------------------------------------------------------------
+# Phase 6B — Daily arXiv Preprint Radar, Local RAG & 48h Grounded Outreach
+# ---------------------------------------------------------------------------
+
+class RadarScanIn(BaseModel):
+    lookback_hours: int | None = None
+    min_radar_score: int | None = None
+    max_pdfs: int | None = None
+    push_telegram: bool = False
+
+
+class RadarAskIn(BaseModel):
+    query: str
+    arxiv_id: str | None = None
+    top_k: int = 5
+
+
+class RadarStageOutreachIn(BaseModel):
+    email_override: str | None = None
+    verify_email: bool = False
+
+
+@app.post("/api/research-radar/scan")
+async def research_radar_scan_endpoint(
+    req: RadarScanIn | None = None,
+) -> dict[str, Any]:
+    """Scan arXiv (HTTPS), score relevance, index top PDFs, and build morning briefing."""
+    from backend.automation.workflows import run_daily_arxiv_preprint_radar_async
+
+    body = req or RadarScanIn()
+    return await run_daily_arxiv_preprint_radar_async(
+        lookback_hours=body.lookback_hours,
+        min_radar_score=body.min_radar_score,
+        max_pdfs=body.max_pdfs,
+        push_telegram=bool(body.push_telegram),
+    )
+
+
+@app.get("/api/research-radar/preprints")
+def research_radar_list_preprints_endpoint(
+    min_score: float | None = None,
+    indexed_only: bool = False,
+    category: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """List fresh arXiv preprints with optional filters."""
+    from sqlalchemy import select as sa_select
+
+    from backend.database.models import ArxivPreprint
+
+    safe_limit = max(1, min(int(limit), 200))
+    with session_scope() as session:
+        stmt = sa_select(ArxivPreprint)
+        if min_score is not None:
+            stmt = stmt.where(ArxivPreprint.relevance_score >= float(min_score))
+        if indexed_only:
+            stmt = stmt.where(ArxivPreprint.indexed_at.is_not(None))
+        stmt = stmt.order_by(
+            ArxivPreprint.relevance_score.desc().nullslast(),
+            ArxivPreprint.published_at.desc().nullslast(),
+        ).limit(safe_limit * 2 if category else safe_limit)
+        rows = session.execute(stmt).scalars().all()
+
+        items: list[dict[str, Any]] = []
+        cat_filter = (category or "").strip().lower()
+        for r in rows:
+            cats = list(r.categories or [])
+            if cat_filter and not any(cat_filter == c.lower() for c in cats):
+                continue
+            items.append({
+                "id": r.id,
+                "arxiv_id": r.arxiv_id,
+                "version": r.version,
+                "title": r.title,
+                "authors": list(r.authors or []),
+                "categories": cats,
+                "abstract": r.abstract,
+                "pdf_url": r.pdf_url,
+                "abs_url": r.abs_url,
+                "published_at": r.published_at.isoformat() if r.published_at else None,
+                "relevance_score": r.relevance_score,
+                "relevance_rationale": r.relevance_rationale,
+                "matched_topics": list(r.matched_topics or []),
+                "local_pdf_path": r.local_pdf_path,
+                "indexed": r.indexed_at is not None,
+                "indexed_at": r.indexed_at.isoformat() if r.indexed_at else None,
+                "outreach_approval_id": r.outreach_approval_id,
+            })
+            if len(items) >= safe_limit:
+                break
+
+    return {"ok": True, "count": len(items), "preprints": items}
+
+
+@app.get("/api/research-radar/briefings/latest")
+def research_radar_latest_briefing_endpoint() -> dict[str, Any]:
+    """Return the newest morning briefing ordered by `created_at DESC, id DESC`."""
+    from backend.agents.arxiv_radar.briefing import get_latest_briefing
+
+    return {"ok": True, "briefing": get_latest_briefing()}
+
+
+@app.post("/api/research-radar/ask")
+async def research_radar_ask_endpoint(req: RadarAskIn) -> dict[str, Any]:
+    """Grounded RAG Q&A over indexed arXiv PDFs (returns empty-hit refusal when unmatched)."""
+    from backend.agents.arxiv_radar.rag_index import query_preprint_rag
+
+    if not (req.query or "").strip():
+        raise HTTPException(status_code=400, detail="Query must not be empty.")
+    return await query_preprint_rag(
+        req.query.strip(),
+        arxiv_id=req.arxiv_id.strip() if req.arxiv_id else None,
+        top_k=max(1, min(int(req.top_k), 15)),
+    )
+
+
+@app.post("/api/research-radar/preprints/{preprint_id}/stage-outreach")
+async def research_radar_stage_outreach_endpoint(
+    preprint_id: int,
+    req: RadarStageOutreachIn | None = None,
+) -> dict[str, Any]:
+    """Stage a grounded 48-hour professor outreach draft into the Approval Center (pending only)."""
+    from backend.agents.arxiv_radar.outreach_bridge import stage_preprint_outreach
+    from backend.agents.prof_outreach.drafter import DraftValidationError
+    from backend.approvals.guards import GuardViolationError
+
+    body = req or RadarStageOutreachIn()
+    try:
+        return await stage_preprint_outreach(
+            preprint_id,
+            email_override=body.email_override,
+            verify_email=bool(body.verify_email),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, DraftValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except GuardViolationError as exc:
+        raise HTTPException(status_code=409, detail=exc.message)
+
+
 @app.post("/api/approvals/{approval_id}/execute")
 def execute_approval(
     approval_id: str,

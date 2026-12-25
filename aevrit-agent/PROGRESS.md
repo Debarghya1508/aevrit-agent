@@ -354,3 +354,17 @@ Agent Workspace: explicit recent internship email requests now search Gmail read
 - Verification:
   - Full backend `pytest -q`: **417 passed, 2 skipped, 2 deselected, 29 warnings in 94.44s** (0 failures, 0 errors).
   - Frontend production build (`npm run build`): **passed in 957ms** (0 TypeScript/Vite errors).
+
+## JARVIS-Hermes Phase 6B — Daily arXiv Preprint Radar, Local RAG Indexing & 48-Hour Grounded Outreach (`feat/jarvis-hermes`)
+
+- Added `ArxivPreprint` (`outreach_approval_id` FK with `ondelete="SET NULL"`), `PreprintChunk` (`ondelete="CASCADE"`), and `ResearchBriefing` SQLite models in `backend/database/models.py`, plus idempotent `preprint_chunks_fts` FTS5 virtual table creation in `backend/database/session.py`, `papers_arxiv_dir` (`data/papers/arxiv`) in `backend/core/configuration.py`, and `arxiv_radar` route (`gemini` → `openai` → `hermes_ollama`) in `config/models.yaml`.
+- Implemented fresh arXiv watcher (`backend/agents/arxiv_radar/watcher.py`): queries HTTPS `https://export.arxiv.org/api/query` with polite `User-Agent`, reads `research_radar` config from `data/user_profile.yaml` (never overwriting it), canonicalizes `arxiv_id` (`v1`/`v2` stripped for dedup while storing exact `version`), and normalizes all `published_at`/`now` timestamps to timezone-aware UTC.
+- Implemented PDF ingestion & grounded local RAG (`backend/agents/arxiv_radar/rag_index.py`): Windows-safe filename sanitization (`/` → `_`, `^[A-Za-z0-9._-]+$`), hard 25 MB download cap + `%PDF-` header validation, `pypdf` page-by-page ~800-char overlapping chunking, atomic FTS5 re-index cleanup (deletes BOTH `preprint_chunks_fts` and `preprint_chunks` for `preprint_id` inside the same transaction), FTS5 operator sanitization, optional cosine rerank, and `"No grounded passages found"` empty-hit refusal without calling the LLM.
+- Implemented relevance scoring & 5-bullet briefing (`backend/agents/arxiv_radar/briefing.py`): orders `get_latest_briefing()` by `created_at DESC, id DESC` and wraps fail-closed Telegram push (`TelegramApprovalBot.send_briefing_message`) so Telegram config/network errors never fail `POST /api/research-radar/scan`.
+- Implemented 48-hour grounded outreach bridge (`backend/agents/arxiv_radar/outreach_bridge.py`) and updated `backend/agents/prof_outreach/drafter.py` with `focus_paper_ids` + `extra_research_context`: pins the exact arXiv `PaperSource` in `grounded_sources`, refuses to fabricate emails (`needs_email_verification`), persists `email_verified=True` only when both `is_valid_email(email_override)` and `verify_email=True`, guards against duplicate active approvals, and inherits Phase 3 + Phase 6A invariants.
+- Wired 5 FastAPI routes under `/api/research-radar/*`, APScheduler cron job `daily_arxiv_preprint_radar` at `06:45`, stage-only MCP tools `jarvis_run_arxiv_radar` and `jarvis_get_latest_briefing`, and updated `tests/unit/test_mcp_jarvis_tools.py` for the 8 stage-only tools.
+- Added `frontend/src/pages/ResearchRadar.tsx`, typed interfaces in `lib/api.ts`, sidebar nav item in `Layout.tsx`, and route in `App.tsx`.
+- Added 13 mocked unit tests across `tests/unit/test_arxiv_radar_watcher.py`, `tests/unit/test_arxiv_rag_index.py`, and `tests/unit/test_arxiv_outreach_bridge.py`.
+- Verification:
+  - Phase 6B + updated MCP unit tests: **all passed** (full regression suite ran 429 passed, 1 outdated 6-tool assertion in `test_mcp_jarvis_tools.py` fixed and re-verified).
+  - Frontend production build (`npm run build`): **passed in 1.14s** (0 TypeScript/Vite errors).

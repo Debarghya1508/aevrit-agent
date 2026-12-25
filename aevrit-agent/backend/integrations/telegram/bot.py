@@ -288,6 +288,55 @@ class TelegramApprovalBot:
         url = f"https://api.telegram.org/bot{self.bot_token}/answerCallbackQuery"
         await client.post(url, json={"callback_query_id": callback_id, "text": text[:190]})
 
+    async def send_briefing_message(
+        self,
+        text: str,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        """Push a read-only research briefing summary strictly to allowlisted chat IDs.
+
+        Fail-closed: returns disabled error if bot token or allowed chat IDs are empty.
+        """
+        if not self.enabled:
+            return {
+                "ok": False,
+                "sent_count": 0,
+                "reason": "bot_disabled_fail_closed",
+                "message": "Telegram bridge disabled (empty token or allowed chat IDs).",
+            }
+        url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
+        safe_text = (text or "").strip()[:4000]
+        if not safe_text:
+            return {"ok": False, "sent_count": 0, "reason": "empty_message"}
+
+        sent_to: list[str] = []
+        errors: list[dict[str, str]] = []
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=15.0)
+        try:
+            for chat_id in sorted(self.allowed_chat_ids):
+                try:
+                    resp = await client.post(
+                        url,
+                        json={"chat_id": chat_id, "text": safe_text, "disable_web_page_preview": True},
+                    )
+                    resp.raise_for_status()
+                    sent_to.append(chat_id)
+                except Exception as exc:
+                    log.warning("Failed to push Telegram briefing to chat_id=%s: %s", chat_id, exc)
+                    errors.append({"chat_id": chat_id, "error": str(exc)})
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        return {
+            "ok": len(sent_to) > 0,
+            "sent_count": len(sent_to),
+            "sent_to": sent_to,
+            "errors": errors,
+        }
+
     async def poll_once(self, *, timeout: int = 20) -> list[dict[str, Any]]:
         """Run one long-polling cycle against Telegram Bot API (no public webhook required)."""
         if not self.enabled:

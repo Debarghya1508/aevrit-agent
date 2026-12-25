@@ -439,6 +439,78 @@ def scheduled_gmail_app_tracker() -> dict[str, Any]:
     return asyncio.run(track_gmail_applications(max_results=25))
 
 
+async def run_daily_arxiv_preprint_radar_async(
+    *,
+    lookback_hours: int | None = None,
+    min_radar_score: int | None = None,
+    max_pdfs: int | None = None,
+    push_telegram: bool = True,
+) -> dict[str, Any]:
+    """Daily arXiv Preprint Radar scan -> score -> index top PDFs -> 5-bullet briefing.
+
+    Never auto-sends emails or creates approvals automatically.
+    """
+    from backend.agents.arxiv_radar.briefing import generate_morning_briefing, score_preprints
+    from backend.agents.arxiv_radar.rag_index import download_preprint_pdf, index_preprint_pdf
+    from backend.agents.arxiv_radar.watcher import fetch_recent_preprints, load_radar_config
+    from backend.database.models import ArxivPreprint
+
+    cfg = load_radar_config()
+    eff_min_score = int(min_radar_score if min_radar_score is not None else cfg["min_radar_score"])
+    eff_max_pdfs = int(max_pdfs if max_pdfs is not None else cfg["max_pdfs_to_index"])
+
+    fetch_res = await fetch_recent_preprints(lookback_hours=lookback_hours)
+    preprint_ids: list[int] = list(fetch_res.get("preprint_ids") or [])
+    score_res = await score_preprints(preprint_ids) if preprint_ids else {"ok": True, "scored_count": 0}
+
+    # Index top-scoring PDFs up to eff_max_pdfs.
+    indexed_ids: list[int] = []
+    index_errors: list[dict[str, Any]] = []
+    if preprint_ids:
+        with session_scope() as session:
+            candidates = session.execute(
+                select(ArxivPreprint)
+                .where(
+                    ArxivPreprint.id.in_(preprint_ids),
+                    ArxivPreprint.relevance_score >= eff_min_score,
+                    ArxivPreprint.indexed_at.is_(None),
+                )
+                .order_by(ArxivPreprint.relevance_score.desc())
+                .limit(eff_max_pdfs)
+            ).scalars().all()
+            to_index = [(c.id, c.arxiv_id, c.pdf_url) for c in candidates if c.pdf_url]
+
+        for pid, aid, pdf_url in to_index:
+            try:
+                pdf_path = await download_preprint_pdf(pdf_url, aid)
+                index_preprint_pdf(pid, pdf_path)
+                indexed_ids.append(pid)
+            except Exception as exc:
+                index_errors.append({"preprint_id": pid, "arxiv_id": aid, "error": str(exc)})
+
+    briefing_res = await generate_morning_briefing(
+        preprint_ids=preprint_ids or None,
+        push_telegram=push_telegram,
+    )
+    return {
+        "ok": True,
+        "stage_only": True,
+        "fetch": fetch_res,
+        "scoring": score_res,
+        "indexed_ids": indexed_ids,
+        "index_errors": index_errors,
+        "briefing": briefing_res.get("briefing"),
+        "telegram": briefing_res.get("telegram"),
+    }
+
+
+def run_daily_arxiv_preprint_radar() -> dict[str, Any]:
+    """Synchronous APScheduler wrapper for `daily_arxiv_preprint_radar`."""
+    import asyncio
+
+    return asyncio.run(run_daily_arxiv_preprint_radar_async(push_telegram=True))
+
+
 def register_all() -> None:
     """Register all deterministic workflows with the Aevrit Flow scheduler."""
     from backend.automation.scheduler import register_workflow
@@ -456,6 +528,8 @@ def register_all() -> None:
     register_workflow("weekly_professor_discovery_and_draft", scheduled_professor_discovery_and_draft)
     register_workflow("twice_daily_gmail_app_tracker", scheduled_gmail_app_tracker)
     register_workflow("daily_professor_followup_sweep", run_professor_followup_sweep)
+    # Phase 6B Daily arXiv Preprint Radar (stage-only / read-only briefing)
+    register_workflow("daily_arxiv_preprint_radar", run_daily_arxiv_preprint_radar)
 
 
 def _safe_inbox_summary() -> dict[str, Any]:

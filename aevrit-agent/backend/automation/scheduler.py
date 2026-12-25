@@ -47,6 +47,8 @@ DEFAULT_JOBS: list[dict[str, Any]] = [
     {"name": "weekly_professor_discovery_and_draft", "type": "cron", "day_of_week": "mon", "hour": 9, "minute": 0, "workflow": "weekly_professor_discovery_and_draft", "missed_policy": "skip"},
     {"name": "twice_daily_gmail_app_tracker", "type": "interval", "hours": 12, "workflow": "twice_daily_gmail_app_tracker", "missed_policy": "skip"},
     {"name": "daily_professor_followup_sweep", "type": "cron", "hour": 10, "minute": 30, "workflow": "daily_professor_followup_sweep", "missed_policy": "skip"},
+    # Phase 6B Daily arXiv Preprint Radar (06:45, ahead of 07:30 job discovery & 08:00 briefing)
+    {"name": "daily_arxiv_preprint_radar", "type": "cron", "hour": 6, "minute": 45, "workflow": "daily_arxiv_preprint_radar", "missed_policy": "skip"},
 ]
 
 

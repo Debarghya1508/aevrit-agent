@@ -72,6 +72,11 @@ agent_routes:
     fallbacks: [gemini, openai]
     purpose: "Email status classification (confirmation, interview, rejection)"
 
+  arxiv_radar:
+    primary: gemini
+    fallbacks: [openai, hermes_ollama]
+    purpose: "Daily arXiv preprint relevance scoring, 5-bullet briefing, and grounded RAG Q&A"
+
   default:
     primary: hermes_ollama
     fallbacks: [gemini, openai]

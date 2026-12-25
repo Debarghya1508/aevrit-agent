@@ -205,6 +205,7 @@ def _build_prompts(
     profile: dict[str, Any],
     feedback_rules: list[str],
     retry_issues: list[str] | None = None,
+    extra_research_context: str | None = None,
 ) -> list[dict[str, str]]:
     user_info = profile.get("profile") or {}
     skills = profile.get("skills") or {}
@@ -212,6 +213,12 @@ def _build_prompts(
         f"- [{p['source_api']}:{p['external_id']}] \"{p['title']}\" ({p.get('year') or 'n.d.'}) {p.get('url') or ''}"
         for p in papers
     ]
+    extra_block = ""
+    if extra_research_context and extra_research_context.strip():
+        extra_block = (
+            "\nGrounded technical overlap from the paper PDF:\n"
+            + extra_research_context.strip()[:1200]
+        )
     rules_block = ""
     if feedback_rules:
         rules_block = "\nUser feedback rules to obey strictly:\n" + "\n".join(f"- {r}" for r in feedback_rules)
@@ -238,6 +245,7 @@ def _build_prompts(
         f"Skills: {', '.join((skills.get('ml_ai') or []) + (skills.get('systems') or [])[:6])}\n"
         f"Professor: {prof['name']} ({prof.get('institution') or 'Unknown Institution'})\n"
         f"Verified recent papers:\n" + "\n".join(paper_lines)
+        + extra_block
         + rules_block
         + retry_block
     )
@@ -253,6 +261,8 @@ async def draft_and_stage_professor_email(
     account_email: str | None = None,
     resume_pdf_path: str | None = None,
     paper_count: int | None = None,
+    focus_paper_ids: list[int] | None = None,
+    extra_research_context: str | None = None,
     router: LLMRouter | None = None,
 ) -> dict[str, Any]:
     """Generate a grounded anti-cliché draft and stage an independent Approval record."""
@@ -281,12 +291,37 @@ async def draft_and_stage_professor_email(
                     "Add and verify an email in Professor CRM before staging a draft."
                 ]
             )
-        paper_rows = session.execute(
-            select(PaperSource)
-            .where(PaperSource.professor_id == prof.id)
-            .order_by(PaperSource.year.desc().nullslast(), PaperSource.id.desc())
-            .limit(target_papers)
-        ).scalars().all()
+        # Pin explicitly requested focus papers first (e.g. from Phase 6B 48h arXiv Radar bridge).
+        paper_rows: list[PaperSource] = []
+        seen_ids: set[int] = set()
+        if focus_paper_ids:
+            focused = session.execute(
+                select(PaperSource).where(
+                    PaperSource.professor_id == prof.id,
+                    PaperSource.id.in_([int(pid) for pid in focus_paper_ids]),
+                )
+            ).scalars().all()
+            focused_by_id = {p.id: p for p in focused}
+            for fpid in focus_paper_ids:
+                row = focused_by_id.get(int(fpid))
+                if row is not None and row.id not in seen_ids:
+                    paper_rows.append(row)
+                    seen_ids.add(row.id)
+
+        remaining = max(0, target_papers - len(paper_rows))
+        if remaining > 0:
+            recent_rows = session.execute(
+                select(PaperSource)
+                .where(PaperSource.professor_id == prof.id)
+                .order_by(PaperSource.year.desc().nullslast(), PaperSource.id.desc())
+                .limit(target_papers + len(seen_ids))
+            ).scalars().all()
+            for row in recent_rows:
+                if row.id not in seen_ids:
+                    paper_rows.append(row)
+                    seen_ids.add(row.id)
+                if len(paper_rows) >= target_papers:
+                    break
         if not paper_rows:
             raise DraftValidationError(
                 [f"Professor '{prof.name}' has no verified papers stored in paper_sources."]
@@ -341,6 +376,7 @@ async def draft_and_stage_professor_email(
             profile=profile,
             feedback_rules=feedback_rules,
             retry_issues=issues if attempt == 1 else None,
+            extra_research_context=extra_research_context,
         )
         llm_resp = await llm.complete("professor_email", messages, max_tokens=450, temperature=0.4)
         model_used = f"{llm_resp.provider}/{llm_resp.model}"

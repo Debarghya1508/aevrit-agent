@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     screenshots_dir: Path = BASE_DIR / "data" / "screenshots"
     master_resume_tex_file: Path = BASE_DIR / "data" / "master_resume.tex"
     resumes_tailored_dir: Path = BASE_DIR / "data" / "resumes" / "tailored"
+    papers_arxiv_dir: Path = BASE_DIR / "data" / "papers" / "arxiv"
     hermes_skills_dir: Path = BASE_DIR / ".hermes" / "skills"
     token_dir: Path = BASE_DIR / "secrets" / "tokens"
 
@@ -121,6 +122,6 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    for sub in ("config", "data", "data/documents", "data/screenshots", "data/resumes/tailored", "logs", "secrets", "secrets/tokens"):
+    for sub in ("config", "data", "data/documents", "data/screenshots", "data/resumes/tailored", "data/papers/arxiv", "logs", "secrets", "secrets/tokens"):
         (BASE_DIR / sub).mkdir(parents=True, exist_ok=True)
     return settings

@@ -33,6 +33,8 @@ EXPOSED_TOOL_NAMES: tuple[str, ...] = (
     "jarvis_track_gmail_applications",
     "jarvis_get_pipeline_summary",
     "jarvis_get_llm_usage",
+    "jarvis_run_arxiv_radar",
+    "jarvis_get_latest_briefing",
 )
 
 
@@ -230,6 +232,36 @@ def jarvis_get_llm_usage(limit: int = 50) -> dict[str, Any]:
     }
 
 
+def jarvis_run_arxiv_radar(
+    *,
+    lookback_hours: int | None = None,
+    min_radar_score: int | None = None,
+    max_pdfs: int | None = None,
+    push_telegram: bool = False,
+) -> dict[str, Any]:
+    """Stage-only: scan arXiv, score relevance, index top PDFs, and generate morning briefing.
+
+    Never approves or sends outreach emails.
+    """
+    from backend.automation.workflows import run_daily_arxiv_preprint_radar_async
+
+    return asyncio.run(
+        run_daily_arxiv_preprint_radar_async(
+            lookback_hours=lookback_hours,
+            min_radar_score=min_radar_score,
+            max_pdfs=max_pdfs,
+            push_telegram=push_telegram,
+        )
+    )
+
+
+def jarvis_get_latest_briefing() -> dict[str, Any]:
+    """Read-only: return the newest 5-bullet morning arXiv research briefing."""
+    from backend.agents.arxiv_radar.briefing import get_latest_briefing
+
+    return {"ok": True, "briefing": get_latest_briefing()}
+
+
 _TOOL_DISPATCH = {
     "jarvis_list_pending_approvals": jarvis_list_pending_approvals,
     "jarvis_stage_professor_outreach": jarvis_stage_professor_outreach,
@@ -237,6 +269,8 @@ _TOOL_DISPATCH = {
     "jarvis_track_gmail_applications": jarvis_track_gmail_applications,
     "jarvis_get_pipeline_summary": jarvis_get_pipeline_summary,
     "jarvis_get_llm_usage": jarvis_get_llm_usage,
+    "jarvis_run_arxiv_radar": jarvis_run_arxiv_radar,
+    "jarvis_get_latest_briefing": jarvis_get_latest_briefing,
 }
 
 

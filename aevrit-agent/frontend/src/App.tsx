@@ -10,6 +10,7 @@ import Approvals from './pages/Approvals'
 import Career from './pages/Career'
 import CareerKanban from './pages/CareerKanban'
 import ProfessorCRM from './pages/ProfessorCRM'
+import ResearchRadar from './pages/ResearchRadar'
 import Calendar from './pages/Calendar'
 import SkillsLibrary from './pages/SkillsLibrary'
 import Settings from './pages/Settings'
@@ -60,6 +61,7 @@ function StudioShell() {
         {page === 'career' && <Career />}
         {page === 'kanban' && <CareerKanban />}
         {page === 'professors' && <ProfessorCRM />}
+        {page === 'radar' && <ResearchRadar onOpenApprovals={() => setPage('approvals')} />}
         {page === 'calendar' && <Calendar onOpenApprovals={() => setPage('approvals')} />}
         {page === 'skills' && <SkillsLibrary />}
         {page === 'models' && <Models />}

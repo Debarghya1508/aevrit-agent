@@ -106,6 +106,12 @@ def init_db() -> None:
             "chunk_id UNINDEXED, doc_id UNINDEXED, title, content, tokenize='porter unicode61'"
             ")"
         ))
+        # FTS5 virtual table for grounded local RAG over indexed arXiv preprint chunks
+        conn.execute(text(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS preprint_chunks_fts USING fts5("
+            "chunk_id UNINDEXED, preprint_id UNINDEXED, arxiv_id UNINDEXED, title, content, tokenize='porter unicode61'"
+            ")"
+        ))
 
 
 @contextmanager

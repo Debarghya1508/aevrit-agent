@@ -115,6 +115,76 @@ export interface ResumeTailoringMeta {
   model_used?: string | null
 }
 
+export interface ArxivPreprintItem {
+  id: number
+  arxiv_id: string
+  version: string
+  title: string
+  authors: string[]
+  categories: string[]
+  abstract: string
+  pdf_url: string | null
+  abs_url: string | null
+  published_at: string | null
+  relevance_score: number | null
+  relevance_rationale: string | null
+  matched_topics: string[]
+  local_pdf_path: string | null
+  indexed: boolean
+  indexed_at: string | null
+  outreach_approval_id: string | null
+}
+
+export interface ResearchBriefingBullet {
+  arxiv_id: string
+  title?: string
+  abs_url?: string
+  text: string
+}
+
+export interface ResearchBriefingItem {
+  id: number
+  briefing_date: string
+  headline: string
+  bullets: ResearchBriefingBullet[]
+  top_preprint_ids: number[]
+  model_used: string | null
+  telegram_sent_at: string | null
+  created_at: string | null
+}
+
+export interface RagCitation {
+  arxiv_id: string
+  title: string
+  page_number: number
+  chunk_index: number
+  snippet: string
+  score: number
+}
+
+export interface RagAskResponse {
+  ok: boolean
+  grounded: boolean
+  answer: string
+  citations: RagCitation[]
+  model_used: string | null
+}
+
+export interface StageOutreachResponse {
+  ok: boolean
+  status: 'staged' | 'already_staged' | 'needs_email_verification' | string
+  message?: string
+  approval?: Approval
+  professor?: {
+    id: number
+    name: string
+    email: string | null
+    email_verified: boolean
+  }
+  preprint_id?: number
+  arxiv_id?: string
+}
+
 export interface ApprovalPayload {
   to?: string
   subject?: string
