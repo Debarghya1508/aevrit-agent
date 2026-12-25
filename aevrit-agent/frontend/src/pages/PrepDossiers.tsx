@@ -1,5 +1,6 @@
 /** Prep Dossiers — Reply-triggered Interview & Lab-Meeting Preparation HUD (Phase 6D). */
 import { useCallback, useEffect, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   dossierDownloadUrl,
   listPrepDossiers,
@@ -15,13 +16,17 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
+  ProgressBar,
   StatusBadge,
+  Tabs,
 } from '../components/ui'
+import { useToast } from '../components/motion'
 import {
   Archive,
   BookOpen,
   CalendarPlus,
   CheckSquare,
+  ChevronDown,
   Download,
   ExternalLink,
   FileText,
@@ -29,12 +34,14 @@ import {
   MessageSquareText,
   RefreshCw,
   RotateCcw,
+  Square,
 } from 'lucide-react'
 
 type FilterType = 'all' | 'lab_meeting' | 'job_interview'
 type DossierTab = 'brief' | 'questions' | 'ask' | 'checklist'
 
 export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: () => void }) {
+  const { pushToast } = useToast()
   const [dossiers, setDossiers] = useState<PrepDossier[]>([])
   const [selected, setSelected] = useState<PrepDossier | null>(null)
   const [filterType, setFilterType] = useState<FilterType>('all')
@@ -43,6 +50,8 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
   const [busyId, setBusyId] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [checkedTasks, setCheckedTasks] = useState<Record<string, boolean>>({})
+  const [openQuestionIdx, setOpenQuestionIdx] = useState<number | null>(0)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -82,6 +91,11 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
           ? `Calendar prep approval already staged (${res.approval_ids.length} active).`
           : `Staged ${res.staged_count} pending Calendar prep block approval(s). Review in Approvals.`
       )
+      pushToast({
+        title: res.deduplicated ? 'Calendar prep already staged' : 'Calendar prep staged',
+        description: `${res.staged_count} pending approval(s) queued.`,
+        tone: 'success',
+      })
       await load()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -98,6 +112,7 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
     try {
       await updatePrepDossierStatus(d.id, nextStatus)
       setNotice(`Dossier #${d.id} marked as ${nextStatus}.`)
+      pushToast({ title: `Dossier #${d.id} ${nextStatus}`, tone: 'info' })
       await load()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -271,26 +286,18 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
             </div>
           ) : (
             <div className="p-5 space-y-4">
-              {/* Tabs */}
-              <div className="flex flex-wrap gap-2 border-b border-[var(--obs-line-subtle)] pb-3">
-                {(
-                  [
-                    ['brief', 'Brief & Sources', BookOpen],
-                    ['questions', 'Likely Questions', HelpCircle],
-                    ['ask', 'Questions to Ask', MessageSquareText],
-                    ['checklist', '48h Checklist', CheckSquare],
-                  ] as const
-                ).map(([id, label, Icon]) => (
-                  <Button
-                    key={id}
-                    size="sm"
-                    variant={tab === id ? 'primary' : 'secondary'}
-                    onClick={() => setTab(id)}
-                  >
-                    <Icon size={12} /> {label}
-                  </Button>
-                ))}
-              </div>
+              {/* Scoped layoutId Tabs */}
+              <Tabs
+                layoutIdPrefix="prep-dossier-tabs"
+                activeTab={tab}
+                onChange={(id) => setTab(id as DossierTab)}
+                tabs={[
+                  { id: 'brief', label: 'Brief & Sources', icon: <BookOpen size={12} /> },
+                  { id: 'questions', label: 'Likely Questions', icon: <HelpCircle size={12} />, count: (sc.likely_technical_questions || []).length },
+                  { id: 'ask', label: 'Questions to Ask', icon: <MessageSquareText size={12} /> },
+                  { id: 'checklist', label: '48h Checklist', icon: <CheckSquare size={12} />, count: (sc.prep_checklist_48h || []).length },
+                ]}
+              />
 
               {tab === 'brief' && (
                 <div className="space-y-4 text-sm">
@@ -392,31 +399,52 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
               )}
 
               {tab === 'questions' && (
-                <div className="space-y-2.5 text-sm">
+                <div className="space-y-2 text-sm">
                   {(sc.likely_technical_questions || []).length === 0 ? (
                     <p className="text-xs text-[var(--obs-text-muted)]">No questions recorded.</p>
                   ) : (
-                    (sc.likely_technical_questions || []).map((q, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-elevated)] p-3 space-y-1"
-                      >
-                        {typeof q === 'string' ? (
-                          <div className="text-xs text-[var(--obs-text)]">{q}</div>
-                        ) : (
-                          <>
-                            <div className="font-medium text-xs text-[var(--obs-text)]">
-                              {idx + 1}. {q.question}
-                            </div>
-                            {q.answer_framework && (
-                              <p className="text-xs text-[var(--obs-text-secondary)]">
-                                {q.answer_framework}
-                              </p>
+                    (sc.likely_technical_questions || []).map((q, idx) => {
+                      const isOpen = openQuestionIdx === idx
+                      const questionText = typeof q === 'string' ? q : q.question
+                      const answerText = typeof q === 'string' ? '' : q.answer_framework || ''
+                      return (
+                        <div
+                          key={idx}
+                          className="overflow-hidden rounded-lg border border-[var(--obs-line)] bg-[var(--obs-elevated)]/70"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOpenQuestionIdx(isOpen ? null : idx)}
+                            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--obs-text)] hover:bg-[var(--obs-interactive)]/60 cursor-pointer"
+                          >
+                            <span>
+                              {idx + 1}. {questionText}
+                            </span>
+                            {answerText && (
+                              <ChevronDown
+                                size={14}
+                                className={`shrink-0 text-[var(--obs-text-muted)] transition-transform duration-200 ${isOpen ? 'rotate-180 text-[var(--obs-cyan)]' : ''}`}
+                              />
                             )}
-                          </>
-                        )}
-                      </div>
-                    ))
+                          </button>
+                          <AnimatePresence initial={false}>
+                            {isOpen && answerText && (
+                              <motion.div
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden border-t border-[var(--obs-line-subtle)]"
+                              >
+                                <p className="px-3.5 py-2.5 text-xs leading-relaxed text-[var(--obs-text-secondary)]">
+                                  {answerText}
+                                </p>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      )
+                    })
                   )}
                 </div>
               )}
@@ -431,23 +459,57 @@ export default function PrepDossiers({ onOpenApprovals }: { onOpenApprovals?: ()
                 </ul>
               )}
 
-              {tab === 'checklist' && (
-                <ul className="space-y-2 text-xs text-[var(--obs-text-secondary)]">
-                  {(sc.prep_checklist_48h || []).length === 0 ? (
-                    <li className="text-[var(--obs-text-muted)]">No checklist tasks recorded.</li>
-                  ) : (
-                    (sc.prep_checklist_48h || []).map((t, idx) => (
-                      <li
-                        key={idx}
-                        className="flex items-start gap-2 rounded border border-[var(--obs-line-subtle)] px-3 py-2"
-                      >
-                        <CheckSquare size={13} className="mt-0.5 text-[var(--obs-cyan)] shrink-0" />
-                        <span>{t}</span>
-                      </li>
-                    ))
-                  )}
-                </ul>
-              )}
+              {tab === 'checklist' && (() => {
+                const tasks = sc.prep_checklist_48h || []
+                const doneCount = tasks.filter((_, idx) => checkedTasks[`${selected.id}:${idx}`]).length
+                return (
+                  <div className="space-y-3">
+                    {tasks.length > 0 && (
+                      <div className="rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)]/60 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-mono-tech">
+                          <span className="text-[var(--obs-text-secondary)]">48h Readiness</span>
+                          <span className="text-[var(--obs-cyan)] tabular-nums">
+                            {doneCount}/{tasks.length} complete
+                          </span>
+                        </div>
+                        <ProgressBar value={doneCount} max={Math.max(1, tasks.length)} />
+                      </div>
+                    )}
+                    <ul className="space-y-2 text-xs text-[var(--obs-text-secondary)]">
+                      {tasks.length === 0 ? (
+                        <li className="text-[var(--obs-text-muted)]">No checklist tasks recorded.</li>
+                      ) : (
+                        tasks.map((t, idx) => {
+                          const key = `${selected.id}:${idx}`
+                          const checked = Boolean(checkedTasks[key])
+                          return (
+                            <li key={key}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCheckedTasks((prev) => ({ ...prev, [key]: !prev[key] }))
+                                }
+                                className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                                  checked
+                                    ? 'border-[var(--obs-ok)]/35 bg-[var(--obs-ok-soft)] text-[var(--obs-text-muted)] line-through'
+                                    : 'border-[var(--obs-line-subtle)] hover:border-[var(--obs-cyan)]/35 text-[var(--obs-text-secondary)]'
+                                }`}
+                              >
+                                {checked ? (
+                                  <CheckSquare size={14} className="mt-0.5 text-[var(--obs-ok)] shrink-0" />
+                                ) : (
+                                  <Square size={14} className="mt-0.5 text-[var(--obs-cyan)] shrink-0" />
+                                )}
+                                <span>{t}</span>
+                              </button>
+                            </li>
+                          )
+                        })
+                      )}
+                    </ul>
+                  </div>
+                )
+              })()}
             </div>
           )}
         </Panel>

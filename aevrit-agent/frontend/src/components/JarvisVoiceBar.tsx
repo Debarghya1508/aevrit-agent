@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type VoiceCommandResponse, type VoiceStatus } from '../lib/api'
 import { Button, StatusBadge } from './ui'
+import { JarvisOrb } from './motion'
 import { Mic, MicOff, ShieldAlert, Sparkles, Square, Volume2, VolumeX } from 'lucide-react'
 
 type VoiceHudState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking'
@@ -34,6 +35,7 @@ export default function JarvisVoiceBar({
   const [autoSpeak, setAutoSpeak] = useState(true)
   const [lastResult, setLastResult] = useState<VoiceCommandResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null)
 
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -193,6 +195,7 @@ export default function JarvisVoiceBar({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       streamRef.current = stream
+      setActiveStream(stream)
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm')
@@ -207,6 +210,7 @@ export default function JarvisVoiceBar({
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop())
         streamRef.current = null
+        setActiveStream(null)
         recorderRef.current = null
         const blob = new Blob(chunksRef.current, { type: mimeType || 'audio/webm' })
         chunksRef.current = []
@@ -230,16 +234,28 @@ export default function JarvisVoiceBar({
   return (
     <div
       data-testid="jarvis-voice-bar"
-      className="mb-3 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas-2)] px-3 py-2.5"
+      className={`mb-3 rounded-xl border obs-voice-studio px-3.5 py-2.5 ${
+        hudState === 'listening'
+          ? 'border-[var(--obs-warn)]/45'
+          : hudState === 'speaking'
+            ? 'border-[var(--obs-ok)]/40'
+            : hudState === 'thinking' || hudState === 'transcribing'
+              ? 'border-[var(--obs-cyan)]/45'
+              : 'border-[var(--obs-line)]'
+      }`}
+      data-state={hudState === 'thinking' || hudState === 'transcribing' ? 'processing' : hudState}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="aevrit-label text-[var(--obs-cyan)]">JARVIS Voice</span>
-        <StatusBadge tone={STATE_TONE[hudState]} dot={hudState !== 'idle'}>
-          {STATE_LABEL[hudState]}
-        </StatusBadge>
-        {status?.voice_enabled === false && (
-          <StatusBadge tone="warn">Disabled in Settings</StatusBadge>
-        )}
+      <div className="flex flex-wrap items-center gap-3">
+        <JarvisOrb state={hudState} stream={activeStream} size={42} />
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="aevrit-label text-[var(--obs-cyan)]">JARVIS Voice</span>
+          <StatusBadge tone={STATE_TONE[hudState]} dot={hudState !== 'idle'}>
+            {STATE_LABEL[hudState]}
+          </StatusBadge>
+          {status?.voice_enabled === false && (
+            <StatusBadge tone="warn">Disabled in Settings</StatusBadge>
+          )}
+        </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button

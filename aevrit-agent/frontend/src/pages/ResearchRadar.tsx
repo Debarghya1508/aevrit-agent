@@ -6,6 +6,7 @@ import {
   type ResearchBriefingItem,
   type StageOutreachResponse,
 } from '../lib/api'
+import { RadialScoreGauge, SpotlightCard, useToast } from '../components/motion'
 import {
   BookOpen,
   CheckCircle2,
@@ -36,6 +37,7 @@ export default function ResearchRadar({
 }: {
   onOpenApprovals?: () => void
 }) {
+  const { pushToast } = useToast()
   const [briefing, setBriefing] = useState<ResearchBriefingItem | null>(null)
   const [preprints, setPreprints] = useState<ArxivPreprintItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -103,6 +105,11 @@ export default function ResearchRadar({
       setNotice(
         `Scan complete: ${res.fetch?.within_lookback ?? 0} fresh preprints processed, ${res.indexed_ids?.length ?? 0} PDFs indexed.`
       )
+      pushToast({
+        title: 'arXiv Radar Scan Complete',
+        description: `${res.fetch?.within_lookback ?? 0} preprints · ${res.indexed_ids?.length ?? 0} PDFs indexed.`,
+        tone: 'success',
+      })
       await loadData()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'arXiv radar scan failed.')
@@ -156,10 +163,12 @@ export default function ResearchRadar({
       setVerifyPaper(null)
       if (res.status === 'already_staged') {
         setNotice(`Already staged for arXiv:${paper.arxiv_id} — open Approval Center to review.`)
+        pushToast({ title: 'Outreach already staged', description: `arXiv:${paper.arxiv_id}`, tone: 'info' })
       } else {
         setNotice(
           `Staged 48h grounded outreach draft for arXiv:${paper.arxiv_id} in Approval Center (pending only).`
         )
+        pushToast({ title: '48h Outreach Staged', description: `arXiv:${paper.arxiv_id} queued for review.`, tone: 'success' })
       }
       await loadData()
     } catch (err) {
@@ -229,7 +238,7 @@ export default function ResearchRadar({
       )}
 
       {/* Morning Research Briefing */}
-      <section className="rounded-xl border border-[var(--obs-border)] bg-[var(--obs-surface)] p-5">
+      <SpotlightCard glowTone="cyan" className="p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles size={16} className="text-amber-300" />
@@ -280,7 +289,7 @@ export default function ResearchRadar({
             No briefing generated yet. Click <strong>Scan arXiv Now</strong> to fetch and rank the latest preprints.
           </p>
         )}
-      </section>
+      </SpotlightCard>
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--obs-border)] bg-[var(--obs-surface)] px-4 py-3 text-xs">
@@ -339,17 +348,13 @@ export default function ResearchRadar({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                        (p.relevance_score ?? 0) >= 80
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : (p.relevance_score ?? 0) >= 70
-                            ? 'bg-cyan-500/20 text-cyan-300'
-                            : 'bg-[var(--obs-interactive)] text-[var(--obs-text-muted)]'
-                      }`}
-                    >
-                      {p.relevance_score != null ? `Score ${Math.round(p.relevance_score)}` : 'Unscored'}
-                    </span>
+                    {p.relevance_score != null ? (
+                      <RadialScoreGauge score={p.relevance_score} size={36} strokeWidth={3.5} label="Relevance" />
+                    ) : (
+                      <span className="rounded px-2 py-0.5 font-mono-tech text-[10px] font-semibold bg-[var(--obs-interactive)] text-[var(--obs-text-muted)]">
+                        Unscored
+                      </span>
+                    )}
                     <span className="font-mono text-[11px] text-[var(--obs-text-muted)]">
                       arXiv:{p.arxiv_id}{p.version}
                     </span>

@@ -1,5 +1,6 @@
 /** Split-Pane Approval Centre — hard-gated human review, inline edit & approve, Reject + Teach, and live SSE logs. */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   api,
   type Approval,
@@ -18,6 +19,7 @@ import {
   PanelHeader,
   StatusBadge,
 } from '../components/ui'
+import { RadialScoreGauge, useToast } from '../components/motion'
 import {
   AlertCircle,
   BookOpen,
@@ -41,7 +43,24 @@ const AGENT_FILTER_OPTIONS = ['all', 'professor_email', 'followup_email', 'job_a
 const PRIORITY_FILTER_OPTIONS = ['all', 'urgent', 'high', 'normal', 'low'] as const
 const STATUS_FILTER_OPTIONS = ['all', 'pending', 'approved', 'executing', 'succeeded', 'needs_human_handoff', 'rejected', 'failed'] as const
 
+const STEPPER_STAGES = [
+  { key: 'pending', label: 'Pending' },
+  { key: 'approved', label: 'Approved' },
+  { key: 'queued', label: 'Queued' },
+  { key: 'executing', label: 'Executing' },
+  { key: 'terminal', label: 'Done' },
+] as const
+
+function stageIndexForStatus(status: string): number {
+  if (status === 'pending') return 0
+  if (status === 'approved') return 1
+  if (status === 'queued') return 2
+  if (status === 'executing') return 3
+  return 4
+}
+
 export default function Approvals() {
+  const { pushToast } = useToast()
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfigData | null>(null)
   const [humanSession, setHumanSession] = useState<{ valid: boolean; account_email?: string } | null>(null)
@@ -67,11 +86,17 @@ export default function Approvals() {
   // Live SSE events
   const [events, setEvents] = useState<ApprovalEventItem[]>([])
   const eventSourceRef = useRef<EventSource | null>(null)
+  const logEndRef = useRef<HTMLDivElement | null>(null)
 
   const [busy, setBusy] = useState(false)
   const [showPdfPreview, setShowPdfPreview] = useState(false)
+  const [lightboxUrl, setLightboxUrl] = useState<{ url: string; filename: string } | null>(null)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [events.length])
 
   const selected = approvals.find((a) => a.id === selectedId) || approvals[0] || null
 
@@ -188,6 +213,7 @@ export default function Approvals() {
       })
       setDirty(false)
       setMsg('Draft updated. Canonical payload hash recomputed and prior token invalidated.')
+      pushToast({ title: 'Draft saved', description: 'Payload hash recomputed & prior token cleared.', tone: 'success' })
       await loadApprovals()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -207,6 +233,7 @@ export default function Approvals() {
       })
       setDirty(false)
       setMsg('Draft atomically updated, approved, and signed with a fresh HMAC token.')
+      pushToast({ title: 'Edited & Approved', description: 'Fresh HMAC approval token signed.', tone: 'success' })
       await loadApprovals()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -230,6 +257,11 @@ export default function Approvals() {
           ? `Approval ${selected.id.slice(0, 8)} simulated successfully (DRY_RUN=true).`
           : `Approval ${selected.id.slice(0, 8)} approved and executed.`
       )
+      pushToast({
+        title: res.dry_run ? 'DRY_RUN Simulation Complete' : 'Action Executed',
+        description: `Approval ${selected.id.slice(0, 8)} processed.`,
+        tone: res.dry_run ? 'info' : 'success',
+      })
       await loadApprovals()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -256,6 +288,11 @@ export default function Approvals() {
           ? 'Rejected and saved feedback into agent memory.'
           : 'Approval rejected.'
       )
+      pushToast({
+        title: 'Approval rejected',
+        description: teachAgent && rejectFeedback.trim() ? 'Feedback saved to agent memory.' : undefined,
+        tone: 'warn',
+      })
       await loadApprovals()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -489,11 +526,9 @@ export default function Approvals() {
                     <div className="mt-0.5 truncate text-[11px] text-[var(--obs-text-muted)]">
                       {String(a.payload?.to || a.recipient || a.payload?.application_url || '')}
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tech text-[var(--obs-text-muted)]">
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] font-mono-tech text-[var(--obs-text-muted)]">
                       {a.match_score != null && (
-                        <span className="rounded bg-[var(--obs-canvas)] px-1.5 py-0.5 text-[var(--obs-cyan)]">
-                          Fit {Math.round(a.match_score)}%
-                        </span>
+                        <RadialScoreGauge score={a.match_score} size={28} strokeWidth={3} label="Fit score" />
                       )}
                       {a.model_used && (
                         <span className="rounded bg-[var(--obs-canvas)] px-1.5 py-0.5 truncate max-w-[120px]">
@@ -543,6 +578,48 @@ export default function Approvals() {
                   }
                 />
                 <div className="space-y-4 p-5">
+                  {/* State-Machine Stepper Pill */}
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)]/70 px-3 py-2 text-[10px] font-mono-tech">
+                    {STEPPER_STAGES.map((st, idx) => {
+                      const activeIdx = stageIndexForStatus(selected.status)
+                      const isRejectedOrFailed = selected.status === 'rejected' || selected.status === 'failed'
+                      const isHandoff = selected.status === 'needs_human_handoff'
+                      const reached = idx <= activeIdx
+                      const label =
+                        st.key === 'terminal'
+                          ? isRejectedOrFailed
+                            ? selected.status
+                            : isHandoff
+                              ? 'handoff'
+                              : selected.status === 'succeeded' || selected.status === 'completed'
+                                ? 'completed'
+                                : 'done'
+                          : st.label
+                      const tone =
+                        st.key === 'terminal' && reached
+                          ? isRejectedOrFailed
+                            ? 'text-[var(--obs-critical)] border-[var(--obs-critical)]/40 bg-[var(--obs-critical-soft)]'
+                            : isHandoff
+                              ? 'text-[var(--obs-warn)] border-[var(--obs-warn)]/40 bg-[var(--obs-warn-soft)]'
+                              : 'text-[var(--obs-ok)] border-[var(--obs-ok)]/40 bg-[var(--obs-ok-soft)]'
+                          : idx === activeIdx
+                            ? 'text-[var(--obs-cyan)] border-[var(--obs-cyan)]/45 bg-[var(--obs-cyan-soft)]'
+                            : reached
+                              ? 'text-[var(--obs-ok)] border-[var(--obs-ok)]/30 bg-[var(--obs-ok-soft)]'
+                              : 'text-[var(--obs-text-muted)] border-[var(--obs-line-subtle)]'
+                      return (
+                        <div key={st.key} className="flex items-center gap-1.5">
+                          <span className={`rounded-full border px-2 py-0.5 uppercase ${tone}`}>
+                            {label}
+                          </span>
+                          {idx < STEPPER_STAGES.length - 1 && (
+                            <span className="text-[var(--obs-text-muted)]/60">→</span>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+
                   {/* Inline Editor */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
@@ -829,17 +906,25 @@ export default function Approvals() {
                         const filename = String(p).split(/[\\/]/).pop() || ''
                         const imgUrl = `/api/artifacts/screenshots/${encodeURIComponent(filename)}`
                         return (
-                          <div key={idx} className="space-y-1.5 rounded border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-2">
-                            <a href={imgUrl} target="_blank" rel="noreferrer" className="block overflow-hidden rounded border border-[var(--obs-line-subtle)]">
+                          <div key={idx} className="space-y-1.5 rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)] p-2">
+                            <button
+                              type="button"
+                              onClick={() => setLightboxUrl({ url: imgUrl, filename })}
+                              className="group block w-full overflow-hidden rounded border border-[var(--obs-line-subtle)] cursor-zoom-in"
+                              title="Click to zoom screenshot"
+                            >
                               <img
                                 src={imgUrl}
                                 alt={`Execution screenshot ${filename}`}
-                                className="max-h-64 w-full object-contain bg-black/40"
+                                className="max-h-64 w-full object-contain bg-black/40 transition-transform duration-200 group-hover:scale-[1.02]"
                                 loading="lazy"
                               />
-                            </a>
-                            <div className="font-mono-tech text-[10px] break-all text-[var(--obs-text-muted)]">
-                              {filename}
+                            </button>
+                            <div className="flex items-center justify-between gap-2 font-mono-tech text-[10px] text-[var(--obs-text-muted)]">
+                              <span className="truncate">{filename}</span>
+                              <a href={imgUrl} target="_blank" rel="noreferrer" className="text-[var(--obs-cyan)] hover:underline shrink-0">
+                                Raw
+                              </a>
                             </div>
                           </div>
                         )
@@ -879,12 +964,57 @@ export default function Approvals() {
                       </div>
                     ))
                   )}
+                  <div ref={logEndRef} />
                 </div>
               </Panel>
             </>
           )}
         </div>
       </div>
+
+      {/* Screenshot Lightbox Modal */}
+      <AnimatePresence>
+        {lightboxUrl && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxUrl(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Screenshot preview"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] w-full max-w-5xl overflow-hidden rounded-xl obs-glass-modal"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--obs-line)] px-4 py-2.5 text-xs">
+                <span className="font-mono-tech text-[var(--obs-text-secondary)] truncate">{lightboxUrl.filename}</span>
+                <button
+                  type="button"
+                  onClick={() => setLightboxUrl(null)}
+                  className="rounded p-1 text-[var(--obs-text-muted)] hover:text-[var(--obs-text)] cursor-pointer"
+                  aria-label="Close screenshot preview"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="max-h-[82vh] overflow-auto bg-black/70 p-3 flex items-center justify-center">
+                <img
+                  src={lightboxUrl.url}
+                  alt={lightboxUrl.filename}
+                  className="max-h-[78vh] w-auto object-contain rounded"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Reject + Teach Agent Modal */}
       {rejectModalOpen && selected && (

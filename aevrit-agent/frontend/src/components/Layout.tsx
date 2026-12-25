@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { motion } from 'framer-motion'
 import { api, type FlowJob, type GmailStatus } from '../lib/api'
 import { useUI } from '../lib/uiStore'
 import { AevritMark, Kbd, Tooltip } from './ui'
@@ -20,6 +21,7 @@ import {
   Kanban,
   LayoutDashboard,
   ListChecks,
+  Lock,
   Mail,
   Maximize2,
   Menu,
@@ -31,6 +33,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Shield,
+  ShieldCheck,
   Sliders,
   Users,
   Workflow,
@@ -158,6 +161,10 @@ export default function Layout({
 
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [jobsSummary, setJobsSummary] = useState<{ active: number; total: number } | null>(null)
+  const [dryRunMode, setDryRunMode] = useState<boolean | null>(null)
+  const [approvalStatus, setApprovalStatus] = useState<
+    { state: 'locked' } | { state: 'ok'; count: number } | { state: 'unknown' }
+  >({ state: 'unknown' })
   const [mobileOpen, setMobileOpen] = useState(false)
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -169,6 +176,43 @@ export default function Layout({
     }, 30000)
     return () => clearInterval(id)
   }, [])
+
+  // Lightweight Heartbeat Dock poll (25s) with graceful 401 handling
+  useEffect(() => {
+    let active = true
+    const pollHeartbeat = async () => {
+      try {
+        const cfgRes = await fetch('/api/config/runtime')
+        if (active && cfgRes.ok) {
+          const cfg = await cfgRes.json()
+          setDryRunMode(Boolean(cfg.dry_run))
+        }
+      } catch {
+        // ignore offline
+      }
+      try {
+        const appRes = await fetch('/api/approvals?status=pending')
+        if (!active) return
+        if (appRes.status === 401) {
+          setApprovalStatus({ state: 'locked' })
+        } else if (appRes.ok) {
+          const data = await appRes.json()
+          const list = Array.isArray(data?.approvals) ? data.approvals : []
+          setApprovalStatus({ state: 'ok', count: list.length })
+        }
+      } catch {
+        // ignore offline
+      }
+    }
+    void pollHeartbeat()
+    const id = window.setInterval(() => {
+      if (!document.hidden) void pollHeartbeat()
+    }, 25000)
+    return () => {
+      active = false
+      window.clearInterval(id)
+    }
+  }, [page])
 
   useEffect(() => {
     let active = true
@@ -290,23 +334,31 @@ export default function Layout({
                     title={collapsed ? label : undefined}
                     className={`relative flex w-full items-center ${
                       collapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-1.5'
-                    } rounded text-xs transition-colors duration-150 cursor-pointer ${
+                    } rounded-lg text-xs transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-[var(--obs-interactive)] text-[var(--obs-text)] font-medium'
-                        : 'text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]/60 hover:text-[var(--obs-text)]'
+                        ? 'text-[var(--obs-text)] font-medium'
+                        : 'text-[var(--obs-text-secondary)] hover:bg-[var(--obs-interactive)]/50 hover:text-[var(--obs-text)]'
                     }`}
                   >
                     {active && (
+                      <motion.span
+                        layoutId="sidebar-nav-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-lg border border-[var(--obs-cyan)]/22 bg-gradient-to-r from-[var(--obs-cyan-soft)] to-[var(--obs-cool-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {active && (
                       <span
-                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-[var(--obs-cyan-active)]"
+                        className="absolute left-0 top-1.5 bottom-1.5 z-10 w-[2px] rounded-r bg-[var(--obs-cyan)] shadow-[0_0_8px_var(--obs-cyan)]"
                         aria-hidden="true"
                       />
                     )}
                     <Icon
                       size={15}
-                      className={active ? 'text-[var(--obs-cyan)] shrink-0' : 'text-[var(--obs-text-muted)] shrink-0'}
+                      className={`relative z-10 ${active ? 'text-[var(--obs-cyan)] shrink-0' : 'text-[var(--obs-text-muted)] shrink-0'}`}
                     />
-                    {!collapsed && <span className="truncate">{label}</span>}
+                    {!collapsed && <span className="relative z-10 truncate">{label}</span>}
                   </button>
                 )
               })}
@@ -593,31 +645,74 @@ export default function Layout({
           <div className="obs-workspace">{children}</div>
         </main>
 
-        {/* Bottom System Strip */}
-        <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-[var(--obs-line-subtle)] bg-[var(--obs-canvas)]/80 px-4 text-[11px] text-[var(--obs-text-muted)] sm:px-6 backdrop-blur-sm glass">
-          <div className="flex items-center gap-4 min-w-0">
+        {/* Bottom System Heartbeat Dock */}
+        <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-[var(--obs-line)] glass px-4 text-[11px] text-[var(--obs-text-muted)] sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
             <span className="flex items-center gap-1.5 shrink-0">
               <span
                 className={`h-1.5 w-1.5 rounded-full animate-pulse-soft ${
-                  health?.ok ? 'bg-[var(--obs-ok)]' : health ? 'bg-[var(--obs-critical)]' : 'bg-[var(--obs-text-muted)]'
+                  health?.ok ? 'bg-[var(--obs-ok)] shadow-[0_0_8px_var(--obs-ok)]' : health ? 'bg-[var(--obs-critical)]' : 'bg-[var(--obs-text-muted)]'
                 }`}
                 aria-hidden="true"
               />
-              <span className="font-mono-tech">
+              <span className="font-mono-tech text-[var(--obs-text-secondary)]">
                 {health?.ok ? `AEVRIT v${health.version}` : health ? 'OFFLINE' : 'CONNECTING'}
               </span>
             </span>
-            <span className="hidden truncate sm:inline">
+
+            {dryRunMode !== null && (
+              <button
+                type="button"
+                onClick={() => selectPage('settings')}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono-tech text-[10px] font-semibold tracking-wider cursor-pointer transition-opacity hover:opacity-90 ${
+                  dryRunMode
+                    ? 'border-[var(--obs-warn)]/40 bg-[var(--obs-warn-soft)] text-[var(--obs-warn)]'
+                    : 'border-[var(--obs-critical)]/45 bg-[var(--obs-critical-soft)] text-[var(--obs-critical)]'
+                }`}
+                title="Click to inspect safety settings"
+              >
+                <ShieldCheck size={10} />
+                {dryRunMode ? 'DRY_RUN' : 'LIVE'}
+              </button>
+            )}
+
+            {approvalStatus.state === 'locked' && (
+              <button
+                type="button"
+                onClick={() => selectPage('approvals')}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--obs-warn)]/40 bg-[var(--obs-warn-soft)] px-2 py-0.5 font-mono-tech text-[10px] font-medium text-[var(--obs-warn)] hover:bg-[var(--obs-warn)]/20 cursor-pointer"
+                title="Human review session is locked — click to unlock in Approval Centre"
+              >
+                <Lock size={10} />
+                Session Locked
+              </button>
+            )}
+
+            {approvalStatus.state === 'ok' && (
+              <button
+                type="button"
+                onClick={() => selectPage('approvals')}
+                className={`hidden sm:inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono-tech text-[10px] tabular-nums cursor-pointer ${
+                  approvalStatus.count > 0
+                    ? 'border-[var(--obs-cyan)]/35 bg-[var(--obs-cyan-soft)] text-[var(--obs-cyan)]'
+                    : 'border-[var(--obs-line)] text-[var(--obs-text-muted)]'
+                }`}
+              >
+                Approvals: {approvalStatus.count}
+              </button>
+            )}
+
+            <span className="hidden truncate md:inline">
               Gmail: {gmail ? (gmail.connected ? gmail.email || 'connected' : 'disconnected') : 'unavailable'}
             </span>
             {jobsSummary && (
-              <span className="hidden font-mono-tech md:inline tabular-nums">
+              <span className="hidden font-mono-tech lg:inline tabular-nums">
                 Flow: {jobsSummary.active}/{jobsSummary.total}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-4 shrink-0 font-mono-tech">
-            <span className="hidden sm:inline text-[var(--obs-ok)]/80">REVIEW EXTERNAL ACTIONS</span>
+          <div className="flex items-center gap-3 shrink-0 font-mono-tech">
+            <span className="hidden sm:inline text-[var(--obs-ok)]/85">REVIEW EXTERNAL ACTIONS</span>
             <span className="tabular-nums text-[var(--obs-text-secondary)]">{clock}</span>
           </div>
         </footer>

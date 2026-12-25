@@ -11,6 +11,7 @@ import {
 import { type PageId } from '../components/Layout'
 import { useUI } from '../lib/uiStore'
 import { IntelligenceCore } from '../components/IntelligenceCore'
+import { AnimatedNumber, SpotlightCard, StaggerGrid, StaggerItem } from '../components/motion'
 import { Banner, Button, LoadingState, StatusBadge, Panel, PanelHeader, ProgressBar, EmptyState } from '../components/ui'
 import {
   ArrowRight,
@@ -244,6 +245,54 @@ export default function Overview({
           <Button variant="ghost" size="sm" onClick={probeHermes} loading={checkingRuntime}><Cpu size={13} /> {runtime?.available ? `Hermes: ${runtime.default_model}` : 'Check AI runtime'}</Button>
         </div>
       </section>
+      {/* Cinematic KPI Strip */}
+      <StaggerGrid className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StaggerItem>
+          <SpotlightCard padding="sm" onClick={() => onNavigate('approvals')}>
+            <div className="aevrit-label">Pending Approvals</div>
+            <div className="mt-1.5 flex items-baseline justify-between">
+              <AnimatedNumber
+                value={approvalsLocked ? 0 : pendingApprovals.length}
+                className="font-display text-2xl font-semibold text-[var(--obs-text)]"
+              />
+              <StatusBadge tone={approvalsLocked ? 'warn' : pendingApprovals.length > 0 ? 'warn' : 'ok'}>
+                {approvalsLocked ? 'Locked' : pendingApprovals.length > 0 ? 'Review' : 'Clear'}
+              </StatusBadge>
+            </div>
+          </SpotlightCard>
+        </StaggerItem>
+        <StaggerItem>
+          <SpotlightCard padding="sm" onClick={() => onNavigate('career')}>
+            <div className="aevrit-label">Ranked Opportunities</div>
+            <div className="mt-1.5 flex items-baseline justify-between">
+              <AnimatedNumber value={opps.length} className="font-display text-2xl font-semibold text-[var(--obs-text)]" />
+              <span className="font-mono-tech text-[10px] text-[var(--obs-cyan)]">ATS</span>
+            </div>
+          </SpotlightCard>
+        </StaggerItem>
+        <StaggerItem>
+          <SpotlightCard padding="sm" onClick={() => onNavigate('flow')}>
+            <div className="aevrit-label">Active Flows</div>
+            <div className="mt-1.5 flex items-baseline justify-between">
+              <div className="font-display text-2xl font-semibold tabular-nums text-[var(--obs-text)]">
+                <AnimatedNumber value={enabledJobs.length} />
+                <span className="text-sm font-normal text-[var(--obs-text-muted)]">/{jobs.length}</span>
+              </div>
+              <span className="font-mono-tech text-[10px] text-[var(--obs-ok)]">CRON</span>
+            </div>
+          </SpotlightCard>
+        </StaggerItem>
+        <StaggerItem>
+          <SpotlightCard padding="sm" onClick={() => onNavigate('chat')}>
+            <div className="aevrit-label">Agent Sessions</div>
+            <div className="mt-1.5 flex items-baseline justify-between">
+              <AnimatedNumber value={sessions.length} className="font-display text-2xl font-semibold text-[var(--obs-text)]" />
+              <span className="font-mono-tech text-[10px] text-[var(--obs-cool)]">HERMES</span>
+            </div>
+          </SpotlightCard>
+        </StaggerItem>
+      </StaggerGrid>
+
       <div className="obs-home-section-heading"><div><h2>Today at a glance</h2><p>Recent information from your connected workspaces.</p></div><Button variant="secondary" size="sm" loading={loading} onClick={() => void loadAll()}>Refresh overview</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 obs-home-content">
         <div className="space-y-6 lg:col-span-7">

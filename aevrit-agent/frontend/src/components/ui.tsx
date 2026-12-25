@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes } from 'react'
+import { motion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react'
 
 /** Compact original geometric mark for AEVRIT. */
@@ -501,29 +502,46 @@ export function Tabs({
   activeTab,
   onChange,
   className = '',
+  layoutIdPrefix,
 }: {
   tabs: Array<{ id: string; label: string; icon?: ReactNode; count?: number }>
   activeTab: string
   onChange: (id: string) => void
   className?: string
+  layoutIdPrefix?: string
 }) {
+  const autoId = useId()
+  const pillId = `${layoutIdPrefix || autoId}-active-pill`
   return (
-    <div className={`inline-flex max-w-full flex-wrap rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas-2)] p-1 ${className}`}>
-      {tabs.map(({ id, label, icon, count }) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onChange(id)}
-          aria-pressed={activeTab === id}
-          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${activeTab === id ? 'bg-[var(--obs-interactive)] text-[var(--obs-cyan)] shadow-sm' : 'text-[var(--obs-text-muted)] hover:text-[var(--obs-text)]'}`}
-        >
-          {icon}
-          {label}
-          {count !== undefined && (
-            <span className="rounded-full bg-[var(--obs-cyan)]/20 text-[var(--obs-cyan)] text-[10px] font-mono-tech px-1.5 py-0.5 tabular-nums">{count}</span>
-          )}
-        </button>
-      ))}
+    <div className={`inline-flex max-w-full flex-wrap rounded-lg border border-[var(--obs-line)] bg-[var(--obs-canvas)]/70 p-1 ${className}`}>
+      {tabs.map(({ id, label, icon, count }) => {
+        const active = activeTab === id
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onChange(id)}
+            aria-pressed={active}
+            className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${active ? 'text-[var(--obs-cyan-active)]' : 'text-[var(--obs-text-muted)] hover:text-[var(--obs-text)]'}`}
+          >
+            {active && (
+              <motion.span
+                layoutId={pillId}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-md border border-[var(--obs-cyan)]/25 bg-[var(--obs-interactive)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                aria-hidden="true"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {icon}
+              {label}
+              {count !== undefined && (
+                <span className="rounded-full bg-[var(--obs-cyan)]/18 text-[var(--obs-cyan-active)] text-[10px] font-mono-tech px-1.5 py-0.5 tabular-nums">{count}</span>
+              )}
+            </span>
+          </button>
+        )
+      })}
     </div>
   )
 }
